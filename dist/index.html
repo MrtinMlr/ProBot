@@ -405,7 +405,7 @@ function viewShop(){
   <div class="row"><button class="ghost" onclick="go('profile')">${icon('wallet')} موجودی: ${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</button>
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button></div></div>
   <div class="searchwrap">${icon('search')}<input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"></div>
-  <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickCat('${c.id}')">${c.svg?icon(c.svg,'chip-svg'):initialTile(c.name)} ${esc(c.name)}</button>`).join('')}</div>
+  <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickCat('${c.id}')">${c.svg?icon(c.svg,'chip-svg'):initialTile(c.name)} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>
   <div class="filters">
     <select onchange="setFilter('duration',this.value)">
       <option value="">همه مدت‌ها</option><option value="month" ${filter.duration==='month'?'selected':''}>ماهانه</option><option value="year" ${filter.duration==='year'?'selected':''}>سالانه</option></select>

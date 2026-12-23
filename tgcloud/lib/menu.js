@@ -314,7 +314,7 @@ export function settingsView(lang = 'fa') {
   };
 }
 
-const FA_CAT={aihub:'هوش مصنوعی | کلید API',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو ۳',youtube:'یوتیوب'};
+const FA_CAT={aihub:'هوش مصنوعی | کلید API',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو ۳',youtube:'یوتیوب',telegram:'تلگرام پریمیوم',midjourney:'میدجورنی',canva:'کانوا',perplexity:'پرپلکسیتی',cursor:'کرسر',applemusic:'اپل موزیک',discord:'دیسکورد نیترو',notion:'نوشن',grammarly:'گرامرلی',linkedin:'لینکدین پریمیوم'};
 const money=(v,d=2)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const balText=(v,lang)=>v==null?(lang==='fa'?'⚠️ موقتاً قابل خواندن نیست':'⚠️ temporarily unreadable'):`${money(v,0)} ${lang==='fa'?'تومان':'Toman'}`;
 export async function shopAiHubView(lang='fa'){

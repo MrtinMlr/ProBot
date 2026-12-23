@@ -36,19 +36,17 @@ const s = (lang) => S[lang] ?? S.fa;
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 const num = (v, digits = 2) => Number(v).toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: Math.min(digits, 2) });
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// External rate APIs: bounded retry with exponential backoff + jitter.
-// 4xx (except 429) is not retried; timeout/network/5xx/429 are.
-export async function fetchJsonWithRetry(url, { attempts = 3, baseDelayMs = 250, timeoutMs = 6000 } = {}) {
+// NOTE: Telegram Serverless has NO setTimeout/timers. The previous
+// timeout race + sleep() threw ReferenceError on every rate fetch in
+// production (tests stubbed timers, so they passed). Never use timers here.
+export async function fetchJsonWithRetry(url, { attempts = 3 } = {}) {
   let last;
   for (let i = 0; i < attempts; i++) {
     try {
-      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs));
-      const res = await Promise.race([fetch(url, { headers: {
+      const res = await fetch(url, { headers: {
         accept: 'application/json',
         'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
-        referer: 'https://www.tgju.org/',
-      } }), timeout]);
+      } });
       if (res && res.ok === false) {
         const err = new Error(`http ${res.status}`); err.status = res.status;
         if (res.status >= 400 && res.status < 500 && res.status !== 429) throw err;
@@ -58,7 +56,6 @@ export async function fetchJsonWithRetry(url, { attempts = 3, baseDelayMs = 250,
     } catch (e) {
       last = e;
       if (e?.status >= 400 && e?.status < 500 && e?.status !== 429) break;
-      if (i < attempts - 1) await sleep(baseDelayMs * 2 ** i + Math.floor(Math.random() * 100));
     }
   }
   throw last ?? new Error('fetch failed');
@@ -79,7 +76,7 @@ async function cached(key, load, force) {
     throw e;
   }
   data = { ...data, _at: Date.now() };
-  try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }, { ttl: 3600 }); } catch {
+  try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }, { ttl: 2592000 }); } catch {
     try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }); } catch { /* ignore */ }
   }
   return data;
@@ -123,17 +120,28 @@ const tgju = (force) => cached('tgju', loadTgju, force);
 // Fallback when TGJU blocks the serverless egress IP: Wallex public API,
 // USDT/TMN last price tracks free-market USD closely. No key needed.
 async function loadWallex() {
-  const j = await getJson('https://api.wallex.ir/v1/markets');
-  const st = j?.result?.symbols?.USDTTMN?.stats;
-  const usd = Number(st?.lastPrice);
+  const j = await getJson('https://api.wallex.ir/v1/depth?symbol=USDTTMN');
+  const ask = Number(j?.result?.ask?.[0]?.price), bid = Number(j?.result?.bid?.[0]?.price);
+  const usd = ask && bid ? Math.round((ask + bid) / 2) : (ask || bid);
   if (!plausible(usd, 10000, 5000000)) throw new Error('implausible wallex usdt');
-  return { toman: { USD: usd }, changes: { USD: Number(st['24h_ch']) || null },
+  return { toman: { USD: usd }, changes: {},
     gram18: null, gram24: null, sekee: null, ons: null,
     date: new Date().toISOString(), source: 'wallex.ir (تتر، نزدیک دلار آزاد)' };
 }
 const wallex = (force) => cached('wallex', loadWallex, force);
+async function loadTabdeal() {
+  const j = await getJson('https://api.tabdeal.org/r/api/v1/depth?symbol=USDTIRT');
+  const ask = Number(j?.asks?.[0]?.[0]), bid = Number(j?.bids?.[0]?.[0]);
+  const usd = ask && bid ? Math.round((ask + bid) / 2) : (ask || bid);
+  if (!plausible(usd, 10000, 5000000)) throw new Error('implausible tabdeal usdt');
+  return { toman: { USD: usd }, changes: {},
+    gram18: null, gram24: null, sekee: null, ons: null,
+    date: new Date().toISOString(), source: 'tabdeal.org (تتر، نزدیک دلار آزاد)' };
+}
+const tabdeal = (force) => cached('tabdeal', loadTabdeal, force);
 async function freeMarket(force) {
-  try { return await tgju(force); } catch { return wallex(force); }
+  try { return await tgju(force); } catch { /* next */ }
+  try { return await wallex(force); } catch { return tabdeal(force); }
 }
 
 const LOADERS = {
@@ -160,9 +168,16 @@ const LOADERS = {
   },
   // کریپتو: CoinGecko simple price with 24h change.
   crypto: async () => {
-    const j = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true');
-    if (!plausible(j?.bitcoin?.usd, 100, 10000000) || !plausible(j?.tether?.usd, 0.5, 2)) throw new Error('implausible crypto price');
-    return j;
+    try {
+      const j = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true');
+      if (!plausible(j?.bitcoin?.usd, 100, 10000000) || !plausible(j?.tether?.usd, 0.5, 2)) throw new Error('implausible crypto price');
+      return j;
+    } catch { /* CoinGecko rate-limits shared IPs: Coinbase spot fallback */ }
+    const spot = async (pair) => { try { const j = await getJson(`https://api.coinbase.com/v2/prices/${pair}/spot`); return Number(j?.data?.amount) || null; } catch { return null; } };
+    const [btc, eth, ton] = await Promise.all([spot('BTC-USD'), spot('ETH-USD'), spot('TON-USD')]);
+    if (!plausible(btc, 100, 10000000)) throw new Error('crypto unavailable');
+    return { bitcoin: { usd: btc }, ethereum: eth ? { usd: eth } : null,
+      'the-open-network': ton ? { usd: ton } : null, tether: { usd: 1 } };
   },
   // فارکس: Frankfurter (ECB daily reference rates), USD base.
   forex: async () => {
