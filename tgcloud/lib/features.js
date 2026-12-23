@@ -1,7 +1,8 @@
 import { kv } from 'sdk';
-import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_REWARD_PERCENT, REFERRAL_REWARD_CAP_TOMAN, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN_ACCOUNT_AGE_MS, REFERRAL_DAILY_REWARD_CAP, GIFT_CARD_MIN_TOMAN, GIFT_CARD_MAX_TOMAN, SPIN_PRIZES, VIP_DISCOUNT_PERCENT } from './config.js';
-import { creditWallet, randomId, getWallet, tehranDayStart } from './wallet.js';
+import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN_ACCOUNT_AGE_MS, REFERRAL_DAILY_REWARD_CAP, GIFT_CARD_MIN_TOMAN, GIFT_CARD_MAX_TOMAN, SPIN_PRIZES, VIP_DISCOUNT_PERCENT } from './config.js';
+import { creditWallet, randomId, tehranDayStart } from './wallet.js';
 import { getReferrer, joinDate } from './referral.js';
+import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
 
 // Round-5 audit features. Everything here is kv-backed and fail-soft for
 // display paths; money credits go through creditWallet (idempotent by ref).
@@ -129,32 +130,79 @@ export function renewalReminders(orders = [], withinDays = 7) {
     .sort((a, b) => a.expiresAt - b.expiresAt);
 }
 
-// ---- Cashback + referral reward, credited once per order on activation ----
+// ---- Referral discount codes ----
+// Every activated purchase by a referred user earns the referrer a
+// personal one-time discount code. Percent scales with the purchase
+// amount: ~1% per 1,000,000 Toman, clamped to 1..20%.
+export const referralDiscountPercentForPurchase = (priceToman) =>
+  Math.min(20, Math.max(1, Math.round((Number(priceToman) || 0) / 1000000)));
+export const listReferralEvents = (uid) => getArr(`referral-events:${uid}`);
+export async function listReferralCodes(uid) {
+  const codes = await getArr(`referral-codes:${uid}`);
+  const out = [];
+  for (const c of codes) {
+    const live = await personalDiscountEntry(c.code).catch(() => null);
+    out.push({ ...c, status: live?.status ?? c.status, expiresAt: live?.expiresAt ?? c.expiresAt,
+      usedAt: live?.usedAt ?? null, reserved: !!live?.reservedByOrderId });
+  }
+  return out;
+}
+async function issueReferralDiscountCode(referrerId, order) {
+  const events = await listReferralEvents(referrerId);
+  const existing = events.find((e) => e.orderId === order.id && e.code);
+  if (existing) return existing;
+  const percent = referralDiscountPercentForPurchase(order.priceToman);
+  const suffix = randomId('REF').replace(/[^A-Z0-9]/gi, '').slice(-8).toUpperCase();
+  const code = `REF-${suffix}`;
+  const expiresAt = Date.now() + 90 * 86400000;
+  const entry = await createPersonalDiscountCode({ code, percent, ownerId: referrerId, expiresAt,
+    source: { type: 'referral', referredUserId: order.userId, orderId: order.id, priceToman: order.priceToman } });
+  if (!entry) return null;
+  const event = { orderId: order.id, referredUserId: order.userId, referredUsername: order.username ?? null,
+    productId: order.productId ?? null, nameFa: order.nameFa ?? null, nameEn: order.nameEn ?? null,
+    priceToman: order.priceToman, percent, code, expiresAt, at: Date.now() };
+  events.unshift(event);
+  await set(`referral-events:${referrerId}`, events.slice(0, 200));
+  const codes = await getArr(`referral-codes:${referrerId}`);
+  codes.unshift({ code, percent, status: 'active', expiresAt, createdAt: event.at,
+    referredUserId: order.userId, orderId: order.id, priceToman: order.priceToman });
+  await set(`referral-codes:${referrerId}`, codes.slice(0, 100));
+  return event;
+}
+
+// ---- Cashback + referral discount code, granted once per order on activation ----
 export async function grantOrderRewards(order) {
-  const out = { cashback: 0, referralReward: 0, referrerId: null };
+  const out = { cashback: 0, referralReward: 0, referrerId: null, referralCode: null, referralPercent: 0 };
   if (!order?.priceToman || order.status !== 'paid') return out;
   const flags = await featureFlags();
   if (flags.cashback && CASHBACK_PERCENT > 0) {
     const amount = Math.floor(order.priceToman * CASHBACK_PERCENT / 100);
     if (amount > 0 && await creditWallet(order.userId, amount, `cashback:${order.id}`, 'cashback') != null) out.cashback = amount;
   }
-  if (flags.referralRewards && REFERRAL_REWARD_PERCENT > 0) {
+  if (flags.referralRewards) {
     const referrerId = await getReferrer(order.userId).catch(() => null);
     if (referrerId && referrerId !== order.userId) {
-      const [joined, refWallet, refBlack, userBlack] = await Promise.all([
-        joinDate(order.userId).catch(() => null), getWallet(referrerId).catch(() => null),
-        isBlacklisted(referrerId), isBlacklisted(order.userId),
-      ]);
-      const rewardsToday = (refWallet?.ledger ?? []).filter((x) => x.type === 'referral' && x.at >= tehranDayStart()).length;
-      const check = referralFraudCheck({ order, referrerId,
-        accountAgeMs: joined ? Date.now() - joined : null, rewardsToday,
-        referrerBlacklisted: refBlack, referredBlacklisted: userBlack });
-      if (!check.ok) out.referralBlocked = check.reason;
-      else {
-        const amount = Math.min(REFERRAL_REWARD_CAP_TOMAN, Math.floor(order.priceToman * REFERRAL_REWARD_PERCENT / 100));
-        // One reward per referred user (first activated order wins by ref).
-        if (amount > 0 && await creditWallet(referrerId, amount, `referral:${order.userId}`, 'referral') != null) {
-          out.referralReward = amount; out.referrerId = referrerId;
+      // Idempotent per order: a repeated activation returns the same code.
+      const existing = (await listReferralEvents(referrerId)).find((e) => e.orderId === order.id && e.code);
+      if (existing) {
+        out.referrerId = referrerId; out.referralCode = existing.code;
+        out.referralPercent = existing.percent; out.referralAlreadyIssued = true;
+      } else {
+        const [joined, events, refBlack, userBlack] = await Promise.all([
+          joinDate(order.userId).catch(() => null), listReferralEvents(referrerId),
+          isBlacklisted(referrerId), isBlacklisted(order.userId),
+        ]);
+        const rewardsToday = events.filter((x) => x.code && x.at >= tehranDayStart()).length;
+        const check = referralFraudCheck({ order, referrerId,
+          accountAgeMs: joined ? Date.now() - joined : null, rewardsToday,
+          referrerBlacklisted: refBlack, referredBlacklisted: userBlack });
+        if (!check.ok) out.referralBlocked = check.reason;
+        else {
+          const event = await issueReferralDiscountCode(referrerId, order);
+          if (event) {
+            out.referrerId = referrerId; out.referralCode = event.code;
+            out.referralPercent = event.percent;
+          }
         }
       }
     }

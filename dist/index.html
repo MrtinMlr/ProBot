@@ -634,6 +634,10 @@ function viewProfile(){
   <p class="muted">${l.bonusPercent?`تخفیف ${fmt(l.bonusPercent)}٪ روی همه خریدها به‌صورت خودکار اعمال می‌شه.`:'با خرید بیشتر، تخفیف خودکار روی سفارش‌ها می‌گیری.'}
   ${l.next?`<br>تا سطح ${esc(l.next.fa)}: ${fmt(l.toNext)} تومان خرید دیگر (${fmt(l.next.bonusPercent)}٪ تخفیف)`:'<br>بالاترین سطح رو داری'}</p>
   <div class="progress"><i style="width:${pct}%"></i></div></div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎁 رفرال‌ها و کدهای تخفیف</h3>
+  <p class="muted">از هر خرید فعال‌شده رفرال‌هات، بر اساس مبلغ خرید یه کد تخفیف شخصی ۱ تا ۲۰٪ می‌گیری.</p>
+  ${(p.referralList||[]).slice(0,20).map(r=>{const mine=(p.referralEvents||[]).filter(e=>e.referredUserId===r.id);const total=mine.reduce((a,e)=>a+(e.priceToman||0),0);return `<div class="kv"><span>🆔 ${r.id}${r.username?' · @'+esc(r.username):''}</span><b>${fmt(mine.length)} خرید${total?' · '+fmt(total)+' تومان':''}</b></div>`;}).join('')||'<p class="muted">هنوز رفرالی نداری.</p>'}
+  ${(p.referralCodes||[]).map(c=>`<div class="kv"><span>🏷️ ${esc(c.code)} · ${fmt(c.percent)}٪</span><b>${c.status==='used'?'استفاده‌شده':c.expiresAt&&Date.now()>c.expiresAt?'منقضی‌شده':'فعال'}</b></div>`).join('')}</div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">📊 خرج ماهانه</h3>${barChart((p.spendChart||[]).map(x=>({label:x.month.slice(5),value:x.totalToman})))}</div>
   ${(p.renewals||[]).length?`<div class="card" style="margin-top:12px"><h3 style="margin-top:0">🔁 نزدیک انقضا</h3>${p.renewals.map(x=>`<div class="kv"><span>${esc(x.nameFa)}</span><b>${x.daysLeft<=0?'منقضی شده':fmt(x.daysLeft)+' روز مانده'}</b></div>`).join('')}</div>`:''}
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">💎 VIP</h3>

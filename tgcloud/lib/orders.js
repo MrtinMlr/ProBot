@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { finalPriceUsd, roundToman, isProductAvailable, SERVICE_MARGIN, redeemDiscount } from './shop.js';
+import { finalPriceUsd, roundToman, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reservePersonalDiscount, releasePersonalDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 export { isExpired };
 
@@ -78,6 +78,10 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     status: 'pending_payment', activationStatus: 'not_started',
     createdAt: now, expiresAt: now + PENDING_TTL_MS,
   };
+  // Personal (referral) codes are one-time: reserve for this order so the
+  // same code cannot discount a second pending order. Released if this
+  // order is cancelled/expires, consumed only when it is paid.
+  if (order.discountCode && !await reservePersonalDiscount(order.discountCode, user.id, order.id)) return null;
   orders.unshift(order);
   await kv.set(key(user.id), orders.slice(0, MAX_ORDERS));
   await indexOrder(order);
@@ -121,6 +125,8 @@ export async function updateOrder(userId, orderId, patch) {
   // Discount quota is consumed exactly here: first transition to paid.
   if (wasPending && orders[i].status === 'paid' && orders[i].discountCode)
     await redeemDiscount(orders[i].discountCode, userId, orders[i].id);
+  if (wasPending && ['cancelled', 'expired'].includes(orders[i].status) && orders[i].discountCode)
+    await releasePersonalDiscount(orders[i].discountCode, orders[i].id);
   return orders[i];
 }
 

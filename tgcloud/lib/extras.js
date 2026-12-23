@@ -1,7 +1,7 @@
 import { kv } from 'sdk';
 import { MAINTENANCE_MODE } from './config.js';
 
-// Extra user state in kv: cart, compare list, price watchlist, known-user
+// Extra user state in kv: cart, favorites, price watchlist, known-user
 // registry (for admin broadcast/stats), first-seen date, maintenance override.
 const getArr = async (key) => (await getArrResult(key)).items;
 // Honest read: KV error is distinguishable from a genuinely empty list.
@@ -33,19 +33,6 @@ export async function removeFromCart(uid, index) {
   return { ok: true, cart: next };
 }
 export const clearCart = (uid) => setVal(cartKey(uid), []);
-
-// ---- Compare (up to 3 product ids) ----
-const cmpKey = (uid) => `compare:${uid}`;
-export const getCompare = (uid) => getArr(cmpKey(uid));
-export async function toggleCompare(uid, productId) {
-  const read = await getArrResult(cmpKey(uid));
-  if (read.error) return { ok: false, error: true, list: [] };
-  let list = read.items;
-  if (list.includes(productId)) list = list.filter((x) => x !== productId);
-  else { if (list.length >= 3) list = [...list.slice(1), productId]; else list.push(productId); }
-  const ok = await setVal(cmpKey(uid), list); return ok ? list : { ok: false, error: true, list: read.items };
-}
-export const clearCompare = (uid) => setVal(cmpKey(uid), []);
 
 // ---- Price watchlist / alerts structure ----
 // Entry: { asset: 'USD'|'GOLD18'|'BTC'|'ETH'|'TON', target, direction: 'above'|'below', createdAt }

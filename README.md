@@ -12,9 +12,9 @@ Stars payments, live rates, and a Mini App with an admin panel.
 - Payments: Telegram Stars (automatic), wallet balance, and manual
   card-to-card / USDT / TON / TRX confirmed by admin with `/paid`
 - Wallet with top-ups, ledger, daily limits, cashback, gift cards, VIP,
-  loyalty tiers, referral rewards, daily spin discount, promo codes
+  loyalty tiers, referral discount codes (1-20% per referral purchase), daily spin discount, promo codes
   (quota consumed only when an order is actually paid)
-- Cart, favorites, compare, search, popular products, order tracking
+- Cart, favorites, search, popular products, order tracking
   (send the `PB-...` order ID anytime), support tickets, reviews
 - Live currency (free-market), gold, crypto and forex rates with fallbacks
 - Mini App (`dist/index.html` + `tgcloud/endpoints/app.js`): shop, cart,

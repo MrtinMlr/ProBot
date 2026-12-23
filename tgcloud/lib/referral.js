@@ -66,6 +66,16 @@ export async function referralStats(userId) {
       last30: rows.filter((r) => now - at(r) < 30 * 86400000).length };
   } catch { return { ...empty, total: await referralCount(userId) }; }
 }
+// Full referral list for the invite page: id, username, join date.
+export async function listReferrals(userId) {
+  if (!userId) return [];
+  try {
+    const rows = await db.select().from(users).where(eq(users.referredBy, userId)).all();
+    const at = (r) => { const v = r.createdAt; return v instanceof Date ? v.getTime() : Number(v) > 1e12 ? Number(v) : Number(v) * 1000; };
+    return rows.map((r) => ({ id: Number(r.tgId), username: r.username ?? null, joinedAt: r.createdAt ? at(r) : null }))
+      .sort((a, b) => (b.joinedAt ?? 0) - (a.joinedAt ?? 0));
+  } catch { return []; }
+}
 export async function joinDate(userId) {
   try {
     const row = await db.select().from(users).where(eq(users.tgId, userId)).get();

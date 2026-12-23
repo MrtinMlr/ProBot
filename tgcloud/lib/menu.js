@@ -52,7 +52,7 @@ export const STRINGS = {
     helpTitle: 'ℹ️ راهنما',
     helpBody: ['/start — منوی اصلی', '/shop — کاتالوگ / فروشگاه', '/profile — پروفایل', '/credit — افزایش اعتبار', '/purchases — خریدهای من', '/invite — لینک معرفی', '/channels — کانال‌ها', '/support — پشتیبانی', '/rates — نرخ‌ها', '/settings — تنظیمات', '/search — جستجوی محصول', '/popular — محصولات محبوب', '/cart — سبد خرید', '/faq — پرسش‌های متداول', '/track — پیگیری سفارش', '', 'از دکمه‌های منو هم می‌تونی استفاده کنی.'].join('\n'),
     settingsTitle: '⚙️ تنظیمات', langBtn: '🌐 زبان: فارسی', langSwitch: 'Switch to English', langChanged: 'زبان به فارسی تغییر کرد ✅',
-    shopTitle: '🛍 کاتالوگ / فروشگاه', shopBody: 'فعال‌سازی اشتراک با پرداخت دلاری توسط ما. یه دسته رو انتخاب کن:', shopRefresh: '🔄 به‌روزرسانی', shopRefreshed: 'به‌روز شد ✅', shopComingSoon: 'این بخش به‌زودی باز می‌شه. هنوز محصولی برای فروش نیست.', shopNotify: '🔔 وقتی باز شد خبرم کن', shopNotified: '✅ خبرت می‌کنیم', shopNotifyOff: '🔕 دیگه خبرم نکن', shopBack: '🔙 بازگشت به فروشگاه',
+    shopTitle: '🛍 کاتالوگ / فروشگاه', shopBody: 'فعال‌سازی اشتراک با پرداخت دلاری توسط ما. یه دسته رو انتخاب کن:', shopComingSoon: 'این بخش به‌زودی باز می‌شه. هنوز محصولی برای فروش نیست.', shopNotify: '🔔 وقتی باز شد خبرم کن', shopNotified: '✅ خبرت می‌کنیم', shopNotifyOff: '🔕 دیگه خبرم نکن', shopBack: '🔙 بازگشت به فروشگاه',
     creditTitle: '💳 اعتبار من', creditBody: 'موجودی کیف پولت اینجاست. برای شارژ از افزایش اعتبار استفاده کن.',
     unknown: 'متوجه نشدم. از منوی زیر انتخاب کن یا /help رو بزن.',
   },
@@ -95,7 +95,7 @@ export const STRINGS = {
     helpTitle: 'ℹ️ Help',
     helpBody: ['/start — Main menu', '/shop — Catalog / Shop', '/profile — Profile', '/credit — Add funds', '/purchases — My purchases', '/invite — Invite link', '/channels — Channels', '/support — Support', '/rates — Rates', '/settings — Settings', '/search — Search products', '/popular — Popular products', '/cart — Cart', '/faq — FAQ', '/track — Track order', '', 'You can also use the menu buttons.'].join('\n'),
     settingsTitle: '⚙️ Settings', langBtn: '🌐 Language: English', langSwitch: 'تغییر به فارسی', langChanged: 'Language changed to English ✅',
-    shopTitle: '🛍 Catalog / Shop', shopBody: 'Subscription activation service — we pay in USD for you. Pick a category:', shopRefresh: '🔄 Refresh', shopRefreshed: 'Refreshed ✅', shopComingSoon: 'This section opens soon. Nothing is for sale yet.', shopNotify: '🔔 Notify me when it opens', shopNotified: "✅ We'll notify you", shopNotifyOff: "🔕 Don't notify me", shopBack: '🔙 Back to shop',
+    shopTitle: '🛍 Catalog / Shop', shopBody: 'Subscription activation service — we pay in USD for you. Pick a category:', shopComingSoon: 'This section opens soon. Nothing is for sale yet.', shopNotify: '🔔 Notify me when it opens', shopNotified: "✅ We'll notify you", shopNotifyOff: "🔕 Don't notify me", shopBack: '🔙 Back to shop',
     creditTitle: '💳 My credit', creditBody: 'Your wallet balance is here. Use Add funds to top up.',
     unknown: "I didn't get that. Choose from the menu below or tap /help.",
   },
@@ -104,6 +104,13 @@ export const STRINGS = {
 export const t = (lang) => STRINGS[lang] ?? STRINGS.fa;
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 const rk = (text, style) => ({ text, ...(style ? { style } : {}) });
+// Consistent bottom navigation for every section that needs a back
+// button: blue Back on the left, green Home on the right (array order
+// [back, home] renders that way in both RTL and LTR Telegram clients).
+export const navRow = (lang = 'fa', back = 'profile') => [
+  cb(lang === 'fa' ? '⬅️ بازگشت' : '⬅️ Back', back, 'primary'),
+  cb(t(lang).menuBtn, 'menu', 'success'),
+];
 
 // Two-column green grid like the reference shop bots.
 export function mainMenu(lang = 'fa') {
@@ -117,8 +124,8 @@ export function mainMenu(lang = 'fa') {
   return { inline_keyboard: rows };
 }
 
-export function backMenu(lang = 'fa') {
-  return { inline_keyboard: [[cb(t(lang).menuBtn, 'menu', 'success')]] };
+export function backMenu(lang = 'fa', back = 'info') {
+  return { inline_keyboard: [navRow(lang, back)] };
 }
 
 export function profileView(user, lang = 'fa', stats = {}) {
@@ -143,7 +150,7 @@ export function profileView(user, lang = 'fa', stats = {}) {
         [cb(s.pLanguage, 'settings'), cb(s.pTopups, 'topups')],
         [cb(s.pPromo, 'promo'), cb(s.pPreorder, 'preorder')],
         [cb(s.pInvite, 'invite'), cb(s.pApiKey, 'apikey')],
-        [cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger'), cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart')],[cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites'),cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket')],[cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals'),cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms')],[cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'),cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],[cb(lang==='fa'?'💎 VIP':'💎 VIP','vip'),cb(lang==='fa'?'🟢 وضعیت سیستم':'🟢 System status','status')],
+        [cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger'), cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart')],[cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites:profile'),cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket')],[cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals'),cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms')],[cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'),cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],[cb(lang==='fa'?'💎 VIP':'💎 VIP','vip'),cb(lang==='fa'?'🟢 وضعیت سیستم':'🟢 System status','status')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
     },
@@ -151,13 +158,9 @@ export function profileView(user, lang = 'fa', stats = {}) {
 }
 
 // Honest empty skeleton screens: no payment, no fake records.
-const simpleView = (title, body, lang) => ({
+const simpleView = (title, body, lang, back = 'profile') => ({
   text: [title, '', body].join('\n'),
-  reply_markup: {
-    inline_keyboard: [
-      [cb(t(lang).profile, 'profile'), cb(t(lang).menuBtn, 'menu', 'success')],
-    ],
-  },
+  reply_markup: { inline_keyboard: [navRow(lang, back)] },
 });
 export function addFundsView(lang = 'fa', balance = 0) {
   const s = t(lang), fa = lang === 'fa';
@@ -166,13 +169,14 @@ export function addFundsView(lang = 'fa', balance = 0) {
   for (let i = 0; i < presets.length; i += 2)
     rows.push(presets.slice(i, i + 2).map((a) => cb(`💳 ${money(a, 0)} ${fa ? 'تومان' : 'Toman'}`, `topup:amount:${a}`, 'success')));
   rows.push([cb(fa ? '✏️ مبلغ دلخواه' : '✏️ Custom amount', 'topup:custom', 'primary')]);
-  rows.push([cb(s.pTopups, 'topups'), cb(s.menuBtn, 'menu', 'success')]);
+  rows.push([cb(s.pTopups, 'topups')]);
+  rows.push(navRow(lang, 'profile'));
   return { text: [s.addFundsTitle, '', `👛 ${fa ? 'موجودی کیف پول شما' : 'Your wallet balance'}: ${balText(balance, lang)}`, '', s.addFundsBody].join('\n'), reply_markup: { inline_keyboard: rows } };
 }
 export function topupCustomView(lang = 'fa') {
   const fa = lang === 'fa';
   return { text: fa ? '✏️ مبلغ شارژ رو به تومان بفرست (حداقل ۱۰۰٬۰۰۰):' : '✏️ Send the top-up amount in Toman (minimum 100,000):',
-    reply_markup: { inline_keyboard: [[cb(fa ? '❌ انصراف' : '❌ Cancel', 'addfunds', 'danger')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'addfunds')] } };
 }
 export function topupInvoiceView(topup, lang = 'fa', balance = 0) {
   const fa = lang === 'fa';
@@ -187,7 +191,7 @@ export function topupInvoiceView(topup, lang = 'fa', balance = 0) {
     if (m.id === 'usdt' && topup.amountUsd) label += `: ${money(topup.amountUsd)}`;
     return [cb(label, `topup:pay:${m.id}:${topup.id}`, m.style)];
   });
-  rows.push([cb(fa ? '❌ انصراف و بازگشت' : '❌ Cancel', 'addfunds', 'danger')]);
+  rows.push(navRow(lang, 'addfunds'));
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: rows } };
 }
 export function topupStarsView(topup, lang = 'fa') {
@@ -202,6 +206,7 @@ export function topupStarsView(topup, lang = 'fa') {
     [cb(fa ? `⭐ پرداخت ${stars} Stars` : `⭐ Pay ${stars} Stars`, `topup:stars:pay:${topup.id}`, 'success')],
     [cb(fa ? '🔄 استعلام وضعیت پرداخت' : '🔄 Check payment status', `topup:stars:status:${topup.id}`, 'primary')],
     [cb(fa ? '❌ لغو شارژ' : '❌ Cancel top-up', `topup:stars:cancel:${topup.id}`, 'danger')],
+    navRow(lang, 'addfunds'),
   ] } };
 }
 export function topupStatusView(topup, lang = 'fa', balance = null) {
@@ -212,7 +217,7 @@ export function topupStatusView(topup, lang = 'fa', balance = null) {
     ...(topup ? [`🧾 ${topup.id}`, `💵 ${money(topup.amountToman, 0)} ${fa ? 'تومان' : 'Toman'}`] : []),
     `⭐ ${s.orderStatus}: ${status}`,
     ...(balance !== null ? [`👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${balText(balance, lang)}`] : [])].join('\n');
-  return { text, reply_markup: { inline_keyboard: [[cb(s.addFunds, 'addfunds'), cb(s.menuBtn, 'menu', 'success')]] } };
+  return { text, reply_markup: { inline_keyboard: [navRow(lang, 'addfunds')] } };
 }
 export function topupInstructionsView(topup, method, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang);
@@ -225,7 +230,7 @@ export function topupInstructionsView(topup, method, lang = 'fa') {
        : `To complete payment via ${m ? m.en : method}, send your top-up ID to support @${SUPPORT_USERNAME} for payment details. Your wallet will be credited after payment.`].join('\n');
   return { text, reply_markup: { inline_keyboard: [
     [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
-    [cb(s.pTopups, 'topups'), cb(s.menuBtn, 'menu', 'success')],
+    navRow(lang, 'topups'),
   ] } };
 }
 export function purchasesView(allOrders = [], lang = 'fa', error = false, page = 0) {
@@ -241,7 +246,7 @@ export function purchasesView(allOrders = [], lang = 'fa', error = false, page =
   }
   const rows = orders.map((o) => [cb(`🔎 ${o.id}`, `track:${o.id}`, 'primary')]);
   if (pg.totalPages > 1) rows.push([...(pg.hasPrev ? [cb(fa?'⬅️ قبلی':'⬅️ Prev', `purchases:${pg.page-1}`)] : []), cb(`${pg.page+1}/${pg.totalPages}`, 'noop'), ...(pg.hasNext ? [cb(fa?'بعدی ➡️':'Next ➡️', `purchases:${pg.page+1}`)] : [])]);
-  rows.push([cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]);
+  rows.push(navRow(lang, 'profile'));
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
 }
 export function topupsView(allTopups = [], lang = 'fa', balance = 0, page = 0) {
@@ -253,10 +258,25 @@ export function topupsView(allTopups = [], lang = 'fa', balance = 0, page = 0) {
     `⭐ ${s.orderStatus}: ${x.status === 'paid' ? s.statusPaid : x.status === 'cancelled' ? s.statusCancelled : x.status === 'expired' ? s.statusExpired : s.statusPending}`, '');
   const rows = [[cb(s.addFunds, 'addfunds', 'success')]];
   if (pg.totalPages > 1) rows.push([...(pg.hasPrev ? [cb(fa?'⬅️ قبلی':'⬅️ Prev', `topups:${pg.page-1}`)] : []), cb(`${pg.page+1}/${pg.totalPages}`, 'noop'), ...(pg.hasNext ? [cb(fa?'بعدی ➡️':'Next ➡️', `topups:${pg.page+1}`)] : [])]);
-  rows.push([cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]);
+  rows.push(navRow(lang, 'profile'));
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
 }
-export const promoView = (lang = 'fa') => simpleView(t(lang).promoTitle, t(lang).promoBody, lang);
+export function promoView(lang = 'fa', codes = []) {
+  const fa = lang === 'fa';
+  if (!codes.length) return simpleView(t(lang).promoTitle,
+    fa ? 'هنوز کد تخفیفی نداری. با معرفی دوستات، از هر خریدشون یه کد تخفیف ۱ تا ۲۰٪ می‌گیری.' : 'No discount codes yet. Invite friends and earn a 1-20% code from each of their purchases.', lang);
+  const lines = [t(lang).promoTitle, ''];
+  for (const c of codes) {
+    const st = c.status === 'used' ? (fa ? '⚪ استفاده‌شده' : '⚪ Used')
+      : c.expiresAt && Date.now() > c.expiresAt ? (fa ? '⌛ منقضی‌شده' : '⌛ Expired')
+      : c.reserved ? (fa ? '🟡 رزرو سفارش در انتظار' : '🟡 Reserved by a pending order')
+      : (fa ? '🟢 فعال' : '🟢 Active');
+    lines.push(`🏷️ ${c.code} · ${c.percent}٪ · ${st}`,
+      ...(c.expiresAt ? [`📅 ${fa ? 'اعتبار تا' : 'Valid until'}: ${new Date(c.expiresAt).toISOString().slice(0, 10)}`] : []), '');
+  }
+  lines.push(fa ? 'موقع خرید، توی پیش‌فاکتور «ثبت کد تخفیف» رو بزن و کد رو وارد کن.' : 'At checkout, tap Enter discount code on the invoice and send the code.');
+  return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: [navRow(lang, 'profile')] } };
+}
 export const preorderView = (lang = 'fa') => simpleView(t(lang).preorderTitle, t(lang).preorderEmpty, lang);
 export const apiKeyView = (lang = 'fa') => simpleView(t(lang).apiKeyTitle, t(lang).apiKeyBody, lang);
 
@@ -275,21 +295,36 @@ export function infoView(lang = 'fa') {
   };
 }
 
-export function inviteView(botUsername, userId, lang = 'fa', count = 0, stats = null) {
-  const s = t(lang);
+export function inviteView(botUsername, userId, lang = 'fa', count = 0, stats = null, referrals = [], events = []) {
+  const s = t(lang), fa = lang === 'fa';
   const link = `https://t.me/${botUsername}?start=ref_${userId}`;
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('ProBot')}`;
+  const lines = [s.inviteTitle, '', s.inviteBody, '', link, '', s.inviteCount(stats?.total ?? count),
+    ...(stats ? [fa ? `📊 امروز: ${stats.today} · ۷ روز اخیر: ${stats.last7} · ۳۰ روز اخیر: ${stats.last30}` : `📊 Today: ${stats.today} · Last 7 days: ${stats.last7} · Last 30 days: ${stats.last30}`] : []),
+    '', fa ? '🎁 از هر خرید فعال‌شده رفرال‌هات، بر اساس مبلغ خرید یه کد تخفیف شخصی ۱ تا ۲۰٪ می‌گیری (یک‌بارمصرف، ۹۰ روز اعتبار).' : '🎁 Every activated purchase by your referrals earns you a personal one-time 1-20% discount code scaled by the purchase amount (valid 90 days).'];
+  if (referrals.length) {
+    lines.push('', fa ? '👥 رفرال‌های تو:' : '👥 Your referrals:');
+    for (const r of referrals.slice(0, 20)) {
+      const mine = events.filter((e) => e.referredUserId === r.id);
+      const total = mine.reduce((a, e) => a + (e.priceToman || 0), 0);
+      lines.push(`🆔 ${r.id}${r.username ? ` · @${r.username}` : ''}`,
+        ...(r.joinedAt ? [`📅 ${fa ? 'عضویت' : 'Joined'}: ${new Date(r.joinedAt).toISOString().slice(0, 10)}`] : []),
+        `🛍 ${fa ? 'خرید فعال‌شده' : 'Activated purchases'}: ${mine.length}${total ? ` · ${money(total, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+        ...(mine.length ? [`🏷️ ${fa ? 'کدهای گرفته‌شده' : 'Codes earned'}: ${mine.map((e) => `${e.code} (${e.percent}٪)`).join(' · ')}`] : []),
+        '');
+    }
+    if (referrals.length > 20) lines.push(fa ? `… و ${referrals.length - 20} نفر دیگه` : `… and ${referrals.length - 20} more`);
+  } else lines.push('', fa ? '👥 هنوز رفرالی نداری.' : '👥 No referrals yet.');
   return {
-    text: [s.inviteTitle, '', s.inviteBody, '', link, '', s.inviteCount(stats?.total ?? count),
-      ...(stats ? [lang==='fa' ? `📊 امروز: ${stats.today} · ۷ روز اخیر: ${stats.last7} · ۳۰ روز اخیر: ${stats.last30}` : `📊 Today: ${stats.today} · Last 7 days: ${stats.last7} · Last 30 days: ${stats.last30}`] : [])].join('\n'),
-    reply_markup: { inline_keyboard: [[{ text: s.share, url: shareUrl }], [cb(s.menuBtn, 'menu', 'success')]] },
+    text: lines.join('\n').trim(),
+    reply_markup: { inline_keyboard: [[{ text: s.share, url: shareUrl }], navRow(lang, 'profile')] },
   };
 }
 
 export function channelsView(lang = 'fa') {
   const s = t(lang);
   const rows = CHANNELS.map((c) => [{ text: `📣 ${lang === 'fa' ? c.nameFa : c.nameEn}`, url: `https://t.me/${c.username}` }]);
-  rows.push([cb(s.menuBtn, 'menu', 'success')]);
+  rows.push(navRow(lang, 'info'));
   return { text: s.channelsTitle, reply_markup: { inline_keyboard: rows } };
 }
 
@@ -297,7 +332,7 @@ export function supportView(lang = 'fa') {
   const s = t(lang);
   return {
     text: [s.supportTitle, '', s.supportBody].join('\n'),
-    reply_markup: { inline_keyboard: [[{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }], [cb(s.menuBtn, 'menu', 'success')]] },
+    reply_markup: { inline_keyboard: [[{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }], navRow(lang, 'info')] },
   };
 }
 
@@ -310,7 +345,7 @@ export function settingsView(lang = 'fa') {
   const s = t(lang);
   return {
     text: [s.settingsTitle, '', s.langBtn].join('\n'),
-    reply_markup: { inline_keyboard: [[cb(`🌐 ${s.langSwitch}`, 'lang:toggle')], [cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]] },
+    reply_markup: { inline_keyboard: [[cb(`🌐 ${s.langSwitch}`, 'lang:toggle')], navRow(lang, 'profile')] },
   };
 }
 
@@ -320,16 +355,14 @@ const balText=(v,lang)=>v==null?(lang==='fa'?'⚠️ موقتاً قابل خو�
 export async function shopAiHubView(lang='fa'){
  const subs=aiHubSubcategories(); const rows=[];
  for(let i=0;i<subs.length;i+=2) rows.push(subs.slice(i,i+2).map(c=>cb(`${c.icon} API ${c.name}`,`shop:sub:${c.id}`,'primary')));
- rows.push([cb(t(lang).shopRefresh,'shop:refresh:aihub')]);
- rows.push([cb(lang==='fa'?'⬅️ بازگشت':'⬅️ Back','shop'),cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop')]);
+ rows.push(navRow(lang,'shop'));
  return {text:lang==='fa'?'🧩 هوش مصنوعی | کلید API\n\nیه سرویس رو انتخاب کن:':'🧩 AI HUB | API KEYS\n\nPick a service:',reply_markup:{inline_keyboard:rows}};
 }
-export async function shopProductListView(title,products,lang='fa',back='shop',refresh='shop:refresh'){
+export async function shopProductListView(title,products,lang='fa',back='shop'){
  const rate=await getUsdToman();
  const rows=products.map(p=>[cb(`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?(rate?`${money(roundToman(finalPriceUsd(p)*rate),0)} ${lang==='fa'?'تومان':'Toman'}`:`$${money(finalPriceUsd(p))}`):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
  if(!products.length) rows.push([cb(lang==='fa'?'هنوز محصولی ثبت نشده':'No products yet','shop:noop')]);
- rows.push([cb(t(lang).shopRefresh,refresh)]);
- rows.push([cb(lang==='fa'?'⬅️ بازگشت':'⬅️ Back',back),cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop')]);
+ rows.push(navRow(lang,back));
  return {text:title,reply_markup:{inline_keyboard:rows}};
 }
 export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=false){
@@ -337,10 +370,9 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: $${money(finalPriceUsd(p))}${rate?` · ${money(roundToman(finalPriceUsd(p)*rate),0)} ${fa?'تومان':'Toman'}`:''}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you'}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${sold}`,`⭐ ${fa?'زمان فعال‌سازی':'Activation SLA'}: ${fa?`تا ${p.slaHours??24} ساعت`:`within ${p.slaHours??24}h`}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(rev.count?[`⭐ ${fa?'امتیاز کاربران':'User rating'}: ${rev.average}/5 (${rev.count})`]:[]),`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
  for(const d of p.details??[]) lines.push('',`⭐ ${fa?d.labelFa:d.labelEn}: ${fa?d.valueFa:d.valueEn}`);
  const shareLink=botUsername?`https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${botUsername}?start=prod_${p.id}`)}&text=${encodeURIComponent(fa?p.nameFa:p.nameEn)}`:null;
- const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)]]:[[cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)]]),
- [cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`),...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[])],
- [cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
- return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,[cb(t(lang).shopRefresh,`shop:refresh:product:${p.id}`)],[cb(fa?'⬅️ بازگشت':'⬅️ Back',p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`),cb(fa?'🛍 کاتالوگ':'🛍 Catalog','shop')]]}};
+ const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
+ [...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[]),cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
+ return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]}};
 }
 export async function orderConfirmView(p, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang), rate = await getUsdToman(), price = finalPriceUsd(p);
@@ -350,6 +382,7 @@ export async function orderConfirmView(p, lang = 'fa') {
   return { text, reply_markup: { inline_keyboard: [
     [cb(s.orderConfirmBtn, `shop:confirm:${p.id}`, 'success')],
     [cb(s.orderCancelBtn, `shop:product:${p.id}`, 'danger')],
+    navRow(lang, `shop:product:${p.id}`),
   ] } };
 }
 export function orderCreatedView(order, lang = 'fa') {
@@ -360,7 +393,7 @@ export function orderCreatedView(order, lang = 'fa') {
     `⭐ ${s.orderStatus}: ${s.statusPending}`, '', s.orderPayNote(order.id)].join('\n');
   return { text, reply_markup: { inline_keyboard: [
     [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
-    [cb(s.purchases, 'purchases'), cb(s.menuBtn, 'menu', 'success')],
+    navRow(lang, 'purchases'),
   ] } };
 }
 export function shopView(lang = 'fa') {
@@ -379,8 +412,7 @@ export function shopView(lang = 'fa') {
   }
   if (pair.length) rows.push(pair);
   rows.unshift([cb(lang==='fa'?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(lang==='fa'?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')]);
-  rows.push([cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(lang==='fa'?'⚖️ مقایسه':'⚖️ Compare', 'compare')]);
-  rows.push([cb(s.shopRefresh, 'shop:refresh')]);
+  rows.push([cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
   rows.push([cb(s.menuBtn, 'menu', 'success')]);
   return { text: [s.shopTitle, '', s.shopBody].join('\n'), reply_markup: { inline_keyboard: rows } };
 }
@@ -389,7 +421,7 @@ export function shopCategoryView(category, lang = 'fa', notified = false, notify
   const s = t(lang);
   const rows = [
     [cb(notified ? s.shopNotifyOff : s.shopNotify, `shop:notify:${category.id}`, notified ? 'danger' : 'success')],
-    [cb(s.shopBack, 'shop'), cb(s.menuBtn, 'menu', 'success')],
+    navRow(lang, 'shop'),
   ];
   const lines = [`${category.icon} ${category.name}`, '', s.shopComingSoon];
   if (notified) lines.push('', s.shopNotified);
@@ -399,7 +431,7 @@ export function shopCategoryView(category, lang = 'fa', notified = false, notify
 
 export function creditView(lang = 'fa') {
   const s = t(lang);
-  return { text: [s.creditTitle, '', s.creditBody].join('\n'), reply_markup: backMenu(lang) };
+  return { text: [s.creditTitle, '', s.creditBody].join('\n'), reply_markup: backMenu(lang, 'profile') };
 }
 
 // Persistent bottom keyboard mirroring the main menu grid.
@@ -449,7 +481,7 @@ const durationOf = (p, fa) => { const m = p.durationMonths ?? durationMonthsOf(p
   return m >= 12 ? (fa?'یک سال':'1 year') : m === 6 ? (fa?'شش ماه':'6 months') : m === 3 ? (fa?'سه ماه':'3 months') : (fa?'یک ماه':'1 month'); };
 export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const fa=lang==='fa';
-  if (!isProductAvailable(p)) return {text:fa?'❌ این محصول فعلاً ناموجود و قابل سفارش نیست.':'❌ This product is currently unavailable.',reply_markup:{inline_keyboard:[[cb(fa?'⬅️ بازگشت':'⬅️ Back',`shop:product:${p.id}`),cb(t(lang).menuBtn,'menu','success')]]}};
+  if (!isProductAvailable(p)) return {text:fa?'❌ این محصول فعلاً ناموجود و قابل سفارش نیست.':'❌ This product is currently unavailable.',reply_markup:{inline_keyboard:[navRow(lang,`shop:product:${p.id}`)]}};
   const rate=await getUsdToman();
   const usd=Math.round(finalPriceUsd(p)*(1-discount/100)*100)/100;
   const toman=rate?roundToman(usd*rate):null;
@@ -470,13 +502,13 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
     return [cb(label,`shop:pay:${m.id}:${p.id}`,m.id==='wallet'?(enough?'success':'danger'):m.style)];
   });
   rows.push([cb(fa?'🎁 ثبت کد تخفیف':'🎁 Enter discount code',`shop:promo:${p.id}`,'primary')]);
-  rows.push([cb(fa?'❌ انصراف و بازگشت':'❌ Cancel',`shop:product:${p.id}`,'danger')]);
+  rows.push(navRow(lang,`shop:product:${p.id}`));
   return {text:lines.join('\n'),reply_markup:{inline_keyboard:rows}};
 }
 export function promoPromptView(p, lang='fa'){
   const fa=lang==='fa';
   return {text:fa?'🎁 کد تخفیف رو بفرست:':'🎁 Send your discount code:',
-    reply_markup:{inline_keyboard:[[cb(fa?'❌ انصراف':'❌ Cancel',`shop:order:${p.id}`,'danger')]]}};
+    reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${p.id}`)]}};
 }
 export function paymentInstructionsView(order, method, lang='fa'){
   const fa=lang==='fa', s=t(lang);
@@ -494,7 +526,7 @@ export function paymentInstructionsView(order, method, lang='fa'){
     `⭐ ${s.orderStatus}: ${order.status==='paid'?s.statusPaid:s.statusPending}`,'',extra].join('\n');
   return {text,reply_markup:{inline_keyboard:[
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
-    [cb(s.purchases,'purchases'),cb(s.menuBtn,'menu','success')],
+    navRow(lang,'purchases'),
   ]}};
 }
 
@@ -512,6 +544,7 @@ export function starsInvoiceView(order, lang='fa'){
     [cb(fa?`⭐ پرداخت ${stars} Stars`:`⭐ Pay ${stars} Stars`,`shop:stars:pay:${order.id}`,'success')],
     [cb(fa?'🔄 استعلام وضعیت پرداخت':'🔄 Check payment status',`shop:stars:status:${order.id}`,'primary')],
     [cb(fa?'❌ لغو سفارش':'❌ Cancel order',`shop:stars:cancel:${order.id}`,'danger')],
+    navRow(lang,'purchases'),
   ]}};
 }
 export function starsStatusView(order, lang='fa'){
@@ -523,11 +556,11 @@ export function starsStatusView(order, lang='fa'){
     ...(order?[`🧾 ${s.orderId}: ${order.id}`,`⭐ ${fa?order.nameFa:order.nameEn}`]:[]),
     `⭐ ${s.orderStatus}: ${status}`].join('\n');
   return {text,reply_markup:{inline_keyboard:[
-    [cb(s.purchases,'purchases'),cb(s.menuBtn,'menu','success')],
+    navRow(lang,'purchases'),
   ]}};
 }
 
-// ---- Batch: search / popular / tracking / FAQ / cart / compare / watchlist / ledger / admin ----
+// ---- Batch: search / popular / tracking / FAQ / cart / watchlist / ledger / admin ----
 export const statusLabel = (status, lang = 'fa') => {
   const s = t(lang);
   return { pending_payment: s.statusPending, paid: s.statusPaid, processing: s.statusProcessing,
@@ -542,22 +575,22 @@ export const activationLabel = (status, lang = 'fa') => {
 export function searchPromptView(lang = 'fa') {
   const fa = lang === 'fa';
   return { text: fa ? '🔎 اسم محصول رو بفرست (مثلاً: کلاد، اسپاتیفای، ChatGPT):' : '🔎 Send a product name (e.g. Claude, Spotify, ChatGPT):',
-    reply_markup: { inline_keyboard: [[cb(fa ? '❌ انصراف' : '❌ Cancel', 'shop', 'danger')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'shop')] } };
 }
 export async function searchResultsView(query, products, lang = 'fa') {
   const fa = lang === 'fa';
   if (!products.length) return { text: fa ? `🔎 برای «${query}» محصولی پیدا نشد.` : `🔎 No products found for "${query}".`,
-    reply_markup: { inline_keyboard: [[cb(fa ? '🔎 جستجوی دوباره' : '🔎 Search again', 'shop:search', 'primary')], [cb(fa ? '🛍 کاتالوگ' : '🛍 Catalog', 'shop'), cb(t(lang).menuBtn, 'menu', 'success')]] } };
-  const v = await shopProductListView(fa ? `🔎 نتایج جستجو برای «${query}» (${products.length})` : `🔎 Results for "${query}" (${products.length})`, products, lang, 'shop', 'shop:search');
+    reply_markup: { inline_keyboard: [[cb(fa ? '🔎 جستجوی دوباره' : '🔎 Search again', 'shop:search', 'primary')], navRow(lang, 'shop')] } };
+  const v = await shopProductListView(fa ? `🔎 نتایج جستجو برای «${query}» (${products.length})` : `🔎 Results for "${query}" (${products.length})`, products, lang, 'shop');
   return v;
 }
 export async function popularView(products, lang = 'fa') {
-  return shopProductListView(lang === 'fa' ? '🔥 محصولات محبوب' : '🔥 Popular products', products, lang, 'shop', 'shop:popular');
+  return shopProductListView(lang === 'fa' ? '🔥 محصولات محبوب' : '🔥 Popular products', products, lang, 'shop');
 }
 export function trackOrderView(order, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang);
   if (!order) return { text: fa ? '🔎 سفارشی با این شماره پیدا نشد. شماره سفارش رو درست بفرست.' : '🔎 No order found with that ID.',
-    reply_markup: { inline_keyboard: [[cb(s.purchases, 'purchases'), cb(s.menuBtn, 'menu', 'success')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'purchases')] } };
   const lines = [fa ? '🔎 پیگیری سفارش' : '🔎 Order tracking', '',
     `🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa ? order.nameFa : order.nameEn}`,
@@ -572,12 +605,12 @@ export function trackOrderView(order, lang = 'fa') {
       : order.status === 'pending_payment' ? (fa ? 'برای تکمیل پرداخت از «خریدهای من» یا پشتیبانی اقدام کن.' : 'Complete payment from My purchases or via support.') : ''];
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: [
     [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
-    [cb(s.purchases, 'purchases'), cb(s.menuBtn, 'menu', 'success')]] } };
+    navRow(lang, 'purchases')] } };
 }
 export function trackPromptView(lang = 'fa') {
   const fa = lang === 'fa';
   return { text: fa ? '🔎 شماره سفارش رو بفرست (مثلاً PB-...):' : '🔎 Send your order ID (e.g. PB-...):',
-    reply_markup: { inline_keyboard: [[cb(fa ? '❌ انصراف' : '❌ Cancel', 'purchases', 'danger')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'purchases')] } };
 }
 const FAQ = {
   fa: [
@@ -600,16 +633,16 @@ const FAQ = {
 export function faqView(lang = 'fa', index = null) {
   const fa = lang === 'fa', items = FAQ[fa ? 'fa' : 'en'];
   if (index != null && items[index]) return { text: [`❓ ${items[index][0]}`, '', items[index][1]].join('\n'),
-    reply_markup: { inline_keyboard: [[cb(fa ? '⬅️ همه پرسش‌ها' : '⬅️ All questions', 'faq')], [cb(t(lang).menuBtn, 'menu', 'success')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'faq')] } };
   return { text: fa ? '❓ پرسش‌های متداول\n\nیه سؤال رو انتخاب کن:' : '❓ FAQ\n\nPick a question:',
     reply_markup: { inline_keyboard: [...items.map((q, i) => [cb(`❓ ${q[0]}`, `faq:${i}`, 'primary')]),
       [{ text: t(lang).supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
-      [cb(t(lang).menuBtn, 'menu', 'success')]] } };
+      navRow(lang, 'info')] } };
 }
 export async function cartView(items, lang = 'fa', balance = 0, discounts = []) {
   const fa = lang === 'fa', rate = await getUsdToman();
   if (!items.length) return { text: fa ? '🛒 سبد خریدت خالیه.' : '🛒 Your cart is empty.',
-    reply_markup: { inline_keyboard: [[cb(fa ? '🛍 کاتالوگ' : '🛍 Catalog', 'shop', 'success')], [cb(t(lang).menuBtn, 'menu', 'success')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'shop')] } };
   // Totals must match checkout exactly: per-item effective discount
   // (promo/loyalty/spin/VIP) and per-item Toman rounding.
   const lineUsd = items.map((p, i) => Math.round(finalPriceUsd(p) * (1 - (discounts[i] ?? 0) / 100) * 100) / 100);
@@ -622,22 +655,9 @@ export async function cartView(items, lang = 'fa', balance = 0, discounts = []) 
   const rows = items.map((p, i) => [cb(`🗑️ ${i + 1}. ${fa ? p.nameFa : p.nameEn}`, `cart:remove:${i}`, 'danger')]);
   if (totalToman && balance != null && balance >= totalToman) rows.push([cb(fa ? '👛 پرداخت همه با کیف پول' : '👛 Pay all with wallet', 'cart:checkout:wallet', 'success')]);
   rows.push([cb(fa ? '🧾 ثبت سفارش همه (پرداخت از پشتیبانی)' : '🧾 Order all (pay via support)', 'cart:checkout:support', 'primary')]);
-  rows.push([cb(fa ? '🗑️ خالی کردن سبد' : '🗑️ Clear cart', 'cart:clear', 'danger'), cb(fa ? '🛍 کاتالوگ' : '🛍 Catalog', 'shop')]);
-  rows.push([cb(t(lang).menuBtn, 'menu', 'success')]);
+  rows.push([cb(fa ? '🗑️ خالی کردن سبد' : '🗑️ Clear cart', 'cart:clear', 'danger')]);
+  rows.push(navRow(lang, 'shop'));
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: rows } };
-}
-export async function compareView(products, lang = 'fa') {
-  const fa = lang === 'fa', rate = await getUsdToman(), sold = await soldCounts();
-  if (!products.length) return { text: fa ? '⚖️ لیست مقایسه خالیه. از صفحه هر محصول «مقایسه» رو بزن.' : '⚖️ Compare list is empty. Tap Compare on any product page.',
-    reply_markup: { inline_keyboard: [[cb(fa ? '🛍 کاتالوگ' : '🛍 Catalog', 'shop', 'success')], [cb(t(lang).menuBtn, 'menu', 'success')]] } };
-  const lines = [fa ? '⚖️ مقایسه محصولات' : '⚖️ Compare products', ''];
-  for (const p of products) lines.push(`🧩 ${fa ? p.nameFa : p.nameEn}`,
-    `💵 $${money(finalPriceUsd(p))}${rate ? ` · ${money(roundToman(finalPriceUsd(p) * rate), 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
-    `⭐ ${fa ? 'فروخته‌شده' : 'Sold'}: ${sold[p.id] ?? 0}`, '');
-  const rows = products.map((p) => [cb(`🛒 ${fa ? p.nameFa : p.nameEn}`, `shop:order:${p.id}`, 'success')]);
-  rows.push([cb(fa ? '🗑️ پاک کردن مقایسه' : '🗑️ Clear compare', 'compare:clear', 'danger'), cb(fa ? '🛍 کاتالوگ' : '🛍 Catalog', 'shop')]);
-  rows.push([cb(t(lang).menuBtn, 'menu', 'success')]);
-  return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
 }
 const WATCH_LABEL = { USD: ['🇺🇸 دلار (تومان)', '🇺🇸 USD (Toman)'], GOLD18: ['🥇 گرم ۱۸ (تومان)', '🥇 Gold 18k gram (Toman)'], BTC: ['₿ بیت‌کوین ($)', '₿ BTC ($)'], ETH: ['Ξ اتریوم ($)', 'Ξ ETH ($)'], TON: ['💎 تون ($)', '💎 TON ($)'] };
 export function watchlistView(entries, lang = 'fa') {
@@ -649,13 +669,13 @@ export function watchlistView(entries, lang = 'fa') {
   const rows = Object.keys(WATCH_LABEL).map((a) => [cb(`${WATCH_LABEL[a][fa ? 0 : 1]}`, `watch:add:${a}`, 'primary')]);
   rows.push([cb(fa ? '🔄 بررسی قیمت‌ها' : '🔄 Check prices', 'watch:check', 'success')]);
   for (const e of entries) rows.push([cb(`🗑️ ${WATCH_LABEL[e.asset]?.[fa ? 0 : 1] ?? e.asset}`, `watch:remove:${e.asset}`, 'danger')]);
-  rows.push([cb(fa ? '📈 نرخ‌ها' : '📈 Rates', 'rates'), cb(t(lang).menuBtn, 'menu', 'success')]);
+  rows.push(navRow(lang, 'rates'));
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: rows } };
 }
 export function watchTargetPromptView(asset, lang = 'fa') {
   const fa = lang === 'fa';
   return { text: fa ? `🎯 قیمت هدف ${WATCH_LABEL[asset]?.[0] ?? asset} رو بفرست:` : `🎯 Send the target price for ${WATCH_LABEL[asset]?.[1] ?? asset}:`,
-    reply_markup: { inline_keyboard: [[cb(fa ? '❌ انصراف' : '❌ Cancel', 'watchlist', 'danger')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'watchlist')] } };
 }
 export function ledgerView(ledger = [], balance = 0, lang = 'fa') {
   const fa = lang === 'fa';
@@ -664,7 +684,7 @@ export function ledgerView(ledger = [], balance = 0, lang = 'fa') {
     `👛 ${fa ? 'موجودی' : 'Balance'}: ${balText(balance, lang)}`, ''];
   if (!ledger.length) lines.push(fa ? 'هنوز تراکنشی ثبت نشده.' : 'No transactions yet.');
   for (const x of ledger.slice(0, 20)) lines.push(`${typeLabel[x.type] ?? x.type}: ${x.amountToman >= 0 ? '+' : ''}${money(x.amountToman, 0)} ${fa ? 'تومان' : 'Toman'} · ${fa ? 'موجودی بعدش' : 'balance'} ${money(x.balanceAfter, 0)}${x.ref ? ` · ${x.ref}` : ''} · ${new Date(x.at).toISOString().slice(0, 10)}`);
-  return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[cb(t(lang).addFunds, 'addfunds', 'success')], [cb(t(lang).profile, 'profile'), cb(t(lang).menuBtn, 'menu', 'success')]] } };
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[cb(t(lang).addFunds, 'addfunds', 'success')], navRow(lang, 'profile')] } };
 }
 export function maintenanceView(lang = 'fa') {
   const fa = lang === 'fa';
@@ -679,7 +699,7 @@ export function onboardingView(lang='fa', name='') {
     fa?'۱) از کاتالوگ اشتراکت رو انتخاب کن.':'1) Pick a subscription in the catalog.',
     fa?'۲) با کیف پول، استارز یا از طریق پشتیبانی پرداخت کن.':'2) Pay with wallet, Stars, or via support.',
     fa?'۳) ما با پرداخت دلاری روی اکانت خودت فعالش می‌کنیم؛ رمزت رو هیچ‌وقت نفرست.':'3) We activate it on your account with USD payment; never send your password.',
-    fa?'🎁 با هر خرید فعال‌شده کش‌بک می‌گیری و با معرفی دوستات پاداش کیف پول.':'🎁 Activated orders earn cashback; inviting friends earns wallet rewards.'].join('\n'),
+    fa?'🎁 با هر خرید فعال‌شده کش‌بک می‌گیری و از هر خرید رفرال‌هات کد تخفیف ۱ تا ۲۰٪.':'🎁 Activated orders earn cashback; each referral purchase earns you a 1-20% discount code.'].join('\n'),
     reply_markup:{inline_keyboard:[[cb(fa?'🛍 شروع خرید':'🛍 Start shopping','shop','success')],[cb(t(lang).menuBtn,'menu','success')]]}};
 }
 export function termsView(lang='fa') {
@@ -689,35 +709,35 @@ export function termsView(lang='fa') {
     fa?'• فعال‌سازی معمولاً تا ۲۴ ساعت بعد از پرداخت انجام می‌شود.':'• Activation usually completes within 24h of payment.',
     fa?'• ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد، مبلغ کامل به کیف پول برمی‌گردد یا استارز برگشت داده می‌شود.':'• Activation guarantee: if activation is impossible, full refund to wallet or Stars back.',
     fa?'• رمز عبور اکانتت را هرگز اینجا نفرست.':'• Never send your account password here.',
-    fa?'• کش‌بک و پاداش معرفی فقط اعتبار کیف پول داخل پروبات است و قابل برداشت نقدی نیست.':'• Cashback/referral rewards are in-bot wallet credit only, not cash-withdrawable.'].join('\n'),
-    reply_markup:{inline_keyboard:[[cb(fa?'ℹ️ درباره پروبات':'ℹ️ About','about')],[cb(t(lang).menuBtn,'menu','success')]]}};
+    fa?'• کش‌بک فقط اعتبار کیف پول داخل پروبات است و قابل برداشت نقدی نیست. کد تخفیف معرفی شخصی و یک‌بارمصرف است.':'• Cashback is in-bot wallet credit only, not cash-withdrawable. Referral discount codes are personal and one-time.'].join('\n'),
+    reply_markup:{inline_keyboard:[[cb(fa?'ℹ️ درباره پروبات':'ℹ️ About','about')],navRow(lang,'info')]}};
 }
 export function aboutView(lang='fa') {
   const fa=lang==='fa';
   return { text:[fa?'ℹ️ درباره پروبات':'ℹ️ About ProBot','',
     fa?'پروبات فروشگاه فعال‌سازی اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی است؛ شفافیت قیمت: قیمت رسمی دلاری + ۲۰٪ کارمزد خدمت، بدون موجودی و فروش اکانت آماده.':'ProBot activates digital subscriptions and AI tools; transparent pricing: official USD price + 20% service fee, no stock and no ready-made accounts.',
     '',fa?`پشتیبانی: @${SUPPORT_USERNAME}`:`Support: @${SUPPORT_USERNAME}`].join('\n'),
-    reply_markup:{inline_keyboard:[[cb(fa?'📜 قوانین':'📜 Terms','terms'),{text:t(lang).supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],[cb(t(lang).menuBtn,'menu','success')]]}};
+    reply_markup:{inline_keyboard:[[cb(fa?'📜 قوانین':'📜 Terms','terms'),{text:t(lang).supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],navRow(lang,'info')]}};
 }
-export async function favoritesView(uid, lang='fa') {
+export async function favoritesView(uid, lang='fa', back='shop') {
   const fa=lang==='fa';
   const ids=await getFavorites(uid);
   const products=ids.map(id=>shopProduct(id)).filter(Boolean);
   if(!products.length) return {text:fa?'❤️ هنوز علاقه‌مندی نداری. از صفحه هر محصول قلب رو بزن.':'❤️ No favorites yet. Tap the heart on any product page.',
-    reply_markup:{inline_keyboard:[[cb(fa?'🛍 کاتالوگ':'🛍 Catalog','shop','success')],[cb(t(lang).menuBtn,'menu','success')]]}};
-  return shopProductListView(fa?'❤️ علاقه‌مندی‌های من':'❤️ My favorites',products,lang,'profile','favorites');
+    reply_markup:{inline_keyboard:[navRow(lang,back)]}};
+  return shopProductListView(fa?'❤️ علاقه‌مندی‌های من':'❤️ My favorites',products,lang,back);
 }
 export function ticketPromptView(lang='fa', orderId=null) {
   const fa=lang==='fa';
   return { text:fa?`🎫 مشکلت رو بنویس${orderId?` (سفارش ${orderId})`:''}؛ تیکت ثبت می‌شه و پشتیبانی جواب می‌ده:`:`🎫 Describe your issue${orderId?` (order ${orderId})`:''}; a ticket will be created:`,
-    reply_markup:{inline_keyboard:[[cb(fa?'❌ انصراف':'❌ Cancel','support','danger')]]}};
+    reply_markup:{inline_keyboard:[navRow(lang,'support')]}};
 }
 export function ticketsView(tickets=[], lang='fa') {
   const fa=lang==='fa';
   const lines=[fa?'🎫 تیکت‌های من':'🎫 My tickets',''];
   if(!tickets.length) lines.push(fa?'هنوز تیکتی ثبت نکردی.':'No tickets yet.');
   for(const x of tickets.slice(0,10)) lines.push(`🎫 ${x.id} · ${x.status==='open'?(fa?'🟢 باز':'🟢 Open'):(fa?'⚪ بسته':'⚪ Closed')}`,x.text.slice(0,120),...((x.replies??[]).slice(-1).map(r=>`💬 ${r.text.slice(0,200)}`)),'');
-  return {text:lines.join('\n').trim(),reply_markup:{inline_keyboard:[[cb(fa?'➕ تیکت جدید':'➕ New ticket','ticket:new','success')],[{text:t(lang).supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],[cb(t(lang).menuBtn,'menu','success')]]}};
+  return {text:lines.join('\n').trim(),reply_markup:{inline_keyboard:[[cb(fa?'➕ تیکت جدید':'➕ New ticket','ticket:new','success')],[{text:t(lang).supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],navRow(lang,'profile')]}};
 }
 export function renewalsView(orders=[], lang='fa') {
   const fa=lang==='fa';
@@ -727,13 +747,13 @@ export function renewalsView(orders=[], lang='fa') {
   const rows=[];
   for(const x of due){ lines.push(`⭐ ${fa?x.order.nameFa:x.order.nameEn}`,`📅 ${fa?'انقضا':'Expires'}: ${new Date(x.expiresAt).toISOString().slice(0,10)} (${x.daysLeft<=0?(fa?'منقضی شده':`expired`):fa?`${x.daysLeft} روز مانده`:`${x.daysLeft} days left`})`,'');
     if(x.order.productId) rows.push([cb(fa?`🔁 تمدید ${x.order.nameFa}`:`🔁 Renew ${x.order.nameEn}`,`shop:order:${x.order.productId}`,'success')]); }
-  rows.push([cb(t(lang).purchases,'purchases'),cb(t(lang).menuBtn,'menu','success')]);
+  rows.push(navRow(lang,'profile'));
   return {text:lines.join('\n').trim(),reply_markup:{inline_keyboard:rows}};
 }
 export function reviewPickView(product, lang='fa') {
   const fa=lang==='fa';
   return { text:fa?`⭐ به «${product.nameFa}» چند ستاره می‌دی؟ (فقط خریداران پرداخت‌کرده)`:`⭐ Rate "${product.nameEn}" (verified buyers only)`,
-    reply_markup:{inline_keyboard:[[1,2,3,4,5].map(n=>cb(`${n}⭐`,`review:${product.id}:${n}`)) ,[cb(fa?'⬅️ بازگشت':'⬅️ Back',`shop:product:${product.id}`)]]}};
+    reply_markup:{inline_keyboard:[[1,2,3,4,5].map(n=>cb(`${n}⭐`,`review:${product.id}:${n}`)),navRow(lang,`shop:product:${product.id}`)]}};
 }
 
 export function spinView(status = {}, lang = 'fa') {
@@ -746,19 +766,19 @@ export function spinView(status = {}, lang = 'fa') {
       : (fa ? 'هر روز یه چرخش رایگان داری؛ تا ۱۵٪ تخفیف روی خرید بعدی.' : 'One free spin every day; up to 15% off your next purchase.')];
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: [
     ...(status.spunToday ? [] : [[cb(fa ? '🎡 بچرخون' : '🎡 Spin', 'spin:go', 'success')]]),
-    [cb(fa ? '🛍 کاتالوگ' : '🛍 Catalog', 'shop'), cb(t(lang).menuBtn, 'menu', 'success')],
+    navRow(lang, 'profile'),
   ] } };
 }
 export function giftCardView(lang = 'fa') {
   const fa = lang === 'fa';
   return { text: [fa ? '🎁 کارت هدیه پروبات' : '🎁 ProBot gift card', '',
     fa ? 'اگه کد کارت هدیه داری، روی دکمه زیر بزن و کد رو بفرست؛ مبلغش به کیف پولت اضافه می‌شه. هر کد فقط یک‌بار قابل استفاده‌ست.' : 'If you have a gift card code, tap below and send it; the amount is added to your wallet. Each code works once.'].join('\n'),
-    reply_markup: { inline_keyboard: [[cb(fa ? '🎁 وارد کردن کد' : '🎁 Enter code', 'gift:redeem', 'success')], [cb(t(lang).profile, 'profile'), cb(t(lang).menuBtn, 'menu', 'success')]] } };
+    reply_markup: { inline_keyboard: [[cb(fa ? '🎁 وارد کردن کد' : '🎁 Enter code', 'gift:redeem', 'success')], navRow(lang, 'profile')] } };
 }
 export function giftPromptView(lang = 'fa') {
   const fa = lang === 'fa';
   return { text: fa ? '🎁 کد کارت هدیه رو بفرست:' : '🎁 Send your gift card code:',
-    reply_markup: { inline_keyboard: [[cb(fa ? '❌ انصراف' : '❌ Cancel', 'gift', 'danger')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'gift')] } };
 }
 export function vipView(status = {}, lang = 'fa') {
   const fa = lang === 'fa';
@@ -768,7 +788,7 @@ export function vipView(status = {}, lang = 'fa') {
       : (fa ? 'VIP یعنی تخفیف خودکار روی خریدها و اولویت در فعال‌سازی. با رسیدن به سطح الماس وفاداری (۵۰ میلیون تومان خرید) خودکار فعال می‌شه؛ برای فعال‌سازی دستی با پشتیبانی در تماس باش.' : 'VIP means an automatic discount and priority activation. It activates automatically at Diamond loyalty (50M Toman spent); contact support for manual activation.')];
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: [
     [{ text: t(lang).supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
-    [cb(t(lang).profile, 'profile'), cb(t(lang).menuBtn, 'menu', 'success')],
+    navRow(lang, 'profile'),
   ] } };
 }
 export function systemStatusView(status = {}, lang = 'fa') {
@@ -778,10 +798,10 @@ export function systemStatusView(status = {}, lang = 'fa') {
     lines.push(`${svc.ok ? '🟢' : '🔴'} ${fa ? svc.fa : svc.en}: ${svc.ok ? (fa ? 'فعال' : 'Operational') : (fa ? 'مختل / غیرفعال' : 'Down / disabled')}`);
   if (status.usdToman) lines.push('', `${fa ? 'نرخ دلار آزاد' : 'Free-market USD'}: ${money(status.usdToman, 0)} ${fa ? 'تومان' : 'Toman'}`);
   lines.push(`${fa ? 'بررسی' : 'Checked'}: ${new Date(status.checkedAt ?? Date.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
-  return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[cb(fa ? '🔄 بررسی دوباره' : '🔄 Recheck', 'status')], [cb(t(lang).menuBtn, 'menu', 'success')]] } };
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[cb(fa ? '🔄 بررسی دوباره' : '🔄 Recheck', 'status')], navRow(lang, 'profile')] } };
 }
 export function invoiceTextView(text, orderId, lang = 'fa') {
   const fa = lang === 'fa';
   return { text: text ?? (fa ? 'فاکتور پیدا نشد.' : 'Invoice not found.'),
-    reply_markup: { inline_keyboard: [[cb(fa ? '🧾 خریدهای من' : '🧾 My purchases', 'purchases'), cb(t(lang).menuBtn, 'menu', 'success')]] } };
+    reply_markup: { inline_keyboard: [navRow(lang, 'purchases')] } };
 }

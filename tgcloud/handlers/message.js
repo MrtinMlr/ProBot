@@ -4,21 +4,21 @@ import {
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, compareView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
-import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate } from '../lib/referral.js';
+import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { listOrders, listOrdersResult, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
-import { shopProduct, validateDiscount, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
-import { getCart, getCompare, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, clearSearchWaiting, getWatchWaiting, clearWatchWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
+import { shopProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
+import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, clearSearchWaiting, getWatchWaiting, clearWatchWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
-import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, clearTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, setGiftWaiting, getGiftWaiting, clearGiftWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
+import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, clearTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, setGiftWaiting, getGiftWaiting, clearGiftWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
 
 export default async function (payload) {
   const chatId = payload?.chat?.id;
@@ -154,7 +154,7 @@ export default async function (payload) {
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
     purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
-    promo: () => promoView(lang),
+    promo: async () => promoView(lang, await listReferralCodes(user.id)),
     preorder: () => preorderView(lang),
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
@@ -162,14 +162,13 @@ export default async function (payload) {
       const paid = orders.filter((o) => o.status === 'paid');
       return profileView(user, lang, { balance: w.error ? null : w.balance, orders: orders.length, successfulOrders: paid.length, joinDate: jd ?? fs,
         spent: paid.reduce((a, o) => a + (o.priceToman ?? 0), 0) }); },
-    invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id)),
+    invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id), await listReferrals(user.id), await listReferralEvents(user.id)),
     faq: () => faqView(lang),
     search: async () => { await setSearchWaiting(user.id); return searchPromptView(lang); },
     popular: () => popularView(popularProducts(), lang),
     cart: async () => { const items = (await getCart(user.id)).map((id) => shopProduct(id)).filter(Boolean);
       const discounts = []; for (const p of items) discounts.push(await effectiveDiscount(user.id, p.id));
       return cartView(items, lang, await getBalance(user.id), discounts); },
-    compare: async () => compareView((await getCompare(user.id)).map((id) => shopProduct(id)).filter(Boolean), lang),
     watchlist: async () => watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang),
     ledger: async () => { const w = await getWallet(user.id); return ledgerView(w.ledger ?? [], w.balance, lang); },
     channels: () => channelsView(lang),
@@ -198,7 +197,7 @@ export default async function (payload) {
     '/profile': 'profile', '/invite': 'invite', '/channels': 'channels',
     '/support': 'support', '/settings': 'settings', '/help': 'help',
     '/faq': 'faq', '/search': 'search', '/popular': 'popular', '/cart': 'cart',
-    '/compare': 'compare', '/watchlist': 'watchlist', '/ledger': 'ledger', '/terms': 'terms', '/about': 'about', '/favorites': 'favorites', '/ticket': 'ticket', '/renewals': 'renewals', '/spin': 'spin', '/gift': 'gift', '/vip': 'vip', '/status': 'status',
+    '/watchlist': 'watchlist', '/ledger': 'ledger', '/terms': 'terms', '/about': 'about', '/favorites': 'favorites', '/ticket': 'ticket', '/renewals': 'renewals', '/spin': 'spin', '/gift': 'gift', '/vip': 'vip', '/status': 'status',
   };
   if (command === '/invoice') {
     const id = text.split(/\s+/)[1];
@@ -436,7 +435,7 @@ export default async function (payload) {
     if (promoProductId && shopProduct(promoProductId)) {
       await clearPromoWaiting(user.id);
       const product = shopProduct(promoProductId);
-      const check = validateDiscount(text, { priceUsd: finalPriceUsd(product) });
+      const check = await validateDiscountForUser(text, user.id, { priceUsd: finalPriceUsd(product) });
       const limits = check.ok ? await checkDiscountLimits(text, user.id) : check;
       if (!check.ok || !limits.ok) {
         const reason = !check.ok ? check.reason : limits.reason;
@@ -444,6 +443,8 @@ export default async function (payload) {
           exhausted: lang==='fa'?'❌ ظرفیت استفاده از این کد تموم شده.':'❌ This code is fully used.',
           perUser: lang==='fa'?'❌ قبلاً از این کد استفاده کردی.':'❌ You already used this code.',
           min: lang==='fa'?`❌ این کد برای خریدهای بالای $${check.minUsd} است.`:`❌ This code needs a purchase over $${check.minUsd}.`,
+          not_yours: lang==='fa'?'❌ این کد تخفیف شخصی و مال کاربر دیگه‌ایه.':'❌ This is a personal code belonging to another user.',
+          reserved: lang==='fa'?'❌ این کد برای یه سفارش در انتظار رزرو شده.':'❌ This code is reserved by a pending order.',
         }[reason] ?? (lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.');
         await send({ text: msg });
         return send(await invoiceView(product, lang, 0, await getBalance(user.id)));

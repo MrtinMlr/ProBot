@@ -291,7 +291,7 @@ export async function rateCategoryView(cat, lang = 'fa', force = false) {
   const keyboard = {
     inline_keyboard: [
       [cb(x.refresh, `rates:refresh:${cat}`)],
-      [cb(x.back, 'rates'), cb(x.menu, 'menu', 'success')],
+      [cb(x.back, 'rates', 'primary'), cb(x.menu, 'menu', 'success')],
     ],
   };
   try {

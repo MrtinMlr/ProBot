@@ -1,7 +1,7 @@
 import { createOrder, listOrders, updateOrder, getPromoAppliedRecord } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
-import { shopProduct, isProductAvailable, finalPriceUsd, roundToman } from './shop.js';
+import { shopProduct, isProductAvailable, finalPriceUsd, roundToman, validateDiscountForUser } from './shop.js';
 import { loyaltyFor } from './extras.js';
 import { grantOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent } from './features.js';
 
@@ -21,13 +21,21 @@ export async function loyaltyDiscountPercent(userId) {
 // Promo / loyalty / daily spin / VIP never stack; the best one wins.
 // The promo code is attached only when the promo itself wins, so its
 // quota is consumed on payment only for a discount actually given.
-export async function effectiveDiscountInfo(userId, productId) {
+export async function effectiveDiscountInfo(userId, productId, { excludePromo = false } = {}) {
   const spent = await spentToman(userId);
-  const [promo, spin, vip] = await Promise.all([
+  const [promoRaw, spin, vip] = await Promise.all([
     getPromoAppliedRecord(userId, productId),
     spinDiscountPercent(userId).catch(() => 0),
     vipDiscountPercent(userId, spent).catch(() => 0),
   ]);
+  // Re-validate an applied code at checkout: a personal referral code
+  // that was used/reserved/expired since applying must not discount again.
+  let promo = excludePromo ? { percent: 0, code: null } : promoRaw;
+  if (promo.code && promo.code.startsWith('REF-')) {
+    const check = await validateDiscountForUser(promo.code, userId).catch(() => ({ ok: false }));
+    if (!check.ok) promo = { percent: 0, code: null };
+    else promo = { percent: check.percent, code: promo.code };
+  }
   const percent = Math.max(promo.percent, loyaltyFor(spent).bonusPercent, spin, vip);
   return { percent, code: promo.code && promo.percent >= percent && percent > 0 ? promo.code : null };
 }
@@ -95,8 +103,11 @@ export async function checkoutWallet(user, productIds, rate) {
   // Promo + loyalty per product (better wins, no stacking) — wallet
   // checkout must honour an applied discount code exactly like Stars/card.
   const lines = [];
+  const usedCodes = new Set();
   for (const p of products) {
-    const { percent: discount, code } = await effectiveDiscountInfo(user.id, p.id);
+    let { percent: discount, code } = await effectiveDiscountInfo(user.id, p.id);
+    if (code && usedCodes.has(code)) ({ percent: discount, code } = await effectiveDiscountInfo(user.id, p.id, { excludePromo: true }));
+    if (code) usedCodes.add(code);
     const usd = priceWithDiscount(p, discount);
     lines.push({ product: p, usd, toman: roundToman(usd * rate), discount, code });
   }
@@ -155,8 +166,11 @@ export async function checkoutSupport(user, productIds, rate) {
   const checkoutId = randomId('CO');
   const created = [];
   let discount = 0;
+  const usedCodes = new Set();
   for (let i = 0; i < products.length; i++) {
-    const { percent: lineDiscount, code } = await effectiveDiscountInfo(user.id, products[i].id);
+    let { percent: lineDiscount, code } = await effectiveDiscountInfo(user.id, products[i].id);
+    if (code && usedCodes.has(code)) ({ percent: lineDiscount, code } = await effectiveDiscountInfo(user.id, products[i].id, { excludePromo: true }));
+    if (code) usedCodes.add(code);
     discount = Math.max(discount, lineDiscount);
     const order = await createOrder(user, products[i], rate, {
       paymentMethod: 'card', discount: lineDiscount, discountCode: code, allowDuplicate: true, checkoutId, checkoutIndex: i,
@@ -178,8 +192,8 @@ export async function activateOrder(api, userId, order) {
   await auditLog('order.activate', userId, { orderId: order.id, cashback: rewards.cashback }).catch(() => {});
   try {
     await api.sendMessage({ chat_id: userId, text: `✅ سفارشت فعال شد!\n🧾 ${order.id}\n🛍 ${order.nameFa}${rewards.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}` });
-    if (rewards.referrerId && rewards.referralReward)
-      await api.sendMessage({ chat_id: rewards.referrerId, text: `🎁 پاداش معرفی: ${rewards.referralReward.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` });
+    if (rewards.referrerId && rewards.referralCode && !rewards.referralAlreadyIssued)
+      await api.sendMessage({ chat_id: rewards.referrerId, text: `🎁 پاداش معرفی!\nیکی از رفرال‌هات خرید کرد و کد تخفیف ${rewards.referralPercent}٪ گرفتی:\n\n🏷️ ${rewards.referralCode}\n\nاین کد فقط برای خودته، یک‌بار قابل استفاده‌ست و ۹۰ روز اعتبار داره. موقع خرید توی بخش «ثبت کد تخفیف» واردش کن.` });
   } catch { /* customer unreachable; activation itself succeeded */ }
   return { ok: true, order: updated, already: false, rewards };
 }

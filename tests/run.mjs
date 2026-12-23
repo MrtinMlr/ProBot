@@ -12,15 +12,16 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopProductView, favoritesView, inviteView, promoView, navRow } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
 import { ADMIN_CHAT_ID } from '../tgcloud/lib/config.js';
 import { dailyWalletUsage } from '../tgcloud/lib/wallet.js';
-import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, grantOrderRewards, createGiftCard, redeemGiftCard, listGiftCards, spinWheel, spinStatus, spinPrize, setVip, vipStatus, systemStatus, orderInvoiceText, ordersCsv, usersCsv, referralFraudCheck } from '../tgcloud/lib/features.js';
+import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, grantOrderRewards, referralDiscountPercentForPurchase, listReferralCodes, listReferralEvents, createGiftCard, redeemGiftCard, listGiftCards, spinWheel, spinStatus, spinPrize, setVip, vipStatus, systemStatus, orderInvoiceText, ordersCsv, usersCsv, referralFraudCheck } from '../tgcloud/lib/features.js';
 import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
+import { validateDiscountForUser } from '../tgcloud/lib/shop.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -340,19 +341,29 @@ await test('round5: tickets and reviews', async () => {
   assert.equal(await addReview(83, 'claude-pro', 9), null);
 });
 
-await test('round5: cashback + referral reward idempotent, renewal + spend chart', async () => {
+await test('round5: cashback + referral discount code idempotent, renewal + spend chart', async () => {
   __test.dbRows = [{ tgId: 85, referredBy: 86 }];
   __test.store.set('wallet:85', { balance: 0, topups: [], ledger: [], locked: false });
   __test.store.set('wallet:86', { balance: 0, topups: [], ledger: [], locked: false });
-  const order = { id: 'PB-CB1', userId: 85, status: 'paid', priceToman: 10000000, paidAt: Date.now(), activatedAt: Date.now(), nameEn: 'Claude Pro — 1 month', productId: 'claude-pro' };
+  const order = { id: 'PB-CB1', userId: 85, username: 'ref85', status: 'paid', priceToman: 10000000, paidAt: Date.now(), activatedAt: Date.now(), nameEn: 'Claude Pro — 1 month', nameFa: 'کلاد پرو', productId: 'claude-pro' };
   const rewards = await grantOrderRewards(order);
   assert.equal(rewards.cashback, 200000); // 2%
-  assert.equal(rewards.referralReward, 500000); // 5% capped
+  assert.equal(rewards.referralPercent, 10); // 10M Toman purchase -> 10%
+  assert.match(rewards.referralCode, /^REF-/);
   assert.equal((await getWallet(85)).balance, 200000);
-  assert.equal((await getWallet(86)).balance, 500000);
+  assert.equal((await getWallet(86)).balance, 0, 'referral reward is a discount code, not wallet credit');
   const again = await grantOrderRewards(order);
+  assert.equal(again.referralCode, rewards.referralCode, 'same order returns same code');
+  assert.equal((await listReferralCodes(86)).length, 1, 'no duplicate code per order');
   assert.equal((await getWallet(85)).balance, 200000, 'cashback must not double-credit');
-  assert.equal((await getWallet(86)).balance, 500000, 'referral reward must not double-credit');
+  // Every further purchase earns another code, percent scaled 1..20.
+  assert.equal(referralDiscountPercentForPurchase(500000), 1);
+  assert.equal(referralDiscountPercentForPurchase(4500000), 5);
+  assert.equal(referralDiscountPercentForPurchase(99000000), 20);
+  const second = await grantOrderRewards({ ...order, id: 'PB-CB2', priceToman: 25000000 });
+  assert.equal(second.referralPercent, 20);
+  assert.notEqual(second.referralCode, rewards.referralCode);
+  assert.equal((await listReferralEvents(86)).length, 2);
   assert.equal(await creditWallet(85, 1000, null, 'cashback'), null, 'ref required');
   const due = renewalReminders([{ ...order, activatedAt: Date.now() - 25 * 86400000 }], 7);
   assert.equal(due.length, 1); assert.ok(due[0].daysLeft <= 7);
@@ -560,6 +571,57 @@ await test('round7: admin /paid confirms manual order + topup, direct PB trackin
   const track = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === 106).at(-1);
   assert.match(track.payload.text, /پیگیری سفارش/);
   assert.match(track.payload.text, new RegExp(o.id));
+});
+
+
+await test('referral code is personal, one-time, reserved then consumed on payment', async () => {
+  __test.dbRows = [{ tgId: 201, referredBy: 202 }];
+  const rewards = await grantOrderRewards({ id: 'PB-REF1', userId: 201, status: 'paid', priceToman: 3000000, nameFa: 'x', nameEn: 'x', productId: 'claude-pro' });
+  assert.equal(rewards.referralPercent, 3);
+  const code = rewards.referralCode;
+  assert.equal((await validateDiscountForUser(code, 202)).percent, 3);
+  assert.equal((await validateDiscountForUser(code, 999)).reason, 'not_yours');
+  const product = shopProduct('claude-pro');
+  const o1 = await createOrder({ id: 202 }, product, 100000, { paymentMethod: 'card', discount: 3, discountCode: code });
+  assert.ok(o1);
+  assert.equal((await validateDiscountForUser(code, 202)).reason, 'reserved');
+  assert.equal(await createOrder({ id: 202 }, product, 100000, { paymentMethod: 'usdt', discount: 3, discountCode: code }), null,
+    'reserved code cannot discount a second pending order');
+  await updateOrder(202, o1.id, { status: 'cancelled' });
+  assert.equal((await validateDiscountForUser(code, 202)).ok, true, 'cancel releases the code');
+  const o2 = await createOrder({ id: 202 }, product, 100000, { paymentMethod: 'card', discount: 3, discountCode: code });
+  await updateOrder(202, o2.id, { status: 'paid', paidAt: Date.now() });
+  assert.equal((await validateDiscountForUser(code, 202)).reason, 'exhausted', 'paid consumes the code');
+  assert.equal((await listReferralCodes(202))[0].status, 'used');
+});
+
+await test('UI: favorites replaces compare, no shop refresh, back/home nav everywhere', async () => {
+  const shop = shopView('fa');
+  const shopBtns = shop.reply_markup.inline_keyboard.flat();
+  assert.ok(shopBtns.some((b) => b.callback_data === 'favorites'), 'catalog has favorites');
+  assert.ok(!shopBtns.some((b) => String(b.callback_data).includes('compare')), 'no compare button');
+  assert.ok(!shopBtns.some((b) => String(b.callback_data).includes('refresh')), 'no catalog refresh');
+  const product = await shopProductView(shopProduct('claude-pro'), 'fa', 'ProBotTest', false);
+  const rows = product.reply_markup.inline_keyboard;
+  assert.ok(!rows.flat().some((b) => String(b.callback_data).includes('compare') || String(b.callback_data).includes('refresh')));
+  assert.deepEqual(rows.at(-1), navRow('fa', 'shop:sub:claude'));
+  assert.equal(rows.at(-1)[0].style, 'primary', 'back is blue');
+  assert.equal(rows.at(-1)[1].style, 'success', 'home is green');
+  assert.equal(rows.at(-1)[1].callback_data, 'menu');
+  await toggleFavorite(301, 'claude-pro');
+  const favs = await favoritesView(301, 'fa', 'shop');
+  assert.match(favs.reply_markup.inline_keyboard.flat().map((b) => b.text).join(' '), /کلاد/);
+  assert.deepEqual(favs.reply_markup.inline_keyboard.at(-1), navRow('fa', 'shop'));
+  const promo = promoView('fa', [{ code: 'REF-TEST1234', percent: 7, status: 'active', expiresAt: Date.now() + 86400000 }]);
+  assert.match(promo.text, /REF-TEST1234/);
+  assert.deepEqual(promo.reply_markup.inline_keyboard.at(-1), navRow('fa', 'profile'));
+  const invite = inviteView('ProBotTest', 202, 'fa', 1, { total: 1, today: 1, last7: 1, last30: 1 },
+    [{ id: 201, username: 'ref201', joinedAt: Date.now() }],
+    [{ referredUserId: 201, priceToman: 3000000, percent: 3, code: 'REF-TEST1234' }]);
+  assert.match(invite.text, /201/);
+  assert.match(invite.text, /@ref201/);
+  assert.match(invite.text, /REF-TEST1234 \(3٪\)/);
+  assert.deepEqual(invite.reply_markup.inline_keyboard.at(-1), navRow('fa', 'profile'));
 });
 
 

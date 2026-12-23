@@ -1,17 +1,17 @@
 import { api } from 'sdk';
 import {
-  t, mainMenu, profileView, inviteView, channelsView, supportView,
+  t, mainMenu, navRow, profileView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopCategoryView, shopAiHubView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, popularView, trackOrderView, faqView, cartView, compareView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
+  searchPromptView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
-import { referralCount, referralStats, joinDate } from '../lib/referral.js';
+import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable } from '../lib/shop.js';
-import { getCart, addToCart, removeFromCart, clearCart, getCompare, toggleCompare, clearCompare, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites } from '../lib/extras.js';
-import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, vipStatus, systemStatus, featureFlags, orderInvoiceText } from '../lib/features.js';
+import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites } from '../lib/extras.js';
+import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
@@ -45,8 +45,7 @@ export default async function (payload) {
   if (!data || !payload?.from?.id) { if (payload?.id) await api.answerCallbackQuery({ callback_query_id: payload.id }); return; }
   const chatId = payload?.message?.chat?.id;
   const messageId = payload?.message?.message_id;
-  const toast = data?.startsWith('shop:refresh') ? t(await getLang(payload.from ?? {})).shopRefreshed : undefined;
-  if (payload?.id) await api.answerCallbackQuery({ callback_query_id: payload.id, ...(toast ? { text: toast } : {}) });
+  if (payload?.id) await api.answerCallbackQuery({ callback_query_id: payload.id });
   if (!chatId || !messageId) return;
   const user = payload.from ?? {};
   let lang = await getLang(user);
@@ -74,26 +73,26 @@ export default async function (payload) {
     credit: async () => addFundsView(lang, await getBalance(user.id)),
     purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
-    promo: () => promoView(lang),
+    promo: async () => promoView(lang, await listReferralCodes(user.id)),
     preorder: () => preorderView(lang),
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
     profile: async () => profileView(user, lang, await profileStats(user)),
-    invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id)),
+    invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id), await listReferrals(user.id), await listReferralEvents(user.id)),
     channels: () => channelsView(lang),
     support: () => supportView(lang),
     help: () => helpView(lang),
     settings: () => settingsView(lang),
     faq: () => faqView(lang),
     cart: async () => cartViewFor(user, lang),
-    compare: async () => compareView((await getCompare(user.id)).map((id) => shopProduct(id)).filter(Boolean), lang),
     watchlist: async () => watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang),
     ledger: async () => { const w = await getWallet(user.id); return ledgerView(w.ledger ?? [], w.balance, lang); },
     'shop:search': async () => { await setSearchWaiting(user.id); return searchPromptView(lang); },
     'shop:popular': () => popularView(popularProducts(), lang),
     'lang:toggle': () => settingsView(lang),
     terms: () => termsView(lang), about: () => aboutView(lang),
-    favorites: () => favoritesView(user.id, lang),
+    favorites: () => favoritesView(user.id, lang, 'shop'),
+    'favorites:profile': () => favoritesView(user.id, lang, 'profile'),
     ticket: async () => ticketsView(await listUserTickets(user.id), lang),
     'ticket:new': async () => { await setTicketWaiting(user.id); return ticketPromptView(lang); },
     renewals: async () => renewalsView(await listOrders(user.id), lang),
@@ -125,7 +124,7 @@ export default async function (payload) {
     const r = await spinWheel(user.id);
     view = r.ok
       ? { text: r.percent > 0 ? (lang==='fa' ? `🎡 ${r.percent}٪ تخفیف بردی! روی خرید بعدی خودکار اعمال می‌شه.` : `🎡 You won ${r.percent}% off! It applies automatically to your next purchase.`) : (lang==='fa' ? '🎡 این بار تخفیفی نیومد. فردا دوباره بچرخون.' : '🎡 No discount this time. Spin again tomorrow.'),
-          reply_markup: { inline_keyboard: [[cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop','success')],[cb(t(lang).menuBtn,'menu','success')]] } }
+          reply_markup: { inline_keyboard: [[cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop','success')],navRow(lang,'profile')] } }
       : spinView(await spinStatus(user.id), lang);
     try{await api.editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{}
     return;
@@ -146,7 +145,6 @@ export default async function (payload) {
   const trackM=/^track:([A-Za-z0-9-]+)$/.exec(data);
   const cartAdd=/^cart:add:([a-z0-9_-]+)$/.exec(data);
   const cartRemove=/^cart:remove:(\d+)$/.exec(data);
-  const cmpToggle=/^compare:toggle:([a-z0-9_-]+)$/.exec(data);
   const watchAdd=/^watch:add:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
   const watchRemove=/^watch:remove:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
   if (purchasesPage) { const r=await listOrdersResult(user.id); view=purchasesView(r.orders, lang, r.error, Number(purchasesPage[1])); }
@@ -167,7 +165,7 @@ export default async function (payload) {
   else if (faqM) view=faqView(lang, Number(faqM[1]));
   else if (trackM) view=trackOrderView(await getOrder(user.id, trackM[1]), lang);
   else if (cartAdd && isProductAvailable(shopProduct(cartAdd[1]))) { const r=await addToCart(user.id, cartAdd[1]);
-    view = r.error ? { text: lang==='fa'?'❌ سبد خرید موقتاً قابل ذخیره نیست. دوباره تلاش کن.':'❌ Cart could not be saved. Try again.', reply_markup:{inline_keyboard:[[cb(t(lang).menuBtn,'menu','success')]]} }
+    view = r.error ? { text: lang==='fa'?'❌ سبد خرید موقتاً قابل ذخیره نیست. دوباره تلاش کن.':'❌ Cart could not be saved. Try again.', reply_markup:{inline_keyboard:[navRow(lang,'shop')]} }
       : await cartViewFor(user, lang); }
   else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartViewFor(user, lang); }
   else if (data==='cart:clear') { await clearCart(user.id); view=await cartView([], lang, await getBalance(user.id)); }
@@ -185,18 +183,16 @@ export default async function (payload) {
           WALLET_LOCKED: lang==='fa'?'🔒 کیف پولت قفله؛ با پشتیبانی در تماس باش.':'🔒 Your wallet is locked; contact support.',
           DAILY_LIMIT: lang==='fa'?'❌ سقف خرج روزانه کیف پول پر شده.':'❌ Daily wallet spending limit reached.' }[r.code]
           ?? (lang==='fa'?'❌ خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Checkout failed and nothing was charged. Try again.');
-        view={ text:msg, reply_markup:{inline_keyboard:[[cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart','cart','primary')],[cb(t(lang).menuBtn,'menu','success')]]} };
+        view={ text:msg, reply_markup:{inline_keyboard:[navRow(lang,'cart')]} };
       } else {
         if (data==='cart:checkout:support') for (const o of r.orders) await notifyPendingOrder(api, o, user);
         await clearCart(user.id);
         view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}`),'',
           data.endsWith('wallet')?(lang==='fa'?'از کیف پول پرداخت شد و فعال‌سازی شروع می‌شود.':'Paid from wallet; activation will start.'):(lang==='fa'?'شماره سفارش‌ها رو به پشتیبانی بفرست تا پرداخت رو تکمیل کنی.':'Send the order IDs to support to complete payment.')].join('\n'),
-          reply_markup:{inline_keyboard:[[ {text:t(lang).purchases,callback_data:'purchases'} ],[ {text:t(lang).menuBtn,callback_data:'menu',style:'success'} ]]}};
+          reply_markup:{inline_keyboard:[navRow(lang,'purchases')]}};
       }
     }
   }
-  else if (cmpToggle && shopProduct(cmpToggle[1])) { const list=await toggleCompare(user.id,cmpToggle[1]); view=await compareView(list.map(id=>shopProduct(id)).filter(Boolean),lang); }
-  else if (data==='compare:clear') { await clearCompare(user.id); view=await compareView([],lang); }
   else if (watchAdd) { await setWatchWaiting(user.id,watchAdd[1]); view=watchTargetPromptView(watchAdd[1],lang); }
   else if (watchRemove) { await removeWatch(user.id,watchRemove[1]); view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang); }
   else if (data==='watch:check') view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang);
@@ -307,14 +303,14 @@ export default async function (payload) {
   const sub=/^shop:(?:refresh:)?sub:([a-z0-9]+)$/.exec(data??'');
   const prod=/^shop:(?:refresh:)?product:([a-z0-9_-]+)$/.exec(data??'');
   if(data==='shop:refresh:aihub') view=await shopAiHubView(lang);
-  else if(sub && aiSubcategory(sub[1])) view=await shopProductListView(`🧩 API ${aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub',`shop:refresh:sub:${sub[1]}`);
+  else if(sub && aiSubcategory(sub[1])) view=await shopProductListView(`🧩 API ${aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub');
   else if(prod && shopProduct(prod[1])) view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1]));
   else {
     const m = /^shop:(cat|notify):([a-z0-9]+)$/.exec(data ?? '');
     const category = m ? shopCategory(m[2]) : null;
     if (!category) return;
     if(category.id==='aihub' && m[1]==='cat') view=await shopAiHubView(lang);
-    else if(m[1]==='cat' && shopProducts(category.id).length) view=await shopProductListView(`${category.icon} ${category.name}`,shopProducts(category.id),lang,'shop',`shop:refresh:cat:${category.id}`);
+    else if(m[1]==='cat' && shopProducts(category.id).length) view=await shopProductListView(`${category.icon} ${category.name}`,shopProducts(category.id),lang,'shop');
     else {
       if (m[1] === 'notify') {
         const result = await toggleNotify(category.id, user.id);

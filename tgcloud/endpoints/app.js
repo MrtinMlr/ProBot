@@ -6,10 +6,10 @@ import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listA
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
 import { getWallet, createTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX } from '../lib/wallet.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
-import { validateDiscount, checkDiscountLimits } from '../lib/shop.js';
+import { validateDiscountForUser, checkDiscountLimits } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
-import { referralCount, referralStats } from '../lib/referral.js';
-import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
+import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
+import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
 // admin actions are re-checked server-side against ADMIN_CHAT_ID.
@@ -46,7 +46,7 @@ async function profile(user) {
     })),
     topups: (wallet.topups ?? []).slice(0, 20),
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets: await listUserTickets(user.id).catch(()=>[]),
-    joinedAt: joined, referrals: refs, referralStats: refStats,
+    joinedAt: joined, referrals: refs, referralStats: refStats, referralList: await listReferrals(user.id).catch(() => []), referralEvents: await listReferralEvents(user.id).catch(() => []), referralCodes: await listReferralCodes(user.id).catch(() => []),
     loyalty: loyaltyFor(spent), support: SUPPORT_USERNAME,
     vip: await vipStatus(user.id, spent).catch(() => null), spin: await spinStatus(user.id).catch(() => null),
   };
@@ -172,12 +172,12 @@ export default async function (input, ctx) {
       if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const code = String(input.code ?? '').trim().slice(0, 40);
       if (!code) throw new EndpointError('کد تخفیف رو وارد کن.');
-      const check = validateDiscount(code, { priceUsd: finalPriceUsd(p) });
+      const check = await validateDiscountForUser(code, user.id, { priceUsd: finalPriceUsd(p) });
       const limits = check.ok ? await checkDiscountLimits(code, user.id) : check;
       if (!check.ok || !limits.ok) {
         const reason = !check.ok ? check.reason : limits.reason;
         throw new EndpointError({ expired: 'این کد تخفیف منقضی شده.', exhausted: 'ظرفیت استفاده از این کد تموم شده.',
-          perUser: 'قبلاً از این کد استفاده کردی.', min: `این کد برای خریدهای بالای $${check.minUsd} است.` }[reason]
+          perUser: 'قبلاً از این کد استفاده کردی.', min: `این کد برای خریدهای بالای $${check.minUsd} است.`, not_yours: 'این کد تخفیف شخصی و مال کاربر دیگه‌ایه.', reserved: 'این کد برای یه سفارش در انتظار رزرو شده.' }[reason]
           ?? 'این کد تخفیف معتبر نیست.', { code: 'PROMO_INVALID' });
       }
       // Quota consumed only on actual payment, not on apply.
@@ -274,7 +274,7 @@ export default async function (input, ctx) {
       return { ok: true, filename: `probot-invoice-${order.id}.txt`, text: orderInvoiceText(order, 'fa') };
     }
     case 'terms':
-      return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا ۲۴ ساعت. رمز عبور را هرگز نفرست. کش‌بک و پاداش معرفی اعتبار داخل پروبات است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + ۲۰٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
+      return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا ۲۴ ساعت. رمز عبور را هرگز نفرست. کش‌بک اعتبار داخل پروبات است و کد تخفیف معرفی شخصی و یک‌بارمصرف است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + ۲۰٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
     case 'profile':
       return { ok: true, profile: await profile(user), cart: await cartState(user, rate) };
 

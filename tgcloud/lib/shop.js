@@ -57,8 +57,62 @@ export function validateDiscount(code, { now = Date.now(), priceUsd = null } = {
 }
 const usesKey = (code) => `discount-uses:${String(code).trim().toUpperCase()}`;
 const userUsesKey = (code, uid) => `discount-uses:${String(code).trim().toUpperCase()}:${uid}`;
+// Personal one-time discount codes (referral rewards). Stored in kv by
+// code; owner-only, reserved by the first pending order that uses the
+// code, consumed only when that order is actually paid.
+export const normalizeDiscountCode = (code) => String(code ?? '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40);
+const personalKey = (code) => `personal-discount:${normalizeDiscountCode(code)}`;
+export async function personalDiscountEntry(code) {
+  const c = normalizeDiscountCode(code);
+  if (!c.startsWith('REF-')) return null;
+  try { const v = await kv.get(personalKey(c)); return v && typeof v === 'object' ? { ...v, code: c } : null; }
+  catch { return null; }
+}
+export async function createPersonalDiscountCode({ code, percent, ownerId, expiresAt = null, source = null }) {
+  const c = normalizeDiscountCode(code);
+  const pct = Math.min(20, Math.max(1, Math.round(Number(percent) || 0)));
+  if (!c.startsWith('REF-') || !ownerId) return null;
+  const existing = await personalDiscountEntry(c);
+  if (existing) return existing.ownerId === ownerId ? existing : null;
+  const entry = { code: c, percent: pct, ownerId, source, status: 'active',
+    createdAt: Date.now(), expiresAt, reservedByOrderId: null, usedByOrderId: null, usedAt: null };
+  try { await kv.set(personalKey(c), entry); } catch { return null; }
+  return entry;
+}
+export async function validateDiscountForUser(code, userId, opts = {}) {
+  const statik = validateDiscount(code, opts);
+  if (statik.ok) return statik;
+  const e = await personalDiscountEntry(code);
+  if (!e || !(Number(e.percent) > 0)) return { ok: false, reason: 'invalid', percent: 0 };
+  if (e.ownerId !== userId) return { ok: false, reason: 'not_yours', percent: 0 };
+  if (e.status === 'used') return { ok: false, reason: 'exhausted', percent: 0 };
+  if (e.status !== 'active') return { ok: false, reason: 'invalid', percent: 0 };
+  if (e.expiresAt && (opts.now ?? Date.now()) > e.expiresAt) return { ok: false, reason: 'expired', percent: 0 };
+  if (e.reservedByOrderId && e.reservedByOrderId !== opts.orderId) return { ok: false, reason: 'reserved', percent: 0 };
+  return { ok: true, percent: Math.min(20, Number(e.percent)), entry: e, personal: true };
+}
+export async function reservePersonalDiscount(code, userId, orderId) {
+  const e = await personalDiscountEntry(code);
+  if (!e) return true; // static code: nothing to reserve
+  if (e.ownerId !== userId || e.status !== 'active') return false;
+  if (e.reservedByOrderId && e.reservedByOrderId !== orderId) return false;
+  if (e.reservedByOrderId === orderId) return true;
+  try { await kv.set(personalKey(code), { ...e, reservedByOrderId: orderId }); return true; }
+  catch { return false; }
+}
+export async function releasePersonalDiscount(code, orderId) {
+  const e = await personalDiscountEntry(code);
+  if (!e || e.status !== 'active' || e.reservedByOrderId !== orderId) return false;
+  try { await kv.set(personalKey(code), { ...e, reservedByOrderId: null }); return true; }
+  catch { return false; }
+}
 // Check maxUses / perUserLimit without consuming.
 export async function checkDiscountLimits(code, userId) {
+  const personal = await personalDiscountEntry(code);
+  if (personal) {
+    const v = await validateDiscountForUser(code, userId);
+    return v.ok ? { ok: true } : { ok: false, reason: v.reason };
+  }
   const e = discountEntry(code); if (!e) return { ok: false, reason: 'invalid' };
   try {
     if (e.maxUses && Number(await kv.get(usesKey(code)) || 0) >= e.maxUses) return { ok: false, reason: 'exhausted' };
@@ -74,6 +128,15 @@ export async function redeemDiscount(code, userId, ref = null) {
   try {
     const claimKey = ref ? `discount-redeemed:${ref}` : null;
     if (claimKey && await kv.get(claimKey)) return true;
+    const personal = await personalDiscountEntry(code);
+    if (personal) {
+      if (personal.ownerId !== userId) return false;
+      if (personal.status === 'used') return personal.usedByOrderId === ref;
+      if (personal.status !== 'active') return false;
+      await kv.set(personalKey(code), { ...personal, status: 'used', usedByOrderId: ref, usedAt: Date.now(), reservedByOrderId: null });
+      if (claimKey) await kv.set(claimKey, normalizeDiscountCode(code));
+      return true;
+    }
     await kv.set(usesKey(code), Number(await kv.get(usesKey(code)) || 0) + 1);
     await kv.set(userUsesKey(code, userId), Number(await kv.get(userUsesKey(code, userId)) || 0) + 1);
     if (claimKey) await kv.set(claimKey, String(code).trim().toUpperCase());
