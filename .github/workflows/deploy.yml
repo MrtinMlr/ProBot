@@ -98,3 +98,10 @@ jobs:
           print('Injected ADMIN_CHAT_ID and CARDGOZAR_API_KEY into the deploy copy of config.js')
           PY
       - name: Sync snapshot from Telegram Serverless
+        run: npx tgcloud fetch
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+      - name: Deploy
+        run: npx tgcloud push
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
