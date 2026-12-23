@@ -724,9 +724,19 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   assert.equal(__test.store.get(`search-wait:${uid}`) ?? null, null, 'home tap clears search prompt');
   await msg('دولینگو');
   assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/);
-  // Invalid Stars amount keeps the prompt but offers back/home buttons.
+  // Non-numeric text during the Stars prompt is a search, never an error,
+  // even with no search prompt armed (stale Stars state from old messages).
+  __test.store.set(`stars-wait:${uid}`, 1);
+  await msg('دولینگو');
+  assert.match(lastText(), /نتایج جستجو/, 'product name overrides stale Stars prompt');
+  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/);
+  assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'Stars prompt dropped by search text');
   __test.store.set(`stars-wait:${uid}`, 1);
   await msg('abc');
+  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/, 'non-numeric text does not error');
+  // A numeric amount under the minimum still errors with back/home buttons.
+  __test.store.set(`stars-wait:${uid}`, 1);
+  await msg('10');
   const invalid = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1);
   assert.match(invalid.payload.text, /حداقل ۵۰ استارز/);
   assert.deepEqual(invalid.payload.reply_markup.inline_keyboard.at(-1), navRow('fa', 'shop:tgsub:tg-stars'));
