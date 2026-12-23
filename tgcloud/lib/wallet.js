@@ -137,7 +137,14 @@ export async function creditTopup(uid, id, patch = {}) {
 export async function debitWallet(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid);
-  if (w.error || w.locked || w.balance < amountToman) return null;
+  if (w.error) return null;
+  // Idempotent by ref: a retried debit for the same checkout/order must
+  // never charge twice. Same ref with a different amount is a conflict.
+  if (ref) {
+    const prior = (w.ledger ?? []).find((x) => x.type === 'purchase' && x.ref === ref);
+    if (prior) return Math.abs(prior.amountToman) === amountToman ? w.balance : null;
+  }
+  if (w.locked || w.balance < amountToman) return null;
   if (dailyWalletUsage(w).debitToman + amountToman > DAILY_DEBIT_LIMIT_TOMAN) return null;
   w.balance -= amountToman;
   addLedger(w, 'purchase', -amountToman, ref);

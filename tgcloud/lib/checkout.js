@@ -24,10 +24,14 @@ export async function effectiveDiscount(userId, productId) {
 const priceWithDiscount = (product, discount) =>
   Math.round(finalPriceUsd(product) * (1 - discount / 100) * 100) / 100;
 
-async function cancelOrders(userId, orders) {
+async function cancelOrders(userId, orders, compensationOk = true) {
   for (const o of orders) {
-    if (o.status === 'paid')
+    if (o.status === 'paid' && compensationOk)
       await updateOrder(userId, o.id, { status: 'refunded', refundedAt: Date.now(), refundStatus: 'succeeded', activationStatus: 'failed' });
+    else if (o.status === 'paid')
+      // Compensation refund did NOT move: never claim refunded. Stay paid
+      // with refundStatus failed so admin can retry the refund.
+      await updateOrder(userId, o.id, { refundStatus: 'failed', refundFailedAt: Date.now(), activationStatus: 'failed' });
     else if (o.status === 'pending_payment')
       await updateOrder(userId, o.id, { status: 'cancelled', cancelledAt: Date.now() });
   }
@@ -41,11 +45,15 @@ export async function checkoutWallet(user, productIds, rate) {
   const products = productIds.map((id) => shopProduct(id));
   if (products.some((p) => !isProductAvailable(p))) return { ok: false, code: 'UNAVAILABLE', orders: [] };
 
-  const discount = await loyaltyDiscountPercent(user.id);
-  const lines = products.map((p) => {
+  // Promo + loyalty per product (better wins, no stacking) — wallet
+  // checkout must honour an applied discount code exactly like Stars/card.
+  const lines = [];
+  for (const p of products) {
+    const discount = await effectiveDiscount(user.id, p.id);
     const usd = priceWithDiscount(p, discount);
-    return { product: p, usd, toman: roundToman(usd * rate) };
-  });
+    lines.push({ product: p, usd, toman: roundToman(usd * rate), discount });
+  }
+  const discount = Math.max(...lines.map((l) => l.discount));
   const totalToman = lines.reduce((s, l) => s + l.toman, 0);
 
   // Validate wallet fully before creating anything.
@@ -60,7 +68,7 @@ export async function checkoutWallet(user, productIds, rate) {
   const created = [];
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
-      paymentMethod: 'wallet', discount, allowDuplicate: true,
+      paymentMethod: 'wallet', discount: lines[i].discount, allowDuplicate: true,
       checkoutId, checkoutIndex: i,
     });
     if (!order || order.status !== 'pending_payment' || order.priceToman !== lines[i].toman) {
@@ -82,9 +90,9 @@ export async function checkoutWallet(user, productIds, rate) {
     if (!updated || updated.status !== 'paid') {
       // Compensation: refund the whole checkout once (idempotent by ref),
       // then mark every order cancelled/refunded. Cart stays intact upstream.
-      await refundWallet(user.id, totalToman, `${checkoutId}:refund`);
-      await cancelOrders(user.id, [...paid, ...created.slice(paid.length)]);
-      return { ok: false, code: 'PAYMENT_FAILED', orders: [] };
+      const refundedBalance = await refundWallet(user.id, totalToman, `${checkoutId}:refund`);
+      await cancelOrders(user.id, [...paid, ...created.slice(paid.length)], refundedBalance != null);
+      return { ok: false, code: 'PAYMENT_FAILED', orders: [], compensationFailed: refundedBalance == null };
     }
     paid.push(updated);
   }
@@ -93,15 +101,18 @@ export async function checkoutWallet(user, productIds, rate) {
 
 // Create pending orders for support/manual payment (validate all first).
 export async function checkoutSupport(user, productIds, rate) {
+  if (!Number.isFinite(rate) || rate <= 0) return { ok: false, code: 'NO_RATE', orders: [] };
   const products = (productIds ?? []).map((id) => shopProduct(id));
   if (!products.length || products.some((p) => !isProductAvailable(p)))
     return { ok: false, code: 'UNAVAILABLE', orders: [] };
-  const discount = await loyaltyDiscountPercent(user.id);
   const checkoutId = randomId('CO');
   const created = [];
+  let discount = 0;
   for (let i = 0; i < products.length; i++) {
+    const lineDiscount = await effectiveDiscount(user.id, products[i].id);
+    discount = Math.max(discount, lineDiscount);
     const order = await createOrder(user, products[i], rate, {
-      paymentMethod: 'card', discount, allowDuplicate: true, checkoutId, checkoutIndex: i,
+      paymentMethod: 'card', discount: lineDiscount, allowDuplicate: true, checkoutId, checkoutIndex: i,
     });
     if (!order) { await cancelOrders(user.id, created); return { ok: false, code: 'ORDER_FAILED', orders: [] }; }
     created.push(order);
@@ -136,6 +147,12 @@ export async function refundOrder(api, userId, order) {
   await updateOrder(userId, order.id, { refundStatus: 'processing', refundAttemptAt: Date.now() });
 
   let method = null;
+  if (order.paymentMethod === 'stars' && !order.telegramPaymentChargeId) {
+    // Stars order without a charge id: explicit error, never silently
+    // convert to a wallet refund (that would pay out twice / wrong rail).
+    const failed = await updateOrder(userId, order.id, { refundStatus: 'failed', refundFailedAt: Date.now() });
+    return { ok: false, code: 'STARS_CHARGE_MISSING', order: failed ?? order };
+  }
   if (order.paymentMethod === 'stars' && order.telegramPaymentChargeId) {
     try {
       await api.refundStarPayment({ user_id: userId, telegram_payment_charge_id: order.telegramPaymentChargeId });

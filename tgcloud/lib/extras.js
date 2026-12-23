@@ -3,22 +3,34 @@ import { MAINTENANCE_MODE } from './config.js';
 
 // Extra user state in kv: cart, compare list, price watchlist, known-user
 // registry (for admin broadcast/stats), first-seen date, maintenance override.
-const getArr = async (key) => { try { const v = await kv.get(key); return Array.isArray(v) ? v : []; } catch { return []; } };
+const getArr = async (key) => (await getArrResult(key)).items;
+// Honest read: KV error is distinguishable from a genuinely empty list.
+export async function getArrResult(key) {
+  try { const v = await kv.get(key); if (v == null) return { items: [], error: false };
+    return Array.isArray(v) ? { items: v, error: false } : { items: [], error: true };
+  } catch { return { items: [], error: true }; }
+}
 const setVal = async (key, v) => { try { await kv.set(key, v); return true; } catch { return false; } };
 
 // ---- Cart (product ids, max 10, duplicates allowed as quantity) ----
 const cartKey = (uid) => `cart:${uid}`;
 export const getCart = (uid) => getArr(cartKey(uid));
+export const getCartResult = (uid) => getArrResult(cartKey(uid));
 export async function addToCart(uid, productId) {
-  const cart = await getCart(uid);
-  if (cart.length >= 10) return { cart, full: true };
-  cart.push(productId); await setVal(cartKey(uid), cart);
-  return { cart, full: false };
+  const { items: cart, error } = await getCartResult(uid);
+  if (error) return { ok: false, error: true, cart: [], full: false };
+  if (cart.length >= 10) return { ok: false, cart, full: true };
+  const next = [...cart, productId];
+  if (!await setVal(cartKey(uid), next)) return { ok: false, error: true, cart, full: false };
+  return { ok: true, cart: next, full: false };
 }
 export async function removeFromCart(uid, index) {
-  const cart = await getCart(uid);
-  if (index >= 0 && index < cart.length) cart.splice(index, 1);
-  await setVal(cartKey(uid), cart); return cart;
+  const { items: cart, error } = await getCartResult(uid);
+  if (error) return { ok: false, error: true, cart: [] };
+  const next = [...cart];
+  if (index >= 0 && index < next.length) next.splice(index, 1);
+  if (!await setVal(cartKey(uid), next)) return { ok: false, error: true, cart };
+  return { ok: true, cart: next };
 }
 export const clearCart = (uid) => setVal(cartKey(uid), []);
 
@@ -26,10 +38,12 @@ export const clearCart = (uid) => setVal(cartKey(uid), []);
 const cmpKey = (uid) => `compare:${uid}`;
 export const getCompare = (uid) => getArr(cmpKey(uid));
 export async function toggleCompare(uid, productId) {
-  let list = await getCompare(uid);
+  const read = await getArrResult(cmpKey(uid));
+  if (read.error) return { ok: false, error: true, list: [] };
+  let list = read.items;
   if (list.includes(productId)) list = list.filter((x) => x !== productId);
   else { if (list.length >= 3) list = [...list.slice(1), productId]; else list.push(productId); }
-  await setVal(cmpKey(uid), list); return list;
+  const ok = await setVal(cmpKey(uid), list); return ok ? list : { ok: false, error: true, list: read.items };
 }
 export const clearCompare = (uid) => setVal(cmpKey(uid), []);
 
@@ -116,8 +130,11 @@ export function loyaltyFor(spentToman = 0) {
 // ---- Favorites (Mini App + bot share the same kv list) ----
 const favKey = (uid) => `favorites:${uid}`;
 export const getFavorites = (uid) => getArr(favKey(uid));
+export const getFavoritesResult = (uid) => getArrResult(favKey(uid));
 export async function toggleFavorite(uid, productId) {
-  let list = await getFavorites(uid);
+  const read = await getFavoritesResult(uid);
+  if (read.error) return { ok: false, error: true, favorites: [], favorite: false };
+  let list = read.items;
   const on = !list.includes(productId);
   list = on ? [...list, productId].slice(-50) : list.filter((x) => x !== productId);
   const ok = await setVal(favKey(uid), list);

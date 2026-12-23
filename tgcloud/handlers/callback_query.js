@@ -99,7 +99,9 @@ export default async function (payload) {
   const watchRemove=/^watch:remove:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
   if (faqM) view=faqView(lang, Number(faqM[1]));
   else if (trackM) view=trackOrderView(await getOrder(user.id, trackM[1]), lang);
-  else if (cartAdd && isProductAvailable(shopProduct(cartAdd[1]))) { await addToCart(user.id, cartAdd[1]); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
+  else if (cartAdd && isProductAvailable(shopProduct(cartAdd[1]))) { const r=await addToCart(user.id, cartAdd[1]);
+    view = r.error ? { text: lang==='fa'?'❌ سبد خرید موقتاً قابل ذخیره نیست. دوباره تلاش کن.':'❌ Cart could not be saved. Try again.', reply_markup:{inline_keyboard:[[cb(t(lang).menuBtn,'menu','success')]]} }
+      : await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
   else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
   else if (data==='cart:clear') { await clearCart(user.id); view=await cartView([], lang, await getBalance(user.id)); }
   else if (data==='cart:checkout:wallet' || data==='cart:checkout:support') {

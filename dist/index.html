@@ -103,7 +103,7 @@ tg?.ready(); tg?.expand();
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('fa-IR');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S = null, tab = 'shop', cat = 'popular', products = [], rateCat = 'currency', adminData = null;
+let S = null, tab = 'home', cat = 'popular', products = [], rateCat = 'currency', adminData = null;
 let busy = false, filter = { duration:'', sort:'', maxUsd:'' };
 
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),3200); }
@@ -117,14 +117,18 @@ function call(action, data={}){
 }
 async function guard(fn){
   if(busy) return; busy = true;
-  document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  // Restore each button to ITS prior state: unavailable products etc.
+  // must stay disabled after the operation finishes.
+  const btns=[...document.querySelectorAll('button')];
+  const prior=btns.map(b=>b.disabled);
+  btns.forEach(b=>b.disabled=true);
   try{ await fn(); }catch(e){ toast(e.message); }
-  finally{ busy=false; document.querySelectorAll('button').forEach(b=>b.disabled=false); }
+  finally{ busy=false; btns.forEach((b,i)=>{ if(b.isConnected) b.disabled=prior[i]; }); }
 }
-const TABS=[['shop','🛍','فروشگاه'],['cart','🧺','سبد'],['wallet','👛','کیف پول'],['orders','🧾','سفارش‌ها'],['rates','📈','نرخ‌ها'],['profile','👤','پروفایل']];
+const TABS=[['home','🏠','خانه'],['shop','🛍','فروشگاه'],['cart','🧺','سبد'],['services','✨','سرویس‌های من'],['profile','👤','پروفایل']];
 function renderNav(){
-  const tabs=[...TABS]; if(S?.profile?.isAdmin) tabs.push(['admin','🛠','ادمین']);
-  $('#nav').innerHTML=tabs.map(([id,ic,label])=>`<button class="${tab===id?'on':''}" onclick="go('${id}')"><span class="ic">${ic}</span>${label}</button>`).join('');
+  const cartCount=S?.cart?.items?.length||0;
+  $('#nav').innerHTML=TABS.map(([id,ic,label])=>`<button class="${tab===id?'on':''}" onclick="go('${id}')"><span class="ic">${ic}${id==='cart'&&cartCount?`<sup style="color:var(--bad);font-weight:900">${fmt(cartCount)}</sup>`:''}</span>${label}</button>`).join('');
 }
 function go(id){ tab=id; renderNav(); render(); window.scrollTo({top:0}); }
 function skeletons(n=6){ return `<div class="grid">${'<div class="skel"></div>'.repeat(n)}</div>`; }
@@ -150,8 +154,8 @@ function viewShop(){
   const cats=[{id:'popular',icon:'🔥',name:'محبوب‌ها'},{id:'favorites',icon:'♥',name:'علاقه‌مندی‌ها'},...S.categories];
   return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن ✨</h2>
   <p>پرداخت دلاری توسط ما انجام می‌شه؛ تو فقط پلن رو انتخاب کن و با کیف پول، استارز یا کریپتو پرداخت کن.</p>
-  <div class="row"><button class="ghost" onclick="go('wallet')">👛 موجودی: ${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</button>
-  <button class="ghost" onclick="go('orders')">🧾 سفارش‌های من</button></div></div>
+  <div class="row"><button class="ghost" onclick="go('profile')">👛 موجودی: ${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</button>
+  <button class="ghost" onclick="go('services')">✨ سرویس‌های من</button></div></div>
   <div class="searchwrap"><span>🔎</span><input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"></div>
   <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickCat('${c.id}')">${c.icon} ${esc(c.name)}</button>`).join('')}</div>
   <div class="filters">
@@ -166,15 +170,18 @@ function viewShop(){
   <div class="grid">${products.map(productCard).join('')||'<div class="empty"><span class="big">🔍</span>محصولی با این فیلتر پیدا نشد.</div>'}</div>
   <p class="muted">خدمت فعال‌سازی اشتراک: قیمت رسمی + ۲۰٪ کارمزد، با نرخ دلار بازار آزاد و رند تومانی.</p>`;
 }
+let catalogSeq = 0;
 async function loadCatalog(extra={}){
+  const seq = ++catalogSeq;
   const r = await call('catalog',{category:cat,...filter,...extra});
+  if(seq !== catalogSeq) return; // stale response must not overwrite newer
   products = r.products; render();
 }
 async function pickCat(id){ cat=id; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
 async function setFilter(k,v){ filter[k]=v; try{ await loadCatalog(); }catch(e){ toast(e.message); } }
 let searchTimer;
-function search(q){ clearTimeout(searchTimer); searchTimer=setTimeout(async()=>{
-  try{ const r=await call('catalog',{query:q,...filter}); products=r.products; render();
+function search(q){ clearTimeout(searchTimer); const seq=++catalogSeq; searchTimer=setTimeout(async()=>{
+  try{ const r=await call('catalog',{query:q,...filter}); if(seq!==catalogSeq) return; products=r.products; render();
     const el=$('#q'); if(el){ el.value=q; el.focus(); el.setSelectionRange(q.length,q.length); } }
   catch(e){ toast(e.message); } },350); }
 async function toggleFav(id,btn){
@@ -208,20 +215,65 @@ function openBuy(id){
   <div class="kv"><span>مبلغ قابل پرداخت</span><b>${fmt(p.priceToman)} تومان</b></div>
   <div class="kv"><span>دلاری / استارز</span><b>$${p.priceUsd} · ⭐ ${fmt(p.stars)}</b></div>
   <div class="kv"><span>موجودی کیف پول</span><b>${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</b></div>
+  <div class="row"><input id="promoCode" placeholder="🎁 کد تخفیف (اگه داری)" autocomplete="off">
+  <button class="ghost" onclick="applyPromo('${p.id}')">اعمال کد</button></div>
+  <p class="muted" id="promoMsg"></p>
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
   ${METHODS.map(([m,ic,t,d])=>`<button class="method" onclick="buy('${p.id}','${m}')"><span class="ic">${ic}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
 }
+async function applyPromo(id){ await guard(async()=>{
+  const code=document.getElementById('promoCode')?.value?.trim();
+  if(!code) return toast('کد تخفیف رو وارد کن.');
+  const r=await call('promo:apply',{productId:id,code});
+  const msg=document.getElementById('promoMsg');
+  if(msg) msg.textContent=`✅ تخفیف ${fmt(r.discount)}٪ اعمال شد؛ قیمت نهایی $${r.priceUsd} (در پرداخت کیف پول/استارز/کارت محاسبه می‌شه)`;
+  toast('کد تخفیف اعمال شد ✅');
+}); }
 async function buy(id,method){ await guard(async()=>{
   const r=await call('order:create',{productId:id,method});
   closeSheet();
   if(r.invoiceLink){ tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'پرداخت موفق ✅':'وضعیت پرداخت: '+st); refresh(); }); }
-  else if(r.order.status==='paid'){ toast('سفارش پرداخت شد ✅'); await refresh(); go('orders'); }
-  else { toast(`سفارش ${r.order.id} ثبت شد؛ برای پرداخت به پشتیبانی @${r.support} پیام بده.`); await refresh(); go('orders'); }
+  else if(r.order.status==='paid'){ toast('سفارش پرداخت شد ✅'); await refresh(); go('services'); }
+  else { toast(`سفارش ${r.order.id} ثبت شد؛ برای پرداخت به پشتیبانی @${r.support} پیام بده.`); await refresh(); go('services'); }
 }); }
 
+function viewHome(){
+  const p=S.profile, active=(p.services||[]).filter(x=>x.serviceStatus==='active').length;
+  const pending=(p.services||[]).filter(x=>x.serviceStatus==='pending_activation').length;
+  return `<div class="hero"><h2>سلام ${esc(p.user.firstName||'')} 👋</h2>
+  <p>موجودی کیف پول: <b>${p.balance==null?'⚠️ نامشخص':fmt(p.balance)+' تومان'}</b> · سرویس فعال: ${fmt(active)}${pending?` · در انتظار فعال‌سازی: ${fmt(pending)}`:''}</p>
+  <div class="row"><button class="ghost" onclick="go('shop')">🛍 فروشگاه</button>
+  <button class="ghost" onclick="go('services')">✨ سرویس‌های من</button>
+  <button class="ghost" onclick="go('profile')">👛 افزایش اعتبار</button></div></div>
+  <h3 class="sec">📈 نرخ‌ها</h3>${viewRates()}
+  <h3 class="sec">🔥 محبوب‌ها</h3>
+  <div class="grid">${S.popular.slice(0,4).map(productCard).join('')}</div>
+  ${p.orders?.length?`<h3 class="sec">🧾 آخرین سفارش</h3><div class="list">${orderCard(p.orders[0])}</div>`:''}`;
+}
+let serviceFilter='all';
+function setServiceFilter(v){ serviceFilter=v; render(); }
+function viewServices(){
+  const p=S.profile;
+  if(p.ordersError) return '<div class="empty"><span class="big">⚠️</span>سرویس‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
+  const all=p.services||[];
+  const filters=[['all','همه'],['active','✅ فعال'],['pending_activation','⏳ در انتظار فعال‌سازی'],['ended','پایان‌یافته']];
+  const list=all.filter(x=>serviceFilter==='all'||x.serviceStatus===serviceFilter||(serviceFilter==='ended'&&['refunded','failed'].includes(x.serviceStatus)));
+  const stLabel={active:'✅ فعال',pending_activation:'⏳ در انتظار فعال‌سازی',refunded:'↩️ بازپرداخت‌شده',failed:'❌ ناموفق'};
+  return `<div class="chips">${filters.map(([id,l])=>`<button class="chip ${serviceFilter===id?'on':''}" onclick="setServiceFilter('${id}')">${l}</button>`).join('')}</div>
+  ${list.length?`<div class="list">${list.map(o=>`<div class="card"><h3 style="margin:0 0 8px">${esc(o.nameFa)}</h3>
+    <div class="kv"><span>وضعیت سرویس</span><span class="badge ${o.serviceStatus==='active'?'ok':o.serviceStatus==='pending_activation'?'wait':'bad'}">${stLabel[o.serviceStatus]||esc(o.serviceStatus)}</span></div>
+    <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
+    <div class="kv"><span>مبلغ</span><b>${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
+    <div class="muted">خرید: ${new Date(o.createdAt).toLocaleString('fa-IR')}${o.paidAt?' · پرداخت: '+new Date(o.paidAt).toLocaleString('fa-IR'):''}</div>
+    <div class="row">${o.productId?`<button class="act" onclick="addCart('${o.productId}')">🔁 تمدید / خرید دوباره</button>`:''}
+    <button class="ghost" onclick="toast('برای پشتیبانی این سرویس به @${esc(p.support)} پیام بده و شماره سفارش رو بفرست.')">🆘 گزارش مشکل</button></div></div>`).join('')}</div>`
+  :'<div class="empty"><span class="big">✨</span>هنوز سرویسی نداری؛ از فروشگاه اولین اشتراکت رو فعال کن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="go(\'shop\')">رفتن به فروشگاه</button></div>'}
+  <h3 class="sec">🧾 همه سفارش‌ها</h3>${viewOrders()}`;
+}
 function viewCart(){
   const c=S.cart;
+  if(c.error) return '<div class="empty"><span class="big">⚠️</span>سبد خرید موقتاً قابل خواندن نیست؛ خالی فرضش نکردیم.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   if(!c.items.length) return '<div class="empty"><span class="big">🧺</span>سبد خرید خالیه.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="go(\'shop\')">رفتن به فروشگاه</button></div>';
   return `<div class="list">${c.items.map(i=>`<div class="card"><h3 style="margin:0 0 6px">${esc(i.nameFa)}</h3>
   <div class="price">${fmt(i.priceToman)} تومان</div><div class="usd">$${i.priceUsd}</div>
@@ -236,7 +288,7 @@ function viewCart(){
 async function removeCart(i){ await guard(async()=>{ const r=await call('cart:remove',{index:i}); S.cart=r.cart; render(); }); }
 async function clearCart(){ await guard(async()=>{ const r=await call('cart:clear'); S.cart=r.cart; render(); }); }
 async function checkout(){ await guard(async()=>{
-  await call('cart:checkout'); toast('خرید انجام شد ✅'); await refresh(); go('orders'); }); }
+  await call('cart:checkout'); toast('خرید انجام شد ✅'); await refresh(); go('services'); }); }
 
 function viewWallet(){
   const p=S.profile;
@@ -318,7 +370,9 @@ function viewProfile(){
   <p class="muted">${l.bonusPercent?`تخفیف ${fmt(l.bonusPercent)}٪ روی همه خریدها به‌صورت خودکار اعمال می‌شه.`:'با خرید بیشتر، تخفیف خودکار روی سفارش‌ها می‌گیری.'}
   ${l.next?`<br>تا سطح ${esc(l.next.fa)}: ${fmt(l.toNext)} تومان خرید دیگر (${fmt(l.next.bonusPercent)}٪ تخفیف)`:'<br>بالاترین سطح رو داری 🎉'}</p>
   <div class="progress"><i style="width:${pct}%"></i></div></div>
-  <p class="muted">پشتیبانی: @${esc(p.support)} · رمز اکانتت رو هیچ‌وقت اینجا نفرست.</p>`;
+  <p class="muted">پشتیبانی: @${esc(p.support)} · رمز اکانتت رو هیچ‌وقت اینجا نفرست.</p>
+  ${p.isAdmin?'<div class="row"><button class="act" onclick="go(\'admin\')">🛠 پنل ادمین</button></div>':''}
+  <h3 class="sec">👛 کیف پول</h3>${viewWallet()}`;
 }
 function viewAdmin(){
   if(!adminData) return skeletons(4);
@@ -362,9 +416,9 @@ async function doBroadcast(){ await guard(async()=>{
 
 function render(){
   if(!S) return;
-  const views={shop:viewShop,cart:viewCart,wallet:viewWallet,orders:viewOrders,rates:viewRates,profile:viewProfile,admin:viewAdmin};
+  const views={home:viewHome,shop:viewShop,cart:viewCart,services:viewServices,profile:viewProfile,admin:viewAdmin};
   $('#app').innerHTML=views[tab]();
-  if(tab==='rates') loadRates(rateCat);
+  if(tab==='home') loadRates(rateCat);
   if(tab==='admin'&&!adminData) loadAdmin();
 }
 $('#app').innerHTML=skeletons();

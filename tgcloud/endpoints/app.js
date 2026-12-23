@@ -2,10 +2,11 @@ import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
 import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, isProductAvailable } from '../lib/shop.js';
 import { getUsdToman, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts } from '../lib/orders.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount } from '../lib/checkout.js';
 import { getWallet, createTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX } from '../lib/wallet.js';
-import { getCart, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, toggleFavorite } from '../lib/extras.js';
+import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
+import { validateDiscount, checkDiscountLimits, redeemDiscount } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats } from '../lib/referral.js';
 
@@ -28,7 +29,7 @@ const orderPub = (o) => o && ({
 async function profile(user) {
   const [wallet, ordersResult, joined, refs, refStats, favorites] = await Promise.all([
     getWallet(user.id), listOrdersResult(user.id), firstSeen(user),
-    referralCount(user.id).catch(() => 0), referralStats(user.id).catch(() => null), getFavorites(user.id),
+    referralCount(user.id).catch(() => 0), referralStats(user.id).catch(() => null), getFavoritesResult(user.id),
   ]);
   const orders = ordersResult.orders;
   const paid = orders.filter((o) => o.status === 'paid');
@@ -36,7 +37,12 @@ async function profile(user) {
   return {
     user: { id: user.id, username: user.username ?? null, firstName: user.first_name ?? null },
     isAdmin: user.id === ADMIN_CHAT_ID,
-    balance: wallet.error ? null : wallet.balance, walletError: wallet.error === true, ordersError: ordersResult.error, favorites, walletLocked: wallet.locked === true, ledger: (wallet.ledger ?? []).slice(0, 50),
+    balance: wallet.error ? null : wallet.balance, walletError: wallet.error === true, ordersError: ordersResult.error, favorites: favorites.items, favoritesError: favorites.error, walletLocked: wallet.locked === true, ledger: (wallet.ledger ?? []).slice(0, 50),
+    // My Services: digital subscriptions derived from real orders only.
+    services: orders.filter((o) => ['paid','refunded'].includes(o.status)).map((o) => ({
+      ...orderPub(o),
+      serviceStatus: o.status === 'refunded' ? 'refunded' : o.activationStatus === 'activated' ? 'active' : o.activationStatus === 'failed' ? 'failed' : 'pending_activation',
+    })),
     topups: (wallet.topups ?? []).slice(0, 20),
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent,
     joinedAt: joined, referrals: refs, referralStats: refStats,
@@ -45,13 +51,13 @@ async function profile(user) {
 }
 
 async function cartState(user, rate) {
-  const ids = await getCart(user.id);
+  const { items: ids, error: cartError } = await getCartResult(user.id);
   const items = ids.map((id, index) => {
     const p = shopProduct(id);
     return p ? { index, ...pub(p, rate) } : null;
   }).filter(Boolean);
   return {
-    items,
+    error: cartError, items,
     totalUsd: Math.round(items.reduce((s, i) => s + i.priceUsd, 0) * 100) / 100,
     totalToman: items.some((i) => i.priceToman == null) ? null : items.reduce((s, i) => s + i.priceToman, 0),
     balance: await (async () => { const w = await getWallet(user.id); return w.error ? null : w.balance; })(),
@@ -116,17 +122,21 @@ export default async function (input, ctx) {
     case 'cart:add': {
       if (!isProductAvailable(shopProduct(String(input.productId ?? '')))) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const r = await addToCart(user.id, String(input.productId));
+      if (r.error) throw new EndpointError('سبد خرید موقتاً قابل ذخیره نیست. دوباره تلاش کن.', { code: 'CART_ERROR' });
       return { ok: true, full: !!r.full, cart: await cartState(user, rate) };
     }
-    case 'cart:remove':
-      await removeFromCart(user.id, Number(input.index));
+    case 'cart:remove': {
+      const r = await removeFromCart(user.id, Number(input.index));
+      if (r.error) throw new EndpointError('حذف از سبد انجام نشد. دوباره تلاش کن.', { code: 'CART_ERROR' });
       return { ok: true, cart: await cartState(user, rate) };
+    }
     case 'cart:clear':
-      await clearCart(user.id);
+      if (!await clearCart(user.id)) throw new EndpointError('خالی کردن سبد انجام نشد. دوباره تلاش کن.', { code: 'CART_ERROR' });
       return { ok: true, cart: await cartState(user, rate) };
     case 'cart:checkout': {
       if (!rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
-      const ids = await getCart(user.id);
+      const { items: ids, error: cartErr } = await getCartResult(user.id);
+      if (cartErr) throw new EndpointError('سبد خرید موقتاً قابل خواندن نیست؛ چیزی کم نشد.', { code: 'CART_ERROR' });
       if (!ids.length) throw new EndpointError('سبد خرید خالیه.');
       const r = await checkoutWallet(user, ids, rate);
       if (!r.ok) {
@@ -138,6 +148,25 @@ export default async function (input, ctx) {
       }
       await clearCart(user.id);
       return { ok: true, orders: r.orders.map(orderPub), profile: await profile(user), cart: await cartState(user, rate) };
+    }
+    case 'promo:apply': {
+      const p = shopProduct(String(input.productId ?? ''));
+      if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
+      const code = String(input.code ?? '').trim().slice(0, 40);
+      if (!code) throw new EndpointError('کد تخفیف رو وارد کن.');
+      const check = validateDiscount(code, { priceUsd: finalPriceUsd(p) });
+      const limits = check.ok ? await checkDiscountLimits(code, user.id) : check;
+      if (!check.ok || !limits.ok) {
+        const reason = !check.ok ? check.reason : limits.reason;
+        throw new EndpointError({ expired: 'این کد تخفیف منقضی شده.', exhausted: 'ظرفیت استفاده از این کد تموم شده.',
+          perUser: 'قبلاً از این کد استفاده کردی.', min: `این کد برای خریدهای بالای $${check.minUsd} است.` }[reason]
+          ?? 'این کد تخفیف معتبر نیست.', { code: 'PROMO_INVALID' });
+      }
+      if (!await redeemDiscount(code, user.id) || !await setPromoApplied(user.id, p.id, check.percent))
+        throw new EndpointError('ثبت کد تخفیف انجام نشد. دوباره تلاش کن.', { code: 'PROMO_ERROR' });
+      const discount = await effectiveDiscount(user.id, p.id);
+      return { ok: true, percent: check.percent, discount,
+        priceUsd: Math.round(finalPriceUsd(p) * (1 - discount / 100) * 100) / 100 };
     }
     case 'order:create': {
       const p = shopProduct(String(input.productId ?? ''));
@@ -217,7 +246,9 @@ export default async function (input, ctx) {
         return { ok: true, order: orderPub(r.order), already: r.already };
       }
       const r = await refundOrder(api, uid, order);
-      if (!r.ok) throw new EndpointError('بازپرداخت انجام نشد؛ سفارش هنوز پرداخت‌شده است و می‌توانی دوباره تلاش کنی.', { code: r.code });
+      if (!r.ok) throw new EndpointError(r.code === 'STARS_CHARGE_MISSING'
+        ? 'این سفارش استارزی شناسه تراکنش نداره؛ بازپرداخت خودکار ممکن نیست و به کیف پول هم منتقل نشد. دستی بررسی کن.'
+        : 'بازپرداخت انجام نشد؛ سفارش هنوز پرداخت‌شده است و می‌توانی دوباره تلاش کنی.', { code: r.code });
       return { ok: true, order: orderPub(r.order), already: r.already, refundMethod: r.method ?? null };
     }
     case 'admin:wallet-lock': {

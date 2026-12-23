@@ -8,7 +8,9 @@ import {
   DAILY_TOPUP_LIMIT_TOMAN, DAILY_DEBIT_LIMIT_TOMAN,
 } from '../tgcloud/lib/wallet.js';
 import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts } from '../tgcloud/lib/orders.js';
-import { checkoutWallet, refundOrder, activateOrder } from '../tgcloud/lib/checkout.js';
+import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../tgcloud/lib/checkout.js';
+import { addToCart, getCartResult, toggleFavorite } from '../tgcloud/lib/extras.js';
+import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
 import { statusLabel, trackOrderView } from '../tgcloud/lib/menu.js';
 
@@ -234,6 +236,49 @@ await test('activate idempotent, notify only once', async () => {
   const a2 = await activateOrder(api, 61, a1.order);
   assert.equal(a2.already, true);
   assert.equal(__test.apiCalls.filter((c) => c.name === 'sendMessage').length, sends);
+});
+
+await test('round4: debit idempotent by ref, promo in wallet checkout, support rate validation', async () => {
+  __test.store.set('wallet:71', { balance: 5000000, topups: [], ledger: [], locked: false });
+  assert.equal(await debitWallet(71, 100000, 'CO-1'), 4900000);
+  assert.equal(await debitWallet(71, 100000, 'CO-1'), 4900000, 'retry same ref must not charge twice');
+  assert.equal(await debitWallet(71, 200000, 'CO-1'), null, 'same ref different amount = conflict');
+  assert.equal((await getWallet(71)).ledger.filter((x) => x.type === 'purchase').length, 1);
+  // Promo applied server-side is honoured by wallet checkout.
+  await setPromoApplied(71, 'claude-pro', 10);
+  const r = await checkoutWallet({ id: 71 }, ['claude-pro'], 100000);
+  assert.equal(r.ok, true); assert.equal(r.orders[0].discount, 10);
+  assert.equal(r.orders[0].priceUsd, 21.6);
+  const noRate = await checkoutSupport({ id: 71 }, ['claude-pro'], null);
+  assert.equal(noRate.ok, false); assert.equal(noRate.code, 'NO_RATE');
+  const badRate = await checkoutSupport({ id: 71 }, ['claude-pro'], -5);
+  assert.equal(badRate.code, 'NO_RATE');
+});
+
+await test('round4: stars refund missing charge is explicit, no wallet fallback', async () => {
+  __test.store.set('wallet:72', { balance: 0, topups: [], ledger: [], locked: false });
+  const o = await createOrder({ id: 72 }, shopProduct('claude-pro'), 100000, { paymentMethod: 'stars' });
+  const paid = await updateOrder(72, o.id, { status: 'paid', paidAt: Date.now() });
+  const r = await refundOrder(api, 72, paid);
+  assert.equal(r.ok, false); assert.equal(r.code, 'STARS_CHARGE_MISSING');
+  assert.equal(r.order.status, 'paid'); assert.equal(r.order.refundStatus, 'failed');
+  assert.equal((await getWallet(72)).balance, 0, 'no silent wallet credit');
+});
+
+await test('round4: extras cart/favorites error honesty', async () => {
+  const ok = await addToCart(73, 'claude-pro');
+  assert.equal(ok.ok, true); assert.deepEqual(ok.cart, ['claude-pro']);
+  __test.failKvSet = true;
+  const failed = await addToCart(73, 'chatgpt-plus');
+  assert.equal(failed.ok, false); assert.equal(failed.error, true);
+  assert.deepEqual(failed.cart, ['claude-pro'], 'failed save keeps prior cart');
+  __test.failKvSet = false;
+  __test.failKvGet = true;
+  const unreadable = await getCartResult(73);
+  assert.equal(unreadable.error, true);
+  const fav = await toggleFavorite(73, 'claude-pro');
+  assert.equal(fav.ok, false); assert.equal(fav.error, true);
+  __test.failKvGet = false;
 });
 
 console.log(`TESTS PASS (${passed})`);

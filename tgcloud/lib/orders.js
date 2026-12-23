@@ -88,7 +88,7 @@ export async function getPromoWaiting(uid){try{return await kv.get(promoKey(uid)
 export async function clearPromoWaiting(uid){try{await kv.set(promoKey(uid),null);}catch{}}
 // Applied discount lives server-side; callback data must never carry the percent.
 const promoAppliedKey=(uid,pid)=>`promo-applied:${uid}:${pid}`;
-export async function setPromoApplied(uid,pid,pct){try{await kv.set(promoAppliedKey(uid,pid),pct,{ttl:1800});}catch{try{await kv.set(promoAppliedKey(uid,pid),pct);}catch{}}}
+export async function setPromoApplied(uid,pid,pct){try{await kv.set(promoAppliedKey(uid,pid),pct,{ttl:1800});return true;}catch{try{await kv.set(promoAppliedKey(uid,pid),pct);return true;}catch{return false;}}}
 export async function getPromoApplied(uid,pid){try{const v=await kv.get(promoAppliedKey(uid,pid));return Math.min(90,Math.max(0,Number(v)||0));}catch{return 0;}}
 
 export async function getOrder(userId, orderId) {
