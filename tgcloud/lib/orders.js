@@ -8,11 +8,17 @@ export { isExpired };
 const key = (userId) => `orders:${userId}`;
 const MAX_ORDERS = 50;
 
-export async function listOrders(userId) {
+// Honest read: error is distinguishable from "no orders".
+export async function listOrdersResult(userId) {
   try {
     const v = await kv.get(key(userId));
-    return Array.isArray(v) ? v : [];
-  } catch { return []; }
+    if (v == null) return { orders: [], error: false };
+    if (!Array.isArray(v)) return { orders: [], error: true };
+    return { orders: v, error: false };
+  } catch { return { orders: [], error: true }; }
+}
+export async function listOrders(userId) {
+  return (await listOrdersResult(userId)).orders;
 }
 // Strict load for mutations: a KV error must never overwrite real orders.
 async function loadOrdersStrict(userId) {
@@ -41,7 +47,7 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
   let orders; try { orders = await loadOrdersStrict(user.id); } catch { return null; }
   const now = Date.now();
   // Double-tap guard: same product still pending within a minute = same order.
-  const dup = orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && (o.status === 'pending_payment' || o.status === 'paid') && now - o.createdAt < 60000);
+  const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && (o.status === 'pending_payment' || o.status === 'paid') && now - o.createdAt < 60000);
   if (dup) return dup;
   const discount = Math.min(90, Math.max(0, Number(opts.discount) || 0));
   const priceUsd = Math.round(finalPriceUsd(product) * (1 - discount/100) * 100) / 100;
@@ -64,6 +70,7 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     priceUsd,
     priceToman: usdTomanRate ? roundToman(priceUsd * usdTomanRate) : null,
     paymentMethod: opts.paymentMethod ?? null,
+    checkoutId: opts.checkoutId ?? null, checkoutIndex: opts.checkoutIndex ?? null,
     discount,
     status: 'pending_payment', activationStatus: 'not_started',
     createdAt: now, expiresAt: now + PENDING_TTL_MS,
@@ -108,9 +115,9 @@ export async function indexOrder(order) {
   try {
     const v = await kv.get(ADMIN_ORDERS_KEY);
     const list = Array.isArray(v) ? v : [];
-    const summary = { id: order.id, userId: order.userId, username: order.username ?? null,
+    const summary = { id: order.id, userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
       nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman,
-      status: order.status, activationStatus: order.activationStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
+      status: order.status, activationStatus: order.activationStatus ?? null, refundStatus: order.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
       paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null };
     const i = list.findIndex((o) => o.id === order.id);
     if (i >= 0) list[i] = summary; else list.unshift(summary);
@@ -120,4 +127,12 @@ export async function indexOrder(order) {
 export async function listAllOrders(limit = 50) {
   try { const v = await kv.get(ADMIN_ORDERS_KEY); return Array.isArray(v) ? v.slice(0, limit) : []; }
   catch { return []; }
+}
+
+// Real sold counts from the admin order index (paid, not refunded).
+export async function soldCounts() {
+  const all = await listAllOrders(500);
+  const counts = {};
+  for (const o of all) if (o.status === 'paid' && o.productId) counts[o.productId] = (counts[o.productId] ?? 0) + 1;
+  return counts;
 }

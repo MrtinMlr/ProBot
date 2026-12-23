@@ -9,7 +9,8 @@ import {
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, recordStart, referralCount, referralStats, joinDate } from '../lib/referral.js';
-import { listOrders, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
+import { listOrders, listOrdersResult, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
+import { activateOrder, refundOrder } from '../lib/checkout.js';
 import { shopProduct, validateDiscount, checkDiscountLimits, redeemDiscount, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
 import { getCart, getCompare, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, clearSearchWaiting, getWatchWaiting, clearWatchWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
@@ -30,6 +31,15 @@ export default async function (payload) {
   const payment = payload.successful_payment;
   if (payment && String(payment.invoice_payload ?? '').startsWith('TU-')) {
     const expected = await getTopup(user.id, payment.invoice_payload);
+    // Same charge redelivered = idempotent success. A DIFFERENT charge for
+    // an already-paid top-up is a duplicate payment: never credit twice,
+    // tell the customer and alert admin for manual refund.
+    if (expected?.status === 'paid' && payment.telegram_payment_charge_id
+        && expected.telegramPaymentChargeId !== payment.telegram_payment_charge_id) {
+      const fa = lang === 'fa';
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ پرداخت تکراری شارژ\n🧾 ${expected.id}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بازپرداخت دستی استارز.` }); } catch {}
+      return send({ text: fa ? '⚠️ این شارژ قبلاً پرداخت شده و پرداخت دوم دوباره شارژ نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This top-up was already paid; the second payment was not credited again. Contact support for a Stars refund.', reply_markup: mainMenu(lang) });
+    }
     const validTopup = expected && payment.currency === 'XTR' && payment.total_amount === expected.stars
       && (expected.status === 'pending_payment' || expected.status === 'paid') && !isExpired(expected)
       && await claimChargeId(payment.telegram_payment_charge_id, expected.id);
@@ -65,6 +75,12 @@ export default async function (payload) {
   if (payment) {
     const orderId = payment.invoice_payload;
     let order = orderId ? await getOrder(user.id, orderId) : null;
+    if (order?.status === 'paid' && payment.telegram_payment_charge_id
+        && order.telegramPaymentChargeId !== payment.telegram_payment_charge_id) {
+      const fa = lang === 'fa';
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ پرداخت تکراری سفارش\n🧾 ${order.id}\n🛍 ${order.nameFa}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بازپرداخت دستی استارز.` }); } catch {}
+      return send({ text: fa ? '⚠️ این سفارش قبلاً پرداخت شده و پرداخت دوم ثبت نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This order was already paid; the second payment was not recorded. Contact support for a Stars refund.', reply_markup: mainMenu(lang) });
+    }
     const validOrder = order && payment.currency === 'XTR' && payment.total_amount === starsForUsd(order.priceUsd)
       && (order.status === 'pending_payment' || order.status === 'paid') && !isExpired(order)
       && await claimChargeId(payment.telegram_payment_charge_id, order.id);
@@ -115,7 +131,7 @@ export default async function (payload) {
     rates: () => ratesView(lang),
     shop: () => shopView(lang),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
-    purchases: async () => purchasesView(await listOrders(user.id), lang),
+    purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
     promo: () => promoView(lang),
     preorder: () => preorderView(lang),
@@ -123,7 +139,7 @@ export default async function (payload) {
     info: () => infoView(lang),
     profile: async () => { const [w, orders, jd, fs] = await Promise.all([getWallet(user.id), listOrders(user.id), joinDate(user.id), firstSeen(user)]);
       const paid = orders.filter((o) => o.status === 'paid');
-      return profileView(user, lang, { balance: w.balance, orders: orders.length, successfulOrders: paid.length, joinDate: jd ?? fs,
+      return profileView(user, lang, { balance: w.error ? null : w.balance, orders: orders.length, successfulOrders: paid.length, joinDate: jd ?? fs,
         spent: paid.reduce((a, o) => a + (o.priceToman ?? 0), 0) }); },
     invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id)),
     faq: () => faqView(lang),
@@ -194,19 +210,13 @@ export default async function (payload) {
       const order = await getOrder(uid, orderId);
       if (!order) return send({ text: 'سفارش پیدا نشد.' });
       if (command === '/activate') {
-        const updated = await updateOrder(uid, orderId, { activationStatus: 'activated', activatedAt: Date.now() });
-        try { await api.sendMessage({ chat_id: uid, text: `✅ سفارش ${orderId} فعال شد.` }); } catch {}
-        return send({ text: `✅ فعال‌سازی ${orderId} ثبت شد. وضعیت: ${updated?.activationStatus}` });
+        const r = await activateOrder(api, uid, order);
+        if (!r.ok) return send({ text: `❌ فعال‌سازی انجام نشد (${r.code}). وضعیت سفارش: ${order.status}` });
+        return send({ text: r.already ? `ℹ️ سفارش ${orderId} قبلاً فعال شده بود؛ اعلان تکراری ارسال نشد.` : `✅ فعال‌سازی ${orderId} ثبت شد.` });
       }
-      if (order.status !== 'paid') return send({ text: `فقط سفارش پرداخت‌شده قابل بازپرداخته. وضعیت فعلی: ${order.status}` });
-      const updated = await updateOrder(uid, orderId, { status: 'refunded', refundedAt: Date.now(), activationStatus: 'failed' });
-      let starsRefunded = false;
-      if (updated?.status === 'refunded' && order.paymentMethod === 'stars' && order.telegramPaymentChargeId) {
-        try { await api.refundStarPayment({ user_id: uid, telegram_payment_charge_id: order.telegramPaymentChargeId }); starsRefunded = true; } catch { /* fall back to wallet credit */ }
-      }
-      if (updated?.status === 'refunded' && !starsRefunded && order.priceToman) await refundWallet(uid, order.priceToman, orderId);
-      try { await api.sendMessage({ chat_id: uid, text: `↩️ مبلغ سفارش ${orderId} به کیف پولت برگشت.` }); } catch {}
-      return send({ text: `↩️ بازپرداخت ${orderId} انجام شد و به کیف پول مشتری برگشت.` });
+      const r = await refundOrder(api, uid, order);
+      if (!r.ok) return send({ text: `❌ بازپرداخت انجام نشد (${r.code}). سفارش هنوز پرداخت‌شده است و می‌توانی دوباره تلاش کنی.` });
+      return send({ text: r.already ? `ℹ️ سفارش ${orderId} قبلاً بازپرداخت شده بود؛ مبلغ دوباره برنگشت.` : `↩️ بازپرداخت ${orderId} انجام شد (${r.method === 'stars' ? 'استارز' : 'کیف پول'}).` });
     }
     const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
     if (command === '/orders' || arg === 'orders') {

@@ -203,7 +203,7 @@ export function searchProducts(query, limit = 20) {
     return tokens.every((tok) => hay.includes(tok));
   }).slice(0, limit);
 }
-export const POPULAR_PRODUCT_IDS = ['chatgpt-plus','claude-pro','tg-premium-12m','gemini','google-ai-pro','spotify-individual','netflix-standard','youtube-individual','midjourney-basic','canva-pro','perplexity-pro','cursor-plus','discord-nitro','grok-plus','capcut-pro'];
+export const POPULAR_PRODUCT_IDS = ['chatgpt-plus','claude-pro','tg-premium-12m','google-ai-pro','spotify-individual','netflix-standard','youtube-individual','midjourney-basic','canva-pro','perplexity-pro','cursor-plus','discord-nitro','grok-plus','capcut-pro'];
 export const popularProducts = () => POPULAR_PRODUCT_IDS.map((id) => shopProduct(id)).filter(Boolean);
 
 // Availability is explicit per product. Anything not marked available is

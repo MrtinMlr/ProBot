@@ -112,3 +112,14 @@ export function loyaltyFor(spentToman = 0) {
   for (const l of LOYALTY_LEVELS) { if (spentToman >= l.minSpent) cur = l; else { next = l; break; } }
   return { ...cur, next, toNext: next ? next.minSpent - spentToman : 0 };
 }
+
+// ---- Favorites (Mini App + bot share the same kv list) ----
+const favKey = (uid) => `favorites:${uid}`;
+export const getFavorites = (uid) => getArr(favKey(uid));
+export async function toggleFavorite(uid, productId) {
+  let list = await getFavorites(uid);
+  const on = !list.includes(productId);
+  list = on ? [...list, productId].slice(-50) : list.filter((x) => x !== productId);
+  const ok = await setVal(favKey(uid), list);
+  return { ok, favorites: list, favorite: on };
+}

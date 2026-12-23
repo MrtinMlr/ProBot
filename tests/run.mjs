@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { __test } from './sdk-stub.mjs';
 import { rateCategoryView } from '../tgcloud/lib/rates.js';
-import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable } from '../tgcloud/lib/shop.js';
+import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS } from '../tgcloud/lib/shop.js';
 import {
-  getWallet, createTopup, creditTopup, debitWallet, setWalletLocked,
+  getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
+  claimChargeId, getBalance,
   DAILY_TOPUP_LIMIT_TOMAN, DAILY_DEBIT_LIMIT_TOMAN,
 } from '../tgcloud/lib/wallet.js';
-import { createOrder, orderFulfillmentStatus, updateOrder } from '../tgcloud/lib/orders.js';
+import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts } from '../tgcloud/lib/orders.js';
+import { checkoutWallet, refundOrder, activateOrder } from '../tgcloud/lib/checkout.js';
+import { api } from 'sdk';
 import { statusLabel, trackOrderView } from '../tgcloud/lib/menu.js';
 
 let passed = 0;
@@ -139,6 +142,98 @@ await test('wallet fail-closed and state machine regressions stay fixed', async 
   assert.equal(paid.status, 'paid');
   const illegal = await updateOrder(21, order.id, { status: 'pending_payment' });
   assert.equal(illegal.status, 'paid');
+});
+
+
+await test('charge id required and refundWallet idempotent by ref', async () => {
+  assert.equal(await claimChargeId(null, 'PB-1'), false);
+  assert.equal(await claimChargeId('', 'PB-1'), false);
+  assert.equal(await claimChargeId('ch-1', 'PB-1'), true);
+  assert.equal(await claimChargeId('ch-1', 'PB-2'), false);
+  __test.store.set('wallet:31', { balance: 100000, topups: [], ledger: [], locked: false });
+  assert.equal(await refundWallet(31, 50000, 'PB-R1'), 150000);
+  assert.equal(await refundWallet(31, 50000, 'PB-R1'), 150000, 'second refund same ref must not credit');
+  assert.equal((await getWallet(31)).ledger.filter((x) => x.type === 'refund').length, 1);
+  assert.equal((await getWallet(31)).ledger[0].balanceBefore, 100000);
+});
+
+await test('getBalance/listOrdersResult error honesty', async () => {
+  __test.failKvGet = true;
+  assert.equal(await getBalance(32), null);
+  const r = await listOrdersResult(32);
+  assert.equal(r.error, true); assert.deepEqual(r.orders, []);
+  __test.failKvGet = false;
+  assert.equal(await getBalance(32), 0);
+  assert.equal((await listOrdersResult(32)).error, false);
+});
+
+await test('popular ids all resolve and sold counts come from orders', async () => {
+  assert.ok(!POPULAR_PRODUCT_IDS.includes('gemini'));
+  assert.equal(popularProducts().length, POPULAR_PRODUCT_IDS.length);
+  const user = { id: 33 };
+  const o = await createOrder(user, shopProduct('claude-pro'), 289500, { paymentMethod: 'wallet' });
+  await updateOrder(33, o.id, { status: 'paid', paidAt: Date.now() });
+  assert.equal((await soldCounts())['claude-pro'], 1);
+});
+
+await test('cart checkout validates all, duplicates as quantity, rollback on failure', async () => {
+  const rate = 100000; // claude-pro final $24 -> 2,400,000 toman each
+  __test.store.set('wallet:41', { balance: 5000000, topups: [], ledger: [], locked: false });
+  const ok = await checkoutWallet({ id: 41 }, ['claude-pro', 'claude-pro'], rate);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.orders.length, 2);
+  assert.notEqual(ok.orders[0].id, ok.orders[1].id);
+  assert.equal((await getWallet(41)).balance, 5000000 - 4800000);
+  // Insufficient for whole cart: nothing charged, no orders left paid.
+  __test.store.set('wallet:42', { balance: 1000000, topups: [], ledger: [], locked: false });
+  const no = await checkoutWallet({ id: 42 }, ['claude-pro', 'claude-pro'], rate);
+  assert.equal(no.ok, false); assert.equal(no.code, 'INSUFFICIENT');
+  assert.equal((await getWallet(42)).balance, 1000000);
+  // Unavailable item blocks everything before charging.
+  const bad = await checkoutWallet({ id: 41 }, ['claude-pro', 'no-such-product'], rate);
+  assert.equal(bad.ok, false); assert.equal(bad.code, 'UNAVAILABLE');
+});
+
+await test('loyalty discount actually applied in checkout', async () => {
+  // Seed a paid order with 20M spent -> gold 5%.
+  __test.store.set('orders:43', [{ id: 'PB-OLD', userId: 43, productId: 'x', status: 'paid', priceToman: 20000000, priceUsd: 1, createdAt: Date.now() }]);
+  __test.store.set('wallet:43', { balance: 10000000, topups: [], ledger: [], locked: false });
+  const r = await checkoutWallet({ id: 43 }, ['claude-pro'], 100000);
+  assert.equal(r.ok, true);
+  assert.equal(r.discount, 5);
+  assert.equal(r.orders[0].discount, 5);
+  assert.equal(r.orders[0].priceUsd, 22.8);
+});
+
+await test('refund idempotent, states, success only after money moves', async () => {
+  __test.store.set('wallet:51', { balance: 0, topups: [], ledger: [], locked: false });
+  const o = await createOrder({ id: 51 }, shopProduct('claude-pro'), 100000, { paymentMethod: 'wallet' });
+  const paid = await updateOrder(51, o.id, { status: 'paid', paidAt: Date.now() });
+  const r1 = await refundOrder(api, 51, paid);
+  assert.equal(r1.ok, true); assert.equal(r1.order.status, 'refunded');
+  assert.equal(r1.order.refundStatus, 'succeeded');
+  assert.equal((await getWallet(51)).balance, paid.priceToman);
+  const r2 = await refundOrder(api, 51, r1.order);
+  assert.equal(r2.already, true);
+  assert.equal((await getWallet(51)).balance, paid.priceToman, 'no double credit');
+  // Stars refund failure: order stays paid, refundStatus failed, retryable.
+  const o2 = await createOrder({ id: 51 }, shopProduct('chatgpt-plus'), 100000, { paymentMethod: 'stars' });
+  const paid2 = await updateOrder(51, o2.id, { status: 'paid', paidAt: Date.now(), telegramPaymentChargeId: 'ch-x' });
+  const failingApi = { refundStarPayment: async () => { throw new Error('tg down'); }, sendMessage: async () => ({}) };
+  const rf = await refundOrder(failingApi, 51, paid2);
+  assert.equal(rf.ok, false); assert.equal(rf.code, 'STARS_REFUND_FAILED');
+  assert.equal(rf.order.status, 'paid'); assert.equal(rf.order.refundStatus, 'failed');
+});
+
+await test('activate idempotent, notify only once', async () => {
+  const o = await createOrder({ id: 61 }, shopProduct('claude-pro'), 100000, { paymentMethod: 'wallet' });
+  const paid = await updateOrder(61, o.id, { status: 'paid', paidAt: Date.now() });
+  const a1 = await activateOrder(api, 61, paid);
+  assert.equal(a1.ok, true); assert.equal(a1.already, false);
+  const sends = __test.apiCalls.filter((c) => c.name === 'sendMessage').length;
+  const a2 = await activateOrder(api, 61, a1.order);
+  assert.equal(a2.already, true);
+  assert.equal(__test.apiCalls.filter((c) => c.name === 'sendMessage').length, sends);
 });
 
 console.log(`TESTS PASS (${passed})`);

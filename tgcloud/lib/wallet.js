@@ -46,7 +46,7 @@ export async function getWallet(uid) {
 }
 // Global charge-id registry: one Telegram charge can credit exactly one record.
 export async function claimChargeId(chargeId, ref) {
-  if (!chargeId) return true;
+  if (!chargeId || typeof chargeId !== 'string') return false; // real Stars payment must carry a charge id
   try {
     const existing = await kv.get(`charge:${chargeId}`);
     if (existing && existing !== ref) return false;
@@ -57,7 +57,7 @@ export async function claimChargeId(chargeId, ref) {
 // Ledger: every balance change with before/after, reason and reference.
 export function addLedger(w, type, amountToman, ref = null, note = null) {
   w.ledger = w.ledger ?? [];
-  w.ledger.unshift({ id: randomId('TX'), type, amountToman, balanceAfter: w.balance, ref, note, at: Date.now() });
+  w.ledger.unshift({ id: randomId('TX'), type, amountToman, balanceBefore: w.balance - amountToman, balanceAfter: w.balance, ref, note, at: Date.now() });
   w.ledger = w.ledger.slice(0, MAX_LEDGER);
 }
 async function saveWallet(uid, w) {
@@ -66,7 +66,8 @@ async function saveWallet(uid, w) {
   await kv.set(key(uid), w);
   return w;
 }
-export const getBalance = async (uid) => (await getWallet(uid)).balance;
+// null (not 0) when the wallet could not be read: display must say so.
+export const getBalance = async (uid) => { const w = await getWallet(uid); return w.error ? null : w.balance; };
 
 // Parse a user-typed amount: Persian/Arabic digits, separators, تومان suffix.
 export function parseAmount(text) {
@@ -148,6 +149,9 @@ export async function refundWallet(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid);
   if (w.error) return null;
+  // Idempotent by ref: a retried refund for the same order/checkout
+  // must never credit twice.
+  if (ref && (w.ledger ?? []).some((x) => x.type === 'refund' && x.ref === ref)) return w.balance;
   w.balance += amountToman;
   addLedger(w, 'refund', amountToman, ref);
   await saveWallet(uid, w);

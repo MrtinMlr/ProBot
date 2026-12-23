@@ -2,39 +2,41 @@ import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
 import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, isProductAvailable } from '../lib/shop.js';
 import { getUsdToman, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { listOrders, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus } from '../lib/orders.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts } from '../lib/orders.js';
+import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount } from '../lib/checkout.js';
 import { getWallet, createTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX } from '../lib/wallet.js';
-import { getCart, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor } from '../lib/extras.js';
+import { getCart, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, toggleFavorite } from '../lib/extras.js';
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats } from '../lib/referral.js';
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
 // admin actions are re-checked server-side against ADMIN_CHAT_ID.
-const pub = (p, rate) => ({
+const pub = (p, rate, sold = {}, favorites = []) => ({
   id: p.id, category: p.category, subcategory: p.subcategory ?? null,
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
   priceUsd: finalPriceUsd(p), listUsd: p.priceUsd,
   priceToman: rate ? roundToman(finalPriceUsd(p) * rate) : null,
-  stars: starsForUsd(finalPriceUsd(p)), sold: p.sold ?? 0, available: isProductAvailable(p),
+  stars: starsForUsd(finalPriceUsd(p)), sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: /1 year/i.test(p.nameEn) ? 'year' : 'month',
 });
 const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman,
-  status: o.status, activationStatus: o.activationStatus ?? 'not_started', fulfillmentStatus: orderFulfillmentStatus(o),
+  status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
   paymentMethod: o.paymentMethod ?? null, createdAt: o.createdAt, paidAt: o.paidAt ?? null,
 });
 
 async function profile(user) {
-  const [wallet, orders, joined, refs, refStats] = await Promise.all([
-    getWallet(user.id), listOrders(user.id), firstSeen(user),
-    referralCount(user.id).catch(() => 0), referralStats(user.id).catch(() => null),
+  const [wallet, ordersResult, joined, refs, refStats, favorites] = await Promise.all([
+    getWallet(user.id), listOrdersResult(user.id), firstSeen(user),
+    referralCount(user.id).catch(() => 0), referralStats(user.id).catch(() => null), getFavorites(user.id),
   ]);
+  const orders = ordersResult.orders;
   const paid = orders.filter((o) => o.status === 'paid');
   const spent = paid.reduce((s, o) => s + (o.priceToman || 0), 0);
   return {
     user: { id: user.id, username: user.username ?? null, firstName: user.first_name ?? null },
     isAdmin: user.id === ADMIN_CHAT_ID,
-    balance: wallet.balance, walletLocked: wallet.locked === true, ledger: (wallet.ledger ?? []).slice(0, 50),
+    balance: wallet.error ? null : wallet.balance, walletError: wallet.error === true, ordersError: ordersResult.error, favorites, walletLocked: wallet.locked === true, ledger: (wallet.ledger ?? []).slice(0, 50),
     topups: (wallet.topups ?? []).slice(0, 20),
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent,
     joinedAt: joined, referrals: refs, referralStats: refStats,
@@ -52,7 +54,7 @@ async function cartState(user, rate) {
     items,
     totalUsd: Math.round(items.reduce((s, i) => s + i.priceUsd, 0) * 100) / 100,
     totalToman: items.some((i) => i.priceToman == null) ? null : items.reduce((s, i) => s + i.priceToman, 0),
-    balance: (await getWallet(user.id)).balance,
+    balance: await (async () => { const w = await getWallet(user.id); return w.error ? null : w.balance; })(),
   };
 }
 
@@ -72,11 +74,11 @@ export default async function (input, ctx) {
 
   switch (action) {
     case 'bootstrap': {
-      const [prof, cart] = await Promise.all([profile(user), cartState(user, rate)]);
+      const [prof, cart, sold] = await Promise.all([profile(user), cartState(user, rate), soldCounts()]);
       return {
         ok: true, maintenance: await maintenanceOn(), usdToman: rate,
         categories: SHOP_CATEGORIES, subcategories: AI_HUB_SUBCATEGORIES,
-        popular: popularProducts().map((p) => pub(p, rate)),
+        popular: popularProducts().map((p) => pub(p, rate, sold, prof.favorites)),
         profile: prof, cart, topupPresets: TOPUP_PRESETS,
       };
     }
@@ -87,14 +89,29 @@ export default async function (input, ctx) {
       else if (input.category === 'popular') list = popularProducts();
       else if (input.category === 'aihub') list = SHOP_PRODUCTS.filter((p) => p.subcategory);
       else if (input.subcategory) list = shopProducts(null, String(input.subcategory));
+      else if (input.category === 'favorites') { const favs = await getFavorites(user.id); list = favs.map((id) => shopProduct(id)).filter(Boolean); }
       else if (input.category) list = shopProducts(String(input.category));
       else list = popularProducts();
-      return { ok: true, usdToman: rate, products: list.map((p) => pub(p, rate)) };
+      if (input.duration === 'month' || input.duration === 'year')
+        list = list.filter((p) => (/1 year/i.test(p.nameEn) ? 'year' : 'month') === input.duration);
+      const maxUsd = Number(input.maxUsd);
+      if (Number.isFinite(maxUsd) && maxUsd > 0) list = list.filter((p) => finalPriceUsd(p) <= maxUsd);
+      if (input.sort === 'priceAsc') list = [...list].sort((a, b) => finalPriceUsd(a) - finalPriceUsd(b));
+      if (input.sort === 'priceDesc') list = [...list].sort((a, b) => finalPriceUsd(b) - finalPriceUsd(a));
+      const [sold, favorites] = await Promise.all([soldCounts(), getFavorites(user.id)]);
+      return { ok: true, usdToman: rate, products: list.map((p) => pub(p, rate, sold, favorites)) };
     }
     case 'rates': {
       const cat = RATE_CATEGORIES.includes(input.category) ? input.category : 'currency';
       const view = await rateCategoryView(cat, 'fa', !!input.force);
       return { ok: true, category: cat, text: view.text };
+    }
+    case 'favorite:toggle': {
+      const pid = String(input.productId ?? '');
+      if (!shopProduct(pid)) throw new EndpointError('محصول پیدا نشد.');
+      const r = await toggleFavorite(user.id, pid);
+      if (!r.ok) throw new EndpointError('ذخیره علاقه‌مندی انجام نشد. دوباره تلاش کن.');
+      return { ok: true, favorites: r.favorites, favorite: r.favorite };
     }
     case 'cart:add': {
       if (!isProductAvailable(shopProduct(String(input.productId ?? '')))) throw new EndpointError('این محصول فعلاً ناموجوده.');
@@ -108,51 +125,32 @@ export default async function (input, ctx) {
       await clearCart(user.id);
       return { ok: true, cart: await cartState(user, rate) };
     case 'cart:checkout': {
-      // Wallet checkout for the whole cart, with refund rollback per item.
       if (!rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
       const ids = await getCart(user.id);
       if (!ids.length) throw new EndpointError('سبد خرید خالیه.');
-      const done = [];
-      for (const id of ids) {
-        const p = shopProduct(id); if (!p) continue;
-        const order = await createOrder(user, p, rate, { paymentMethod: 'wallet' });
-        if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
-        if (order.status === 'paid') { done.push(order); continue; }
-        const bal = order.priceToman ? await debitWallet(user.id, order.priceToman, order.id) : null;
-        if (bal == null) {
-          await updateOrder(user.id, order.id, { status: 'cancelled', cancelledAt: Date.now() });
-          throw new EndpointError('موجودی کیف پول برای همه سبد کافی نیست.', { code: 'INSUFFICIENT' });
-        }
-        const paidOrder = await updateOrder(user.id, order.id, { status: 'paid', paidAt: Date.now() });
-        if (!paidOrder || paidOrder.status !== 'paid') {
-          await refundWallet(user.id, order.priceToman, order.id);
-          throw new EndpointError('پرداخت ثبت نشد و مبلغ برگشت. دوباره تلاش کن.');
-        }
-        done.push(paidOrder);
+      const r = await checkoutWallet(user, ids, rate);
+      if (!r.ok) {
+        const msg = { INSUFFICIENT: 'موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.',
+          UNAVAILABLE: 'یکی از محصولات سبد ناموجوده؛ سبد دست نخورده موند.',
+          WALLET_LOCKED: 'کیف پولت قفله؛ با پشتیبانی در تماس باش.',
+          DAILY_LIMIT: 'سقف خرج روزانه کیف پول پر شده.' }[r.code] ?? 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.';
+        throw new EndpointError(msg, { code: r.code });
       }
       await clearCart(user.id);
-      return { ok: true, orders: done.map(orderPub), profile: await profile(user), cart: await cartState(user, rate) };
+      return { ok: true, orders: r.orders.map(orderPub), profile: await profile(user), cart: await cartState(user, rate) };
     }
     case 'order:create': {
       const p = shopProduct(String(input.productId ?? ''));
       if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const method = ['wallet', 'stars', 'card', 'usdt', 'ton', 'trx'].includes(input.method) ? input.method : 'card';
-      if (method === 'wallet' && !rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
-      const order = await createOrder(user, p, rate, { paymentMethod: method });
-      if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
-      if (method === 'wallet' && order.status !== 'paid') {
-        const bal = order.priceToman ? await debitWallet(user.id, order.priceToman, order.id) : null;
-        if (bal == null) {
-          await updateOrder(user.id, order.id, { status: 'cancelled', cancelledAt: Date.now() });
-          throw new EndpointError('موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.', { code: 'INSUFFICIENT' });
-        }
-        const paidOrder = await updateOrder(user.id, order.id, { status: 'paid', paidAt: Date.now() });
-        if (!paidOrder || paidOrder.status !== 'paid') {
-          await refundWallet(user.id, order.priceToman, order.id);
-          throw new EndpointError('پرداخت ثبت نشد و مبلغ برگشت.');
-        }
-        return { ok: true, order: orderPub(paidOrder), profile: await profile(user) };
+      if (method === 'wallet') {
+        if (!rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
+        const r = await checkoutWallet(user, [p.id], rate);
+        if (!r.ok) throw new EndpointError(r.code === 'INSUFFICIENT' ? 'موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.' : 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.', { code: r.code });
+        return { ok: true, order: orderPub(r.orders[0]), profile: await profile(user) };
       }
+      const order = await createOrder(user, p, rate, { paymentMethod: method, discount: await effectiveDiscount(user.id, p.id) });
+      if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
       if (method === 'stars' && order.status === 'pending_payment') {
         const stars = starsForUsd(order.priceUsd);
         await updateOrder(user.id, order.id, { stars });
@@ -214,21 +212,13 @@ export default async function (input, ctx) {
       const order = await getOrder(uid, orderId);
       if (!order) throw new EndpointError('سفارش پیدا نشد.');
       if (action === 'admin:activate') {
-        if (order.status !== 'paid') throw new EndpointError('فقط سفارش پرداخت‌شده فعال می‌شه.');
-        const updated = await updateOrder(uid, orderId, { activationStatus: 'activated', activatedAt: Date.now() });
-        try { await api.sendMessage({ chat_id: uid, text: `✅ سفارشت فعال شد!\n🧾 ${orderId}\n🛍 ${order.nameFa}` }); } catch { /* customer unreachable */ }
-        return { ok: true, order: orderPub(updated) };
+        const r = await activateOrder(api, uid, order);
+        if (!r.ok) throw new EndpointError(r.code === 'NOT_PAID' ? 'فقط سفارش پرداخت‌شده فعال می‌شه.' : 'فعال‌سازی ثبت نشد. دوباره تلاش کن.', { code: r.code });
+        return { ok: true, order: orderPub(r.order), already: r.already };
       }
-      if (order.status !== 'paid') throw new EndpointError('فقط سفارش پرداخت‌شده بازپرداخت می‌شه.');
-      const updated = await updateOrder(uid, orderId, { status: 'refunded', refundedAt: Date.now(), activationStatus: 'failed' });
-      let starsRefunded = false;
-      if (updated?.status === 'refunded' && order.paymentMethod === 'stars' && order.telegramPaymentChargeId) {
-        try { await api.refundStarPayment({ user_id: uid, telegram_payment_charge_id: order.telegramPaymentChargeId }); starsRefunded = true; } catch { /* wallet fallback */ }
-      }
-      if (updated?.status === 'refunded' && !starsRefunded && order.priceToman)
-        await refundWallet(uid, order.priceToman, orderId);
-      try { await api.sendMessage({ chat_id: uid, text: `↩️ سفارشت بازپرداخت شد.\n🧾 ${orderId}\n🛍 ${order.nameFa}` }); } catch { /* customer unreachable */ }
-      return { ok: true, order: orderPub(updated), starsRefunded };
+      const r = await refundOrder(api, uid, order);
+      if (!r.ok) throw new EndpointError('بازپرداخت انجام نشد؛ سفارش هنوز پرداخت‌شده است و می‌توانی دوباره تلاش کنی.', { code: r.code });
+      return { ok: true, order: orderPub(r.order), already: r.already, refundMethod: r.method ?? null };
     }
     case 'admin:wallet-lock': {
       const uid = Number(input.userId);

@@ -13,14 +13,15 @@ import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, tog
 import { getCart, addToCart, removeFromCart, clearCart, getCompare, toggleCompare, clearCompare, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { createOrder, listOrders, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
+import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
+import { checkoutWallet, checkoutSupport, effectiveDiscount } from '../lib/checkout.js';
 import { getUsdToman } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, clearTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 
 async function profileStats(user) {
   const [w, orders, jd, fs] = await Promise.all([getWallet(user.id), listOrders(user.id), joinDate(user.id), firstSeen(user)]);
   const paid = orders.filter((o) => o.status === 'paid');
-  return { balance: w.balance, orders: orders.length, successfulOrders: paid.length,
+  return { balance: w.error ? null : w.balance, orders: orders.length, successfulOrders: paid.length,
     joinDate: jd ?? fs,
     spent: paid.reduce((a, o) => a + (o.priceToman ?? 0), 0) };
 }
@@ -55,7 +56,7 @@ export default async function (payload) {
     'shop:refresh': () => shopView(lang),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
     credit: async () => addFundsView(lang, await getBalance(user.id)),
-    purchases: async () => purchasesView(await listOrders(user.id), lang),
+    purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
     promo: () => promoView(lang),
     preorder: () => preorderView(lang),
@@ -102,23 +103,26 @@ export default async function (payload) {
   else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
   else if (data==='cart:clear') { await clearCart(user.id); view=await cartView([], lang, await getBalance(user.id)); }
   else if (data==='cart:checkout:wallet' || data==='cart:checkout:support') {
-    const items=await cartItems(user.id); const rate=await getUsdToman();
-    const { finalPriceUsd, roundToman } = await import('../lib/shop.js');
-    const totalToman=rate?roundToman(items.reduce((a,p)=>a+finalPriceUsd(p),0)*rate):null;
-    if (!items.length) view=await cartView([], lang, await getBalance(user.id));
-    else if (data==='cart:checkout:wallet' && (!totalToman || await getBalance(user.id) < totalToman)) view=await cartView(items, lang, await getBalance(user.id));
+    const ids=await getCart(user.id); const rate=await getUsdToman();
+    if (!ids.length) view=await cartView([], lang, await getBalance(user.id));
     else {
-      const orders=[];
-      for (const p of items) { const o=await createOrder(user,p,rate,{paymentMethod:data.endsWith('wallet')?'wallet':'card'}); if(o) orders.push(o); }
-      if (data==='cart:checkout:wallet' && orders.length===items.length && totalToman) {
-        const bal=await debitWallet(user.id,totalToman,orders.map(o=>o.id).join(','));
-        if (bal!==null) for (const o of orders) await updateOrder(user.id,o.id,{status:'paid',paidAt:Date.now(),activationStatus:'activating'});
-        else for (const o of orders) await updateOrder(user.id,o.id,{status:'cancelled',cancelledAt:Date.now()});
+      const r = data==='cart:checkout:wallet'
+        ? await checkoutWallet(user, ids, rate)
+        : await checkoutSupport(user, ids, rate);
+      if (!r.ok) {
+        // Cart is NOT cleared on failure; nothing was charged.
+        const msg = { INSUFFICIENT: lang==='fa'?'❌ موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.':'❌ Wallet balance is not enough for the whole cart; nothing was charged.',
+          UNAVAILABLE: lang==='fa'?'❌ یکی از محصولات سبد ناموجوده؛ سبد دست نخورده موند.':'❌ One cart item is unavailable; cart unchanged.',
+          WALLET_LOCKED: lang==='fa'?'🔒 کیف پولت قفله؛ با پشتیبانی در تماس باش.':'🔒 Your wallet is locked; contact support.',
+          DAILY_LIMIT: lang==='fa'?'❌ سقف خرج روزانه کیف پول پر شده.':'❌ Daily wallet spending limit reached.' }[r.code]
+          ?? (lang==='fa'?'❌ خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Checkout failed and nothing was charged. Try again.');
+        view={ text:msg, reply_markup:{inline_keyboard:[[cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart','cart','primary')],[cb(t(lang).menuBtn,'menu','success')]]} };
+      } else {
+        await clearCart(user.id);
+        view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}`),'',
+          data.endsWith('wallet')?(lang==='fa'?'از کیف پول پرداخت شد و فعال‌سازی شروع می‌شود.':'Paid from wallet; activation will start.'):(lang==='fa'?'شماره سفارش‌ها رو به پشتیبانی بفرست تا پرداخت رو تکمیل کنی.':'Send the order IDs to support to complete payment.')].join('\n'),
+          reply_markup:{inline_keyboard:[[ {text:t(lang).purchases,callback_data:'purchases'} ],[ {text:t(lang).menuBtn,callback_data:'menu',style:'success'} ]]}};
       }
-      await clearCart(user.id);
-      view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}`),'',
-        data.endsWith('wallet')?(lang==='fa'?'از کیف پول پرداخت شد و فعال‌سازی شروع می‌شود.':'Paid from wallet; activation will start.'):(lang==='fa'?'شماره سفارش‌ها رو به پشتیبانی بفرست تا پرداخت رو تکمیل کنی.':'Send the order IDs to support to complete payment.')].join('\n'),
-        reply_markup:{inline_keyboard:[[ {text:t(lang).purchases,callback_data:'purchases'} ],[ {text:t(lang).menuBtn,callback_data:'menu',style:'success'} ]]}};
     }
   }
   else if (cmpToggle && shopProduct(cmpToggle[1])) { const list=await toggleCompare(user.id,cmpToggle[1]); view=await compareView(list.map(id=>shopProduct(id)).filter(Boolean),lang); }
@@ -197,12 +201,16 @@ export default async function (payload) {
   }
   const pay=/^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
   if(pay && isProductAvailable(shopProduct(pay[2]))){
-    let order=await createOrder(user,shopProduct(pay[2]),await getUsdToman(),{paymentMethod:pay[1],discount:await getPromoApplied(user.id,pay[2])});
-    if(!order) return;
-    if(pay[1]==='wallet' && order.status==='pending_payment' && order.priceToman){
-      const bal=await debitWallet(user.id,order.priceToman);
-      if(bal!==null){ const paid=await updateOrder(user.id,order.id,{status:'paid',paidAt:Date.now()});
-        if(paid?.status==='paid') order=paid; else await refundWallet(user.id,order.priceToman); }
+    const rate=await getUsdToman();
+    let order;
+    if(pay[1]==='wallet'){
+      const r=await checkoutWallet(user,[pay[2]],rate);
+      if(!r.ok){ view=await invoiceView(shopProduct(pay[2]),lang,await effectiveDiscount(user.id,pay[2]),await getBalance(user.id));
+        try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return; }
+      order=r.orders[0];
+    } else {
+      order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:await effectiveDiscount(user.id,pay[2])});
+      if(!order) return;
     }
     view=pay[1]==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,pay[1],lang);
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
@@ -218,7 +226,7 @@ export default async function (payload) {
   const ord=/^shop:order:([a-z0-9_-]+)$/.exec(data??'');
   if(ord && shopProduct(ord[1])){
     const stats=await profileStats(user);
-    view=await invoiceView(shopProduct(ord[1]),lang,loyaltyFor(stats.spent).bonusPercent,await getBalance(user.id));
+    view=await invoiceView(shopProduct(ord[1]),lang,await effectiveDiscount(user.id,ord[1]),await getBalance(user.id));
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
