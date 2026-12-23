@@ -12,11 +12,12 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
-import { ADMIN_CHAT_ID } from '../tgcloud/lib/config.js';
+import { ADMIN_CHAT_ID, CARDGOZAR_API_KEY, CARDGOZAR_API_BASE_URL, CARDGOZAR_CREATE_INVOICE_PATH, CARDGOZAR_VERIFY_INVOICE_PATH } from '../tgcloud/lib/config.js';
+import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, tomanToRials } from '../tgcloud/lib/cardgozar.js';
 import { dailyWalletUsage } from '../tgcloud/lib/wallet.js';
 import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, grantOrderRewards, referralDiscountPercentForPurchase, listReferralCodes, listReferralEvents, createGiftCard, redeemGiftCard, listGiftCards, spinWheel, spinStatus, spinPrize, setVip, vipStatus, systemStatus, orderInvoiceText, ordersCsv, usersCsv, referralFraudCheck } from '../tgcloud/lib/features.js';
 import { creditWallet } from '../tgcloud/lib/wallet.js';
@@ -808,6 +809,110 @@ await test('search: min 3 chars, max 10 per page, next/prev pagination', async (
   await callbackHandler({ id:'cbS', data:'search:page:1', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
   const edited = __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === uid).at(-1).payload;
   assert.match(edited.text, /صفحه 2/, 'tapping Next goes to page 2');
+});
+
+
+await test('cardgozar: empty key falls back, rials invoice + verify, idempotent paid order/topup', async () => {
+  assert.equal(CARDGOZAR_API_KEY, '', 'real key must never be committed');
+  assert.equal(CARDGOZAR_API_BASE_URL, 'https://cardgozar.ir/api/v1');
+  assert.equal(CARDGOZAR_CREATE_INVOICE_PATH, '/payments/create/');
+  assert.equal(CARDGOZAR_VERIFY_INVOICE_PATH, '/payments/verify/{id}/');
+  assert.equal(cardGozarConfigured(), false);
+  assert.equal(tomanToRials(500000), 5000000);
+  let fetchCalls = 0;
+  const noKey = await createCardGozarInvoice(
+    { amountToman: 500000, reference: 'PB-X' },
+    { apiKey: '', fetchFn: async () => { fetchCalls += 1; throw new Error('must not fetch'); } },
+  );
+  assert.deepEqual(noKey, { ok: false, code: 'NOT_CONFIGURED' });
+  assert.equal(fetchCalls, 0, 'empty key never calls CardGozar');
+
+  const calls = [];
+  const fetchFn = async (url, options) => {
+    calls.push({ url, options, body: options.body ? JSON.parse(options.body) : null });
+    if (url.endsWith('/payments/create/')) return jsonResponse({
+      order_token: 'inv-1', payment_url: 'https://pay.example/inv-1', final_amount: 5000123,
+    });
+    return jsonResponse({
+      order_token: 'inv-1', merchant_order_id: 'PB-CG1', base_amount: 5000000,
+      final_amount: 5000123, status: 'PAID', is_paid: true,
+    });
+  };
+  const inv = await createCardGozarInvoice(
+    { amountToman: 500000, reference: 'PB-CG1', description: 'test' },
+    { apiKey: 'test-key', baseUrl: 'https://api.example/v1', fetchFn },
+  );
+  assert.equal(inv.ok, true);
+  assert.equal(inv.invoiceId, 'inv-1', 'order_token is the stored invoice id');
+  assert.equal(inv.orderToken, 'inv-1');
+  assert.equal(inv.paymentUrl, 'https://pay.example/inv-1');
+  assert.equal(inv.finalAmountRials, 5000123, 'final_amount may differ from base');
+  assert.equal(calls[0].url, 'https://api.example/v1/payments/create/');
+  assert.equal(calls[0].options.method, 'POST');
+  assert.deepEqual(Object.keys(calls[0].body).sort(), ['amount', 'description', 'order_id', 'return_url']);
+  assert.equal(calls[0].body.amount, 5000000, 'create amount is rials');
+  assert.equal(calls[0].body.order_id, 'PB-CG1');
+  assert.match(calls[0].body.return_url, /^https:\/\//);
+  assert.equal(calls[0].options.headers.authorization, 'Bearer test-key');
+  assert.equal(calls[0].options.headers['x-api-key'], undefined, 'auth header only');
+
+  const verification = await verifyCardGozarInvoice(
+    { invoiceId: 'inv-1', reference: 'PB-CG1', amountToman: 500000 },
+    { apiKey: 'test-key', baseUrl: 'https://api.example/v1', fetchFn },
+  );
+  assert.deepEqual(verification, { ok: true, paid: true, status: 'paid', amountRials: 5000000 });
+  assert.equal(calls[1].url, 'https://api.example/v1/payments/verify/inv-1/');
+  assert.equal(calls[1].options.method, 'GET');
+  assert.equal(calls[1].body, null, 'verify sends no body');
+
+  // Amount mismatch can never mark anything paid.
+  const badVerify = await verifyCardGozarInvoice(
+    { invoiceId: 'inv-1', reference: 'PB-CG1', amountToman: 600000 },
+    { apiKey: 'test-key', baseUrl: 'https://api.example/v1', fetchFn },
+  );
+  assert.equal(badVerify.ok, false);
+  assert.equal(badVerify.code, 'AMOUNT_MISMATCH');
+
+  const uid = 909;
+  __test.store.set(`orders:${uid}`, [{
+    id: 'PB-CG1', userId: uid, productId: 'claude-pro', nameFa: 'کلاد', nameEn: 'Claude',
+    priceUsd: 24, priceToman: 500000, paymentMethod: 'card', status: 'pending_payment',
+    activationStatus: 'not_started', createdAt: Date.now(),
+    cardgozarInvoiceId: 'inv-1', cardgozarPaymentUrl: 'https://pay.example/inv-1',
+  }]);
+  const orderView = cardGozarOrderView(__test.store.get(`orders:${uid}`)[0], 'fa');
+  assert.equal(orderView.reply_markup.inline_keyboard[0][0].url, 'https://pay.example/inv-1', 'payment_url button');
+  assert.equal(orderView.reply_markup.inline_keyboard[1][0].callback_data, 'card:check:order:PB-CG1', 'polling check button');
+  const order = __test.store.get(`orders:${uid}`)[0];
+  const c1 = await confirmCardGozarOrder(uid, order, verification);
+  assert.equal(c1.newlyPaid, true);
+  assert.equal(c1.order.status, 'paid');
+  const c2 = await confirmCardGozarOrder(uid, c1.order, verification);
+  assert.equal(c2.newlyPaid, false, 'second poll is idempotent');
+
+  const topup = await createTopup({ id: uid }, 500000, 289500, 100);
+  assert.ok(topup);
+  const attachedTopup = { ...topup, cardgozarInvoiceId: 'inv-1', cardgozarPaymentUrl: 'https://pay.example/inv-1' };
+  const topupView = cardGozarTopupView(attachedTopup, 'fa', 0);
+  assert.equal(topupView.reply_markup.inline_keyboard[0][0].url, 'https://pay.example/inv-1');
+  assert.equal(topupView.reply_markup.inline_keyboard[1][0].callback_data, `card:check:topup:${topup.id}`);
+  const t1 = await confirmCardGozarTopup(uid, topup, verification);
+  assert.equal(t1.newlyPaid, true);
+  assert.equal(t1.balance, 500000);
+  const t2 = await confirmCardGozarTopup(uid, t1.topup, verification);
+  assert.equal(t2.newlyPaid, false, 'second poll does not credit twice');
+  assert.equal(await getBalance(uid), 500000);
+
+  // Bot fallback with the shipped empty key: card choice still routes to
+  // support instructions and makes no CardGozar fetch.
+  __test.store.set('rates:v3:tgju', { at: Date.now(), data: { toman: { USD: 289500 }, changes: {}, _at: Date.now() } });
+  __test.fetchHandler = async () => { throw new Error('no network expected'); };
+  await callbackHandler({
+    id: 'cbCG', data: 'shop:pay:card:claude-pro',
+    from: { id: 910, first_name: 'M' }, message: { chat: { id: 910 }, message_id: 1 },
+  });
+  const edited = __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === 910).at(-1);
+  assert.match(edited.payload.text, /پشتیبانی/, 'empty key falls back to support flow');
 });
 
 console.log(`TESTS PASS (${passed})`);

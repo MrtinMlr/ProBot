@@ -2,7 +2,7 @@ import { api } from 'sdk';
 import {
   t, mainMenu, navRow, profileView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
-  addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
+  addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
 } from '../lib/menu.js';
@@ -19,6 +19,7 @@ import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, u
 import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
 import { getUsdToman } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
+import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup } from '../lib/cardgozar.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
@@ -41,6 +42,48 @@ async function makeTopup(user, amount) {
   return createTopup(user, amount, rate, stars);
 }
 
+
+async function attachCardGozarOrder(order, user) {
+  if (!order || order.status !== 'pending_payment' || !order.priceToman) return null;
+  if (order.cardgozarInvoiceId && order.cardgozarPaymentUrl) return order;
+  const inv = await createCardGozarInvoice({
+    amountToman: order.priceToman, reference: order.id,
+    description: `ProBot order ${order.id}`,
+  });
+  if (!inv.ok) return null;
+  return updateOrder(user.id, order.id, {
+    paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
+    cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
+    cardgozarFinalAmountRials: inv.finalAmountRials,
+  });
+}
+async function attachCardGozarTopup(topup, user) {
+  if (!topup || topup.status !== 'pending_payment') return null;
+  if (topup.cardgozarInvoiceId && topup.cardgozarPaymentUrl) return topup;
+  const inv = await createCardGozarInvoice({
+    amountToman: topup.amountToman, reference: topup.id,
+    description: `ProBot wallet top-up ${topup.id}`,
+  });
+  if (!inv.ok) return null;
+  return updateTopup(user.id, topup.id, {
+    paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
+    cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
+    cardgozarFinalAmountRials: inv.finalAmountRials,
+  });
+}
+async function notifyCardGozarPaid(kind, record, user) {
+  try {
+    await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
+      kind === 'order' ? '✅ پرداخت کارت‌به‌کارت سفارش تأیید شد' : '✅ پرداخت کارت‌به‌کارت شارژ تأیید شد', '',
+      `🧾 شماره: ${record.id}`,
+      ...(kind === 'order' ? [`🛍 محصول: ${record.nameFa}`] : []),
+      `💵 مبلغ: ${(kind === 'order' ? record.priceToman : record.amountToman).toLocaleString('en-US')} تومان`,
+      `👤 مشتری: ${user.username ? '@' + user.username : (record.username ? '@' + record.username : '—')}`,
+      `🆔 شناسه مشتری: ${record.userId}`,
+    ].join('\n') });
+  } catch { /* admin unreachable must not break payment confirmation */ }
+}
+
 export default async function (payload) {
   const data = typeof payload?.data === 'string' && payload.data.length <= 64 ? payload.data : null;
   if (!data || !payload?.from?.id) { if (payload?.id) await api.answerCallbackQuery({ callback_query_id: payload.id }); return; }
@@ -58,7 +101,7 @@ export default async function (payload) {
     try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
-  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:)/.test(data)) {
+  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:|card:check:)/.test(data)) {
     const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
     if (!rl.ok) { try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
   }
@@ -212,6 +255,47 @@ export default async function (payload) {
     try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...(await rateCategoryView(rm[2], lang, !!rm[1])) }); } catch { /* unchanged */ }
     return;
   }
+  const cardCheck=/^card:check:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
+  if(cardCheck){
+    const fa=lang==='fa';
+    if(cardCheck[1]==='order'){
+      let order=await getOrder(user.id,cardCheck[2]);
+      if(!order || (!cardGozarConfigured() && order.status!=='paid')){
+        view=order?paymentInstructionsView(order,'card',lang):trackOrderView(null,lang);
+      } else if(order.status==='paid'){
+        view=cardGozarOrderView(order,lang);
+      } else if(isExpired(order) || !order.cardgozarInvoiceId || !order.priceToman){
+        view=paymentInstructionsView(order,'card',lang);
+      } else {
+        const verification=await verifyCardGozarInvoice({
+          invoiceId:order.cardgozarInvoiceId, reference:order.id, amountToman:order.priceToman,
+        });
+        const confirmed=await confirmCardGozarOrder(user.id,order,verification);
+        order=confirmed.order ?? order;
+        if(confirmed.newlyPaid) await notifyCardGozarPaid('order',order,user);
+        view=cardGozarOrderView(order,lang,confirmed.ok?null:(fa?'⏳ پرداخت هنوز تأیید نشده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ Payment is not verified yet. If you just paid, check again in a few minutes.'));
+      }
+    } else {
+      let topup=await getTopup(user.id,cardCheck[2]);
+      if(!topup || (!cardGozarConfigured() && topup.status!=='paid')){
+        view=topup?topupInstructionsView(topup,'card',lang):topupStatusView(null,lang,await getBalance(user.id));
+      } else if(topup.status==='paid'){
+        view=cardGozarTopupView(topup,lang,await getBalance(user.id));
+      } else if(isExpired(topup) || !topup.cardgozarInvoiceId){
+        view=topupInstructionsView(topup,'card',lang);
+      } else {
+        const verification=await verifyCardGozarInvoice({
+          invoiceId:topup.cardgozarInvoiceId, reference:topup.id, amountToman:topup.amountToman,
+        });
+        const confirmed=await confirmCardGozarTopup(user.id,topup,verification);
+        topup=confirmed.topup ?? topup;
+        if(confirmed.newlyPaid) await notifyCardGozarPaid('topup',topup,user);
+        view=cardGozarTopupView(topup,lang,confirmed.balance ?? await getBalance(user.id),confirmed.ok?null:(fa?'⏳ پرداخت هنوز تأیید نشده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ Payment is not verified yet. If you just paid, check again in a few minutes.'));
+      }
+    }
+    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    return;
+  }
   const tuAmt=/^topup:amount:(\d+)$/.exec(data??'');
   if(tuAmt || data==='topup:custom'){
     if(data==='topup:custom'){ await setTopupWaiting(user.id); view=topupCustomView(lang); }
@@ -245,8 +329,17 @@ export default async function (payload) {
     const firstManualChoice = !topup.paymentMethod;
     topup=await updateTopup(user.id,topup.id,{paymentMethod:tuPay[1]});
     if(!topup) return;
-    if(tuPay[1]!=='stars' && firstManualChoice) await notifyPendingTopup(api, topup, user);
-    view=tuPay[1]==='stars' ? topupStarsView(topup,lang) : topupInstructionsView(topup,tuPay[1],lang);
+    if(tuPay[1]==='card' && cardGozarConfigured()){
+      const attached=await attachCardGozarTopup(topup,user);
+      if(attached){ view=cardGozarTopupView(attached,lang,await getBalance(user.id)); }
+      else {
+        if(firstManualChoice) await notifyPendingTopup(api, topup, user);
+        view=topupInstructionsView(topup,tuPay[1],lang);
+      }
+    } else {
+      if(tuPay[1]!=='stars' && firstManualChoice) await notifyPendingTopup(api, topup, user);
+      view=tuPay[1]==='stars' ? topupStarsView(topup,lang) : topupInstructionsView(topup,tuPay[1],lang);
+    }
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
@@ -290,6 +383,14 @@ export default async function (payload) {
       const info=await effectiveDiscountInfo(user.id,pay[2]);
       order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code});
       if(!order) return;
+      if(pay[1]==='card' && cardGozarConfigured()){
+        const attached=await attachCardGozarOrder(order,user);
+        if(attached){
+          view=cardGozarOrderView(attached,lang);
+          try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+          return;
+        }
+      }
       if(pay[1]!=='stars') await notifyPendingOrder(api, order, user);
     }
     view=pay[1]==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,pay[1],lang);

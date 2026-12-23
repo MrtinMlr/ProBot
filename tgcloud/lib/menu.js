@@ -550,6 +550,47 @@ export function paymentInstructionsView(order, method, lang='fa'){
   ]}};
 }
 
+
+// ---- CardGozar card-to-card invoice / polling status ----
+export function cardGozarOrderView(order, lang='fa', note=null){
+  const fa=lang==='fa', s=t(lang);
+  const paid=order?.status==='paid';
+  const text=[fa?'💳 پرداخت کارت‌به‌کارت':'💳 Card-to-card payment','━━━━━━━━━━━━━━━','',
+    `🧾 ${s.orderId}: ${order.id}`,
+    `⭐ ${fa?order.nameFa:order.nameEn}`,
+    `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${money(roundToman(order.priceToman),0)} ${fa?'تومان':'Toman'}`,
+    `⭐ ${s.orderStatus}: ${paid?s.statusPaid:s.statusPending}`,'',
+    ...(note?[note,'']:[]),
+    paid
+      ? (fa?'✅ پرداخت تأیید شد و فعال‌سازی شروع می‌شود.':'✅ Payment verified; activation will start.')
+      : (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')].join('\n');
+  return {text,reply_markup:{inline_keyboard:[
+    ...(!paid && order.cardgozarPaymentUrl?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
+    ...(!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
+    [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
+    navRow(lang,'purchases'),
+  ]}};
+}
+export function cardGozarTopupView(topup, lang='fa', balance=null, note=null){
+  const fa=lang==='fa', s=t(lang);
+  const paid=topup?.status==='paid';
+  const text=[fa?'💳 شارژ با کارت‌به‌کارت':'💳 Top up by card','━━━━━━━━━━━━━━━','',
+    `🧾 ${fa?'شماره شارژ':'Top-up ID'}: ${topup.id}`,
+    `💵 ${fa?'مبلغ شارژ':'Top-up amount'}: ${money(topup.amountToman,0)} ${fa?'تومان':'Toman'}`,
+    `⭐ ${s.orderStatus}: ${paid?s.statusPaid:s.statusPending}`,
+    ...(balance!==null?[`👛 ${fa?'موجودی کیف پول':'Wallet balance'}: ${balText(balance,lang)}`]:[]),'',
+    ...(note?[note,'']:[]),
+    paid
+      ? (fa?'✅ پرداخت تأیید و کیف پول شارژ شد.':'✅ Payment verified and wallet credited.')
+      : (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')].join('\n');
+  return {text,reply_markup:{inline_keyboard:[
+    ...(!paid && topup.cardgozarPaymentUrl?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:topup.cardgozarPaymentUrl,style:'success'}]]:[]),
+    ...(!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:topup:${topup.id}`,'primary')]]:[]),
+    [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
+    navRow(lang,'topups'),
+  ]}};
+}
+
 // ---- Telegram Stars invoice screen (like the reference bot) ----
 export function starsInvoiceView(order, lang='fa'){
   const fa=lang==='fa', stars=order.stars ?? starsForUsd(order.priceUsd);

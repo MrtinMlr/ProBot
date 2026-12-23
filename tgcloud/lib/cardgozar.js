@@ -1,0 +1,171 @@
+import { fetch } from 'sdk';
+import {
+  CARDGOZAR_API_KEY, CARDGOZAR_API_BASE_URL,
+  CARDGOZAR_CREATE_INVOICE_PATH, CARDGOZAR_VERIFY_INVOICE_PATH,
+  CARDGOZAR_RETURN_URL,
+} from './config.js';
+import { updateOrder } from './orders.js';
+import { creditTopup } from './wallet.js';
+
+// CardGozar card-to-card client (researched API):
+//   POST {base}/payments/create/  { amount (rials), order_id, return_url,
+//     description } -> { order_token, payment_url, final_amount }
+//   GET  {base}/payments/verify/{order_token}/ -> { status: 'PAID',
+//     is_paid, merchant_order_id, base_amount }
+// Auth is Bearer only. Amounts are rials; ProBot stores toman, hence x10.
+// final_amount is what the payer actually transfers (may carry a matching
+// suffix); base_amount on verify is the original amount we must match.
+// The API key is read only from config and is never logged or returned.
+export const cardGozarConfigured = (apiKey = CARDGOZAR_API_KEY) =>
+  typeof apiKey === 'string' && apiKey.trim().length > 0;
+export const tomanToRials = (amountToman) => Math.round(Number(amountToman) * 10);
+
+function payloadOf(body) {
+  if (!body || typeof body !== 'object') return {};
+  for (const key of ['data', 'invoice', 'payment', 'result']) {
+    if (body[key] && typeof body[key] === 'object' && !Array.isArray(body[key]))
+      return { ...body, ...body[key] };
+  }
+  return body;
+}
+const first = (obj, keys) => {
+  for (const key of keys) if (obj?.[key] != null && obj[key] !== '') return obj[key];
+  return null;
+};
+const invoiceIdOf = (p) => first(p, ['order_token', 'invoice_id', 'invoiceId', 'id', 'payment_id', 'paymentId']);
+const paymentUrlOf = (p) => first(p, ['payment_url', 'paymentUrl', 'pay_url', 'payUrl', 'url', 'link']);
+const statusOf = (p) => String(first(p, ['status', 'payment_status', 'paymentStatus', 'state']) ?? '').trim().toLowerCase();
+const rialsOf = (v) => {
+  const n = Number(String(v ?? '').replace(/,/g, ''));
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+};
+const baseAmountRialsOf = (p) => rialsOf(first(p, ['base_amount', 'amount', 'amount_rials']));
+const finalAmountRialsOf = (p) => rialsOf(first(p, ['final_amount', 'finalAmount']));
+const referenceOf = (p) => first(p, ['merchant_order_id', 'order_id', 'reference', 'client_reference']);
+
+async function request(path, { method = 'GET', body = null, apiKey, baseUrl, fetchFn } = {}) {
+  const key = String(apiKey ?? CARDGOZAR_API_KEY ?? '').trim();
+  if (!key) return { ok: false, code: 'NOT_CONFIGURED' };
+  const base = String(baseUrl ?? CARDGOZAR_API_BASE_URL).replace(/\/+$/, '');
+  const url = `${base}/${String(path).replace(/^\/+/, '')}`;
+  let res;
+  try {
+    res = await (fetchFn ?? fetch)(url, {
+      method,
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${key}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch {
+    return { ok: false, code: 'NETWORK_ERROR' };
+  }
+  let json = null;
+  try { json = await res.json(); } catch { /* handled below */ }
+  if (!res || res.ok === false || !json || typeof json !== 'object')
+    return { ok: false, code: 'API_ERROR', status: res?.status ?? null };
+  if (json.success === false || json.ok === false)
+    return { ok: false, code: 'API_REJECTED', status: res.status ?? null };
+  return { ok: true, body: json, payload: payloadOf(json) };
+}
+
+export async function createCardGozarInvoice({ amountToman, reference, description = '', returnUrl } = {}, opts = {}) {
+  if (!cardGozarConfigured(opts.apiKey ?? CARDGOZAR_API_KEY))
+    return { ok: false, code: 'NOT_CONFIGURED' };
+  if (!Number.isInteger(amountToman) || amountToman <= 0 || !reference)
+    return { ok: false, code: 'INVALID_AMOUNT' };
+  const amountRials = tomanToRials(amountToman);
+  const r = await request(opts.createPath ?? CARDGOZAR_CREATE_INVOICE_PATH, {
+    method: 'POST', ...opts,
+    body: {
+      amount: amountRials,
+      order_id: String(reference),
+      return_url: String(returnUrl ?? opts.returnUrl ?? CARDGOZAR_RETURN_URL),
+      description: String(description || reference),
+    },
+  });
+  if (!r.ok) return r;
+  const invoiceId = invoiceIdOf(r.payload); // CardGozar order_token
+  const paymentUrl = paymentUrlOf(r.payload);
+  if (!invoiceId || !paymentUrl || !/^https:\/\//i.test(String(paymentUrl)))
+    return { ok: false, code: 'INVALID_RESPONSE' };
+  const finalAmountRials = finalAmountRialsOf(r.payload);
+  if (r.payload.final_amount != null && finalAmountRials == null)
+    return { ok: false, code: 'INVALID_RESPONSE' };
+  return {
+    ok: true,
+    invoiceId: String(invoiceId),
+    orderToken: String(invoiceId),
+    paymentUrl: String(paymentUrl),
+    amountRials,
+    finalAmountRials,
+    status: statusOf(r.payload) || 'pending_payment',
+  };
+}
+
+export async function verifyCardGozarInvoice({ invoiceId, reference, amountToman } = {}, opts = {}) {
+  if (!cardGozarConfigured(opts.apiKey ?? CARDGOZAR_API_KEY))
+    return { ok: false, paid: false, code: 'NOT_CONFIGURED' };
+  if (!invoiceId || !Number.isInteger(amountToman) || amountToman <= 0)
+    return { ok: false, paid: false, code: 'INVALID_INVOICE' };
+  const amountRials = tomanToRials(amountToman);
+  const path = String(opts.verifyPath ?? CARDGOZAR_VERIFY_INVOICE_PATH)
+    .replace('{id}', encodeURIComponent(String(invoiceId)));
+  const r = await request(path, { method: 'GET', ...opts });
+  if (!r.ok) return { ...r, paid: false };
+  const returnedId = invoiceIdOf(r.payload);
+  if (returnedId != null && String(returnedId) !== String(invoiceId))
+    return { ok: false, paid: false, code: 'INVOICE_MISMATCH' };
+  const returnedReference = referenceOf(r.payload); // merchant_order_id
+  if (reference && returnedReference != null && String(returnedReference) !== String(reference))
+    return { ok: false, paid: false, code: 'REFERENCE_MISMATCH' };
+  // base_amount must be present and equal the original rials amount;
+  // never mark paid on an unverifiable amount.
+  const returnedAmount = baseAmountRialsOf(r.payload);
+  if (returnedAmount == null || returnedAmount !== amountRials)
+    return { ok: false, paid: false, code: 'AMOUNT_MISMATCH' };
+  const status = statusOf(r.payload); // 'PAID' -> 'paid'
+  const isPaid = r.payload.is_paid;
+  const paid = (status === 'paid' && isPaid !== false)
+    || (isPaid === true && (status === '' || status === 'paid'));
+  return { ok: true, paid, status: status || (paid ? 'paid' : 'pending_payment'), amountRials };
+}
+
+// Idempotent confirmation: repeated polling can never pay/credit twice.
+// The underlying order/topup state machines enforce the same guarantee.
+export async function confirmCardGozarOrder(userId, order, verification) {
+  if (!order) return { ok: false, code: 'NOT_FOUND', order: null, newlyPaid: false };
+  if (order.status === 'paid') return { ok: true, order, newlyPaid: false };
+  if (!verification?.ok || verification.paid !== true)
+    return { ok: false, code: verification?.code ?? 'NOT_PAID', order, newlyPaid: false };
+  if (verification.amountRials !== tomanToRials(order.priceToman))
+    return { ok: false, code: 'AMOUNT_MISMATCH', order, newlyPaid: false };
+  const updated = await updateOrder(userId, order.id, {
+    status: 'paid', paidAt: Date.now(), paymentMethod: 'card',
+    cardgozarVerifiedAt: Date.now(),
+  });
+  return {
+    ok: updated?.status === 'paid', order: updated,
+    newlyPaid: updated?.status === 'paid',
+    code: updated?.status === 'paid' ? null : 'UPDATE_FAILED',
+  };
+}
+
+export async function confirmCardGozarTopup(userId, topup, verification) {
+  if (!topup) return { ok: false, code: 'NOT_FOUND', topup: null, balance: null, newlyPaid: false };
+  if (topup.status === 'paid') return { ok: true, topup, balance: null, newlyPaid: false };
+  if (!verification?.ok || verification.paid !== true)
+    return { ok: false, code: verification?.code ?? 'NOT_PAID', topup, balance: null, newlyPaid: false };
+  if (verification.amountRials !== tomanToRials(topup.amountToman))
+    return { ok: false, code: 'AMOUNT_MISMATCH', topup, balance: null, newlyPaid: false };
+  const r = await creditTopup(userId, topup.id, {
+    paymentMethod: 'card', cardgozarVerifiedAt: Date.now(),
+  });
+  return {
+    ok: r.topup?.status === 'paid', topup: r.topup, balance: r.balance,
+    newlyPaid: r.credited === true,
+    code: r.topup?.status === 'paid' ? null : 'UPDATE_FAILED',
+  };
+}

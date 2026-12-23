@@ -35,3 +35,12 @@ export const SPIN_PRIZES = [
 // VIP is admin-granted (or earned at the diamond loyalty level): extra
 // discount percent (best-of, no stacking) + priority activation note.
 export const VIP_DISCOUNT_PERCENT = 5;
+// CardGozar card-to-card. Keep the real API key out of git/chat: fill it
+// only in the deployed/private config. Empty = automatic card payment is
+// disabled and the bot falls back to the existing support flow.
+export const CARDGOZAR_API_KEY = '';
+export const CARDGOZAR_API_BASE_URL = 'https://cardgozar.ir/api/v1';
+export const CARDGOZAR_CREATE_INVOICE_PATH = '/payments/create/';
+export const CARDGOZAR_VERIFY_INVOICE_PATH = '/payments/verify/{id}/';
+// Where CardGozar sends the payer back after the card-to-card payment.
+export const CARDGOZAR_RETURN_URL = MINI_APP_URL;
