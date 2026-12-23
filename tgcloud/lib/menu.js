@@ -349,14 +349,14 @@ export function settingsView(lang = 'fa') {
   };
 }
 
-const FA_CAT={aihub:'هوش مصنوعی | کلید API',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو ۳',youtube:'یوتیوب',telegram:'تلگرام',midjourney:'میدجورنی',canva:'کانوا',perplexity:'پرپلکسیتی',cursor:'کرسر',applemusic:'اپل موزیک',discord:'دیسکورد',notion:'نوشن',grammarly:'گرامرلی',linkedin:'لینکدین',x:'ایکس (توییتر)',facebook:'فیسبوک',tiktok:'تیک‌تاک',kick:'کیک',twitch:'توییچ',tradingview:'تریدینگ‌ویو',figma:'فیگما',inshot:'اینشات',adobe:'ادوبی',microsoft365:'مایکروسافت ۳۶۵',googleone:'گوگل وان',youtubemusic:'یوتیوب موزیک',soundcloud:'ساوندکلاد'};
+const FA_CAT={aihub:'کلید API',lovable:'لاوابل',muse:'میوز',antigravity:'آنتی‌گراویتی',huggingface:'هاگینگ‌فیس',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو ۳',youtube:'یوتیوب',telegram:'تلگرام',midjourney:'میدجورنی',canva:'کانوا',perplexity:'پرپلکسیتی',cursor:'کرسر',applemusic:'اپل موزیک',discord:'دیسکورد',notion:'نوشن',grammarly:'گرامرلی',linkedin:'لینکدین',x:'ایکس (توییتر)',facebook:'فیسبوک',tiktok:'تیک‌تاک',kick:'کیک',twitch:'توییچ',tradingview:'تریدینگ‌ویو',figma:'فیگما',inshot:'اینشات',adobe:'ادوبی',microsoft365:'مایکروسافت ۳۶۵',googleone:'گوگل وان',youtubemusic:'یوتیوب موزیک',soundcloud:'ساوندکلاد'};
 const money=(v,d=2)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const balText=(v,lang)=>v==null?(lang==='fa'?'⚠️ موقتاً قابل خواندن نیست':'⚠️ temporarily unreadable'):`${money(v,0)} ${lang==='fa'?'تومان':'Toman'}`;
 export async function shopAiHubView(lang='fa'){
- const subs=aiHubSubcategories(); const rows=[];
- for(let i=0;i<subs.length;i+=2) rows.push(subs.slice(i,i+2).map(c=>cb(`${c.icon} API ${c.name}`,`shop:sub:${c.id}`,'primary')));
- rows.push(navRow(lang,'shop'));
- return {text:lang==='fa'?'🧩 هوش مصنوعی | کلید API\n\nیه سرویس رو انتخاب کن:':'🧩 AI HUB | API KEYS\n\nPick a service:',reply_markup:{inline_keyboard:rows}};
+ const fa=lang==='fa', subs=aiHubSubcategories(); const rows=[];
+ for(let i=0;i<subs.length;i+=2) rows.push(subs.slice(i,i+2).map(c=>cb(`${c.icon} ${fa?c.nameFa:c.name}`,`shop:sub:${c.id}`,'primary')));
+ rows.push(navRow(lang,'shop:group:ai'));
+ return {text:fa?'🔑 کلید API\n\nشرکت رو انتخاب کن؛ قیمت هر مدل بر اساس هر ۱ میلیون توکن ورودی و خروجی است و اعتبار ۱۰ دلاری فعال می‌شود:':'🔑 API KEYS\n\nPick a company; each model is priced per 1M input/output tokens and activates $10 of API credit:',reply_markup:{inline_keyboard:rows}};
 }
 export function shopTelegramView(lang='fa'){
  const fa=lang==='fa'; const rows=TELEGRAM_SUBCATEGORIES.map(c=>[cb(`${c.icon} ${fa?c.nameFa:c.name}`,`shop:tgsub:${c.id}`,'primary')]);
@@ -381,12 +381,12 @@ export async function shopProductListView(title,products,lang='fa',back='shop'){
 }
 export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=false){
  const fa=lang==='fa', rate=await getUsdToman(), sold=(await soldCounts())[p.id] ?? 0, rev=await productReviews(p.id).catch(()=>({count:0,average:null})); const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
- const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: $${money(finalPriceUsd(p))}${rate?` · ${money(roundToman(finalPriceUsd(p)*rate),0)} ${fa?'تومان':'Toman'}`:''}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you'}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${sold}`,`⭐ ${fa?'زمان فعال‌سازی':'Activation SLA'}: ${fa?`تا ${p.slaHours??24} ساعت`:`within ${p.slaHours??24}h`}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(rev.count?[`⭐ ${fa?'امتیاز کاربران':'User rating'}: ${rev.average}/5 (${rev.count})`]:[]),`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
+ const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: $${money(finalPriceUsd(p))}${rate?` · ${money(roundToman(finalPriceUsd(p)*rate),0)} ${fa?'تومان':'Toman'}`:''}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${p.apiInputPer1M!=null?(fa?'فعال‌سازی اعتبار API با پرداخت دلاری توسط ما':'API credit activation service — we pay in USD for you'):(fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you')}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${sold}`,`⭐ ${fa?'زمان فعال‌سازی':'Activation SLA'}: ${fa?`تا ${p.slaHours??24} ساعت`:`within ${p.slaHours??24}h`}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(rev.count?[`⭐ ${fa?'امتیاز کاربران':'User rating'}: ${rev.average}/5 (${rev.count})`]:[]),`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
  for(const d of p.details??[]) lines.push('',`⭐ ${fa?d.labelFa:d.labelEn}: ${fa?d.valueFa:d.valueEn}`);
  const shareLink=botUsername?`https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${botUsername}?start=prod_${p.id}`)}&text=${encodeURIComponent(fa?p.nameFa:p.nameEn)}`:null;
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
  [...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[]),cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
- return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,`shop:cat:${p.category}`)]}};
+ return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]}};
 }
 export async function orderConfirmView(p, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang), rate = await getUsdToman(), price = finalPriceUsd(p);
@@ -414,9 +414,8 @@ export function shopView(lang = 'fa') {
   const s = t(lang), fa = lang === 'fa';
   const rows = [
     [cb(fa?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(fa?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')],
-    [cb(fa?'🔑 کلید API':'🔑 API KEYS', 'shop:cat:aihub', 'primary')],
   ];
-  const groups = SHOP_GROUPS.filter((g) => g.id !== 'api');
+  const groups = SHOP_GROUPS;
   for (let i = 0; i < groups.length; i += 2)
     rows.push(groups.slice(i, i + 2).map((g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary')));
   rows.push([cb(fa?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(fa?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
@@ -426,6 +425,7 @@ export function shopView(lang = 'fa') {
 
 export function shopGroupView(group, lang = 'fa') {
   const fa = lang === 'fa', brands = brandsInGroup(group.id), rows = [];
+  if (group.id === 'ai') rows.push([cb(fa ? '🔑 کلید API' : '🔑 API KEYS', 'shop:cat:aihub', 'success')]);
   for (let i = 0; i < brands.length; i += 2)
     rows.push(brands.slice(i, i + 2).map((c) => cb(`${c.icon} ${fa ? (FA_CAT[c.id] ?? c.nameFa ?? c.name) : c.name}`, `shop:cat:${c.id}`, 'primary')));
   rows.push(navRow(lang, 'shop'));
@@ -503,7 +503,7 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const toman=rate?roundToman(usd*rate):null;
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن انتخابی':'Selected plan'}: ${fa?p.nameFa:p.nameEn}`,
-    `⏳ ${fa?'مدت اعتبار':'Duration'}: ${durationOf(p,fa)}`,
+    `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):durationOf(p,fa)}`,
     `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}$${money(usd)}`,
     ...(discount?[`🏷️ ${fa?'تخفیف اعمال شد':'Discount applied'}: ${discount}٪`]:[]),
     `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: ${balText(walletBalance, lang)}`,'',

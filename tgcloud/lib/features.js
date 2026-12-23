@@ -120,7 +120,7 @@ export function orderExpiry(order, durationMonths = null) {
   const months = durationMonths ?? order?.durationMonths
     ?? (/12 months|1 year/i.test(order?.nameEn ?? '') ? 12 : /6 months/i.test(order?.nameEn ?? '') ? 6 : /3 months/i.test(order?.nameEn ?? '') ? 3 : 1);
   const start = order?.activatedAt ?? order?.paidAt ?? null;
-  if (!start || order?.status !== 'paid') return null;
+  if (!start || order?.status !== 'paid' || !(months > 0)) return null; // API credit has no subscription expiry
   const d = new Date(start); d.setMonth(d.getMonth() + months);
   return { expiresAt: d.getTime(), durationMonths: months, daysLeft: Math.ceil((d.getTime() - Date.now()) / 86400000) };
 }

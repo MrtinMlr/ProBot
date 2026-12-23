@@ -292,7 +292,7 @@ await test('round4: extras cart/favorites error honesty', async () => {
 
 await test('round5: product warranty/SLA/badges/duration filled', async () => {
   for (const p of SHOP_PRODUCTS) {
-    assert.ok(p.slaHours > 0 && p.durationMonths >= 1 && Array.isArray(p.badges));
+    assert.ok(p.slaHours > 0 && (p.durationMonths >= 1 || p.apiInputPer1M != null) && Array.isArray(p.badges));
     assert.match(p.warrantyFa, /ضمانت فعال‌سازی/);
     assert.ok(p.details.length >= 2);
   }
@@ -494,11 +494,12 @@ await test('round7: cart totals include discounts, topups paginate, duration + A
   const inv = await invoiceView(shopProduct('tg-premium-3m'), 'fa', 0, 0);
   assert.match(inv.text, /سه ماه/);
   const subs = aiHubSubcategories().map((c) => c.id);
-  assert.deepEqual(subs.sort(), ['claude', 'gemini', 'grok'], 'no empty AI hub subcategories');
+  assert.deepEqual(subs, ['openai','google','anthropic','deepseek','alibaba','zai','minimax','meta','xai','moonshot','mistral','cohere'], 'API companies, no empty ones');
   const hub = await shopAiHubView('fa');
   const hubJson = JSON.stringify(hub.reply_markup);
-  assert.equal(hubJson.split('shop:sub:claude').length - 1, 1, 'claude button not duplicated');
-  assert.ok(!hubJson.includes('shop:sub:codex'));
+  assert.equal(hubJson.split('shop:sub:anthropic').length - 1, 1, 'company button not duplicated');
+  assert.match(hubJson, /اوپن‌ای‌آی/); assert.match(hubJson, /علی‌بابا/); assert.match(hubJson, /زد\.ای‌آی/);
+  assert.deepEqual(hub.reply_markup.inline_keyboard.at(-1), navRow('fa','shop:group:ai'));
 });
 
 await test('round7: expired pending topup does not count toward daily cap', async () => {
@@ -625,23 +626,30 @@ await test('UI: favorites replaces compare, no shop refresh, back/home nav every
 });
 
 
-await test('catalog groups: API top, groups -> brands -> plans, no orphan brand', async () => {
-  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['api','ai','social','tools','virtualnumbers','entertainment']);
+await test('catalog groups: API inside AI first green, groups -> brands -> plans, no orphan brand', async () => {
+  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers','entertainment']);
   const shopBtns = shopView('fa').reply_markup.inline_keyboard.flat();
-  assert.equal(shopBtns.find(b=>b.callback_data==='shop:cat:aihub').text, '🔑 کلید API');
+  assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:aihub'), 'API keys not on catalog top anymore');
   for (const g of ['ai','social','tools','virtualnumbers','entertainment'])
     assert.ok(shopBtns.some(b=>b.callback_data===`shop:group:${g}`), g);
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:chatgpt'), 'brands not flat in catalog');
   assert.deepEqual(brandsInGroup('ai').map(c=>c.id).slice(0,4), ['chatgpt','claude','gemini','grok']);
+  for (const b of ['lovable','antigravity','huggingface','muse']) assert.ok(brandsInGroup('ai').some(c=>c.id===b), b);
   assert.deepEqual(brandsInGroup('social').map(c=>c.id), ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch']);
   assert.deepEqual(brandsInGroup('tools').map(c=>c.id), ['notion','canva','duolingo','capcut','grammarly','tradingview','figma','inshot','adobe','microsoft365','googleone']);
   assert.deepEqual(brandsInGroup('entertainment').map(c=>c.id), ['spotify','netflix','applemusic','youtubemusic','soundcloud']);
   const grouped = new Set(SHOP_GROUPS.flatMap(g=>g.brands));
-  for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category), `orphan ${p.id}`);
+  for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category) || p.category==='aihub', `orphan ${p.id}`);
   assert.ok(groupProducts('ai').some(p=>p.id==='claude-pro'));
   assert.equal(groupOfBrand('notion').id, 'tools');
-  const gv = shopGroupView(SHOP_GROUPS[1], 'fa');
+  const gv = shopGroupView(SHOP_GROUPS[0], 'fa');
+  assert.equal(gv.reply_markup.inline_keyboard[0].length, 1, 'API button full width first in AI');
+  assert.equal(gv.reply_markup.inline_keyboard[0][0].callback_data, 'shop:cat:aihub');
+  assert.equal(gv.reply_markup.inline_keyboard[0][0].text, '🔑 کلید API');
+  assert.equal(gv.reply_markup.inline_keyboard[0][0].style, 'success', 'API button green');
   assert.ok(gv.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:cat:chatgpt'));
+  assert.ok(gv.reply_markup.inline_keyboard.flat().some(b=>b.text.includes('لاوابل')));
+  assert.ok(gv.reply_markup.inline_keyboard.flat().some(b=>b.text.includes('هاگینگ‌فیس')));
   assert.deepEqual(gv.reply_markup.inline_keyboard.at(-1), navRow('fa','shop'));
 });
 
@@ -662,6 +670,26 @@ await test('catalog expansion: renames, virtual numbers coming soon, telegram su
   assert.equal(stars.reply_markup.inline_keyboard[0][0].callback_data, 'shop:stars-custom', 'custom amount first');
   for (const id of ['x-plus','facebook-meta-verified','tiktok-coins-100','kick-sub','twitch-turbo','tradingview-essential','figma-professional','inshot-pro','youtubemusic-individual','soundcloud-goplus'])
     assert.ok(shopProduct(id)?.priceUsd > 0, id);
+});
+
+await test('API keys: companies -> models priced per 1M input/output, new AI brands', async () => {
+  for (const id of ['lovable-pro','lovable-business','muse-power','muse-maximum','antigravity-pro','huggingface-pro','huggingface-team'])
+    assert.ok(shopProduct(id)?.priceUsd > 0, id);
+  const apiProducts = shopProducts('aihub');
+  assert.ok(apiProducts.length >= 35, `api models ${apiProducts.length}`);
+  for (const p of apiProducts) {
+    assert.equal(p.priceUsd, 10, `${p.id} is $10 credit`);
+    assert.ok(p.apiInputPer1M > 0 && p.apiOutputPer1M > 0, p.id);
+    assert.match(p.nameFa, /هر ۱ میلیون توکن/, p.id);
+    assert.match(p.descriptionFa, /ورودی/, p.id);
+  }
+  assert.deepEqual(shopProducts('aihub','deepseek').map(p=>p.apiInputPer1M), [0.3, 1.32]);
+  assert.ok(shopProducts('aihub','alibaba').some(p=>p.nameFa.includes('کوئن')));
+  assert.ok(shopProducts('aihub','meta').some(p=>p.nameFa.includes('میوز اسپارک')));
+  assert.ok(!shopProducts('aihub','anthropic').some(p=>p.id==='claude-pro'), 'subscriptions do not leak into API lists');
+  const view = await shopProductView(shopProducts('aihub','openai')[0], 'fa', 'ProBotTest', false);
+  assert.match(view.text, /هزینه ورودی/); assert.match(view.text, /هزینه خروجی/);
+  assert.deepEqual(view.reply_markup.inline_keyboard.at(-1), navRow('fa','shop:sub:openai'));
 });
 
 console.log(`TESTS PASS (${passed})`);

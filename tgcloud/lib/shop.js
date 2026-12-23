@@ -4,7 +4,7 @@ import { kv } from 'sdk';
 // products are not live yet, so a category tap lands on a "coming soon"
 // screen with a notify-me toggle stored in the Serverless kv store.
 export const SHOP_CATEGORIES = [
-  { id: 'aihub', icon: '🧩', name: 'AI HUB | API KEYS', nameFa: 'هوش مصنوعی | کلید API', full: true },
+  { id: 'aihub', icon: '🔑', name: 'API KEYS', nameFa: 'کلید API', full: true },
   { id: 'chatgpt', icon: '🤖', name: 'ChatGPT', nameFa: 'چت‌جی‌پی‌تی' },
   { id: 'gemini', icon: '✨', name: 'Gemini', nameFa: 'جمنای' },
   { id: 'capcut', icon: '✂️', name: 'CapCut', nameFa: 'کپ‌کات' },
@@ -41,6 +41,10 @@ export const SHOP_CATEGORIES = [
   { id: 'googleone', icon: '☁️', name: 'Google One', nameFa: 'گوگل وان' },
   { id: 'youtubemusic', icon: '🎧', name: 'YouTube Music', nameFa: 'یوتیوب موزیک' },
   { id: 'soundcloud', icon: '☁️', name: 'SoundCloud', nameFa: 'ساوندکلاد' },
+  { id: 'lovable', icon: '💜', name: 'Lovable', nameFa: 'لاوابل' },
+  { id: 'muse', icon: '✨', name: 'Muse', nameFa: 'میوز' },
+  { id: 'antigravity', icon: '🚀', name: 'Antigravity', nameFa: 'آنتی‌گراویتی' },
+  { id: 'huggingface', icon: '🤗', name: 'Hugging Face', nameFa: 'هاگینگ‌فیس' },
   { id: 'vn-usa', icon: '🇺🇸', name: 'USA', nameFa: 'آمریکا' },
   { id: 'vn-germany', icon: '🇩🇪', name: 'Germany', nameFa: 'آلمان' },
   { id: 'vn-turkey', icon: '🇹🇷', name: 'Turkey', nameFa: 'ترکیه' },
@@ -56,10 +60,9 @@ export const SHOP_CATEGORIES = [
 export const shopCategory = (id) => SHOP_CATEGORIES.find((c) => c.id === id) ?? null;
 
 // Catalog navigation: groups -> brands (SHOP_CATEGORIES) -> plans.
-// API keys stay the top row; brands inside each group keep this order.
+// API keys live inside the AI group as its first full-width green button.
 export const SHOP_GROUPS = [
-  { id: 'api', icon: '🔑', name: 'API KEYS', nameFa: 'کلید API', full: true, brands: [] },
-  { id: 'ai', icon: '🤖', name: 'AI', nameFa: 'هوش مصنوعی', brands: ['chatgpt','claude','gemini','grok','perplexity','cursor','midjourney','kling','suno','elevenlabs','veo'] },
+  { id: 'ai', icon: '🤖', name: 'AI', nameFa: 'هوش مصنوعی', brands: ['chatgpt','claude','gemini','grok','perplexity','cursor','lovable','antigravity','huggingface','muse','midjourney','kling','suno','elevenlabs','veo'] },
   { id: 'social', icon: '🌐', name: 'Social', nameFa: 'شبکه اجتماعی', brands: ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch'] },
   { id: 'tools', icon: '🛠️', name: 'Tools', nameFa: 'ابزارها', brands: ['notion','canva','duolingo','capcut','grammarly','tradingview','figma','inshot','adobe','microsoft365','googleone'] },
   { id: 'virtualnumbers', icon: '📱', name: 'Virtual Numbers', nameFa: 'شماره مجازی', brands: ['vn-usa','vn-germany','vn-turkey','vn-italy','vn-uk','vn-france','vn-netherlands','vn-uae','vn-canada','vn-spain'] },
@@ -205,14 +208,21 @@ export async function toggleNotify(categoryId, userId) {
 }
 
 export const AI_HUB_SUBCATEGORIES = [
-  { id:'claude', icon:'🟠', name:'Claude' }, { id:'codex', icon:'🤖', name:'Codex' },
-  { id:'deepseek', icon:'🐳', name:'DeepSeek' }, { id:'kimi', icon:'🌙', name:'Kimi' },
-  { id:'glm', icon:'🧠', name:'GLM' }, { id:'gemini', icon:'✨', name:'Gemini' },
-  { id:'qwen', icon:'🟣', name:'Qwen' }, { id:'grok', icon:'𝕏', name:'Grok' },
+  { id:'openai', icon:'🤖', name:'OpenAI', nameFa:'اوپن‌ای‌آی' },
+  { id:'google', icon:'✨', name:'Google', nameFa:'گوگل' },
+  { id:'anthropic', icon:'🟠', name:'Anthropic', nameFa:'آنتروپیک' },
+  { id:'deepseek', icon:'🐳', name:'DeepSeek', nameFa:'دیپ‌سیک' },
+  { id:'alibaba', icon:'🟣', name:'Alibaba', nameFa:'علی‌بابا' },
+  { id:'zai', icon:'🧠', name:'Z.ai', nameFa:'زد.ای‌آی' },
+  { id:'minimax', icon:'🔷', name:'MiniMax', nameFa:'مینی‌مکس' },
+  { id:'meta', icon:'♾️', name:'Meta', nameFa:'متا' },
+  { id:'xai', icon:'𝕏', name:'xAI', nameFa:'ایکس‌ای‌آی' },
+  { id:'moonshot', icon:'🌙', name:'Moonshot AI', nameFa:'مون‌شات' },
+  { id:'mistral', icon:'🟧', name:'Mistral AI', nameFa:'میسترال' },
+  { id:'cohere', icon:'🟢', name:'Cohere', nameFa:'کوهیر' },
 ];
 export const aiSubcategory = (id) => AI_HUB_SUBCATEGORIES.find(c=>c.id===id) ?? null;
-// Only subcategories that actually have products are shown (no empty
-// Codex/DeepSeek/Kimi/GLM/Qwen buttons until real plans exist).
+// Only companies that actually have API products are shown.
 export const aiHubSubcategories = () => AI_HUB_SUBCATEGORIES.filter(c =>
   SHOP_PRODUCTS.some(p => p.subcategory === c.id));
 
@@ -238,24 +248,93 @@ const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => ({
     { labelFa: 'نیاز به رمز عبور', labelEn: 'Password needed', valueFa: 'نه؛ رمزت رو هیچ‌وقت نفرست', valueEn: 'No; never send your password' },
   ],
 });
+
+// ---- API keys: $10 API credit per model, usage priced per 1M tokens ----
+// Rates are the providers' USD list prices checked 2026-12-23 (standard
+// tier; DeepSeek peak, off-peak is half). The customer buys $10 of API
+// credit; consumption is deducted at the input/output rates below.
+export const API_CREDIT_USD = 10;
+const faNum = (v) => String(v).replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]).replace('.', '٫');
+const apiPlan = (company, modelEn, modelFa, inputPer1M, outputPer1M, noteFa = '', noteEn = '') => {
+  const c = AI_HUB_SUBCATEGORIES.find((x) => x.id === company);
+  const id = `api-${company}-${modelEn.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  return {
+    ...officialPlan(id, 'aihub', company,
+      `${c.name} API — ${modelEn} ($10 credit · input $${inputPer1M} / output $${outputPer1M} per 1M tokens)`,
+      `کلید API ${c.nameFa} — ${modelFa} (اعتبار ۱۰ دلاری · ورودی ${faNum(inputPer1M)} دلار / خروجی ${faNum(outputPer1M)} دلار هر ۱ میلیون توکن)`,
+      API_CREDIT_USD),
+    durationMonths: 0, apiCompany: company, apiInputPer1M: inputPer1M, apiOutputPer1M: outputPer1M,
+    descriptionEn: `API credit activation service: we activate $10 of ${c.name} API credit for you with USD payment. Usage is deducted at $${inputPer1M} per 1M input tokens and $${outputPer1M} per 1M output tokens.${noteEn ? ' ' + noteEn : ''} Final price includes our 20% service fee.`,
+    descriptionFa: `خدمت فعال‌سازی اعتبار API: ما ۱۰ دلار اعتبار API ${c.nameFa} را با پرداخت دلاری برایتان فعال می‌کنیم. مصرف بر اساس هر ۱ میلیون توکن ورودی ${faNum(inputPer1M)} دلار و هر ۱ میلیون توکن خروجی ${faNum(outputPer1M)} دلار از اعتبار کم می‌شود.${noteFa ? ' ' + noteFa : ''} قیمت نهایی شامل ۲۰٪ کارمزد خدمت ماست.`,
+    formatEn: 'API credit activation', formatFa: 'فعال‌سازی اعتبار API',
+    details: [
+      { labelFa: 'هزینه ورودی', labelEn: 'Input price', valueFa: `${faNum(inputPer1M)} دلار به ازای هر ۱ میلیون توکن`, valueEn: `$${inputPer1M} per 1M tokens` },
+      { labelFa: 'هزینه خروجی', labelEn: 'Output price', valueFa: `${faNum(outputPer1M)} دلار به ازای هر ۱ میلیون توکن`, valueEn: `$${outputPer1M} per 1M tokens` },
+      { labelFa: 'اعتبار خریداری‌شده', labelEn: 'Credit purchased', valueFa: '۱۰ دلار اعتبار API', valueEn: '$10 API credit' },
+      { labelFa: 'زمان فعال‌سازی', labelEn: 'Activation time', valueFa: 'معمولاً تا ۲۴ ساعت بعد از پرداخت', valueEn: 'Usually within 24h after payment' },
+      { labelFa: 'نیاز به رمز عبور', labelEn: 'Password needed', valueFa: 'نه؛ رمزت رو هیچ‌وقت نفرست', valueEn: 'No; never send your password' },
+    ],
+  };
+};
+export const API_PRODUCTS = [
+  apiPlan('openai', 'GPT-5.5', 'جی‌پی‌تی ۵٫۵', 5, 30),
+  apiPlan('openai', 'GPT-5.4', 'جی‌پی‌تی ۵٫۴', 2.5, 15),
+  apiPlan('openai', 'GPT-5.4 mini', 'جی‌پی‌تی ۵٫۴ مینی', 0.75, 4.5),
+  apiPlan('openai', 'GPT-5.4 nano', 'جی‌پی‌تی ۵٫۴ نانو', 0.2, 1.25),
+  apiPlan('google', 'Gemini 4 Carbon', 'جمنای ۴ کربن', 4, 20),
+  apiPlan('google', 'Gemini 4 Neon', 'جمنای ۴ نئون', 3, 15),
+  apiPlan('google', 'Gemini 4 Hydrogen', 'جمنای ۴ هیدروژن', 1.5, 7.5),
+  apiPlan('google', 'Gemini 3.8 Flash', 'جمنای ۳٫۸ فلش', 0.75, 3.75, 'قیمت معرفی تا پایان ۲۰۲۶؛ از ۲۰۲۷ دو برابر می‌شود.', 'Introductory pricing through 2026; doubles from 2027.'),
+  apiPlan('google', 'Gemini 3.5 Flash-Lite', 'جمنای ۳٫۵ فلش‌لایت', 0.3, 2.5),
+  apiPlan('anthropic', 'Claude Fable 5.2', 'کلاد فیبل ۵٫۲', 8, 40),
+  apiPlan('anthropic', 'Claude Opus 5.6', 'کلاد اوپوس ۵٫۶', 4, 20),
+  apiPlan('anthropic', 'Claude Sonnet 5.6', 'کلاد سونت ۵٫۶', 2, 10),
+  apiPlan('anthropic', 'Claude Haiku 5.5', 'کلاد هایکو ۵٫۵', 0.1, 0.5, 'برای درخواست‌های تا ۱۰۰ هزار توکن؛ بالاتر از آن ۰٫۵ و ۲٫۵ دلار است.', 'Prompts up to 100K tokens; above that $0.50 / $2.50.'),
+  apiPlan('deepseek', 'DeepSeek V4.1 Flash', 'دیپ‌سیک وی۴٫۱ فلش', 0.3, 1.2, 'نرخ ساعت اوج؛ خارج از اوج نصف می‌شود.', 'Peak rate; half off-peak.'),
+  apiPlan('deepseek', 'DeepSeek V4 Pro', 'دیپ‌سیک وی۴ پرو', 1.32, 3.96, 'نرخ ساعت اوج؛ خارج از اوج نصف می‌شود.', 'Peak rate; half off-peak.'),
+  apiPlan('alibaba', 'Qwen4-Max', 'کوئن ۴ مکس', 1.5, 4.5),
+  apiPlan('alibaba', 'Qwen3.7-Plus', 'کوئن ۳٫۷ پلاس', 0.4, 1.6, 'برای درخواست‌های تا ۲۵۶ هزار توکن.', 'Requests up to 256K tokens.'),
+  apiPlan('alibaba', 'Qwen3.8-Flash', 'کوئن ۳٫۸ فلش', 0.15, 0.47),
+  apiPlan('zai', 'GLM-5.4', 'جی‌ال‌ام ۵٫۴', 1.4, 4.4),
+  apiPlan('zai', 'GLM-4.7', 'جی‌ال‌ام ۴٫۷', 0.6, 2.2),
+  apiPlan('zai', 'GLM-5.3-Flash', 'جی‌ال‌ام ۵٫۳ فلش', 0.15, 0.5),
+  apiPlan('minimax', 'MiniMax-M4', 'مینی‌مکس ام۴', 0.8, 3.1),
+  apiPlan('minimax', 'MiniMax-M3', 'مینی‌مکس ام۳', 0.3, 1.2),
+  apiPlan('minimax', 'MiniMax-M3.1-Flash', 'مینی‌مکس ام۳٫۱ فلش', 0.15, 0.6),
+  apiPlan('meta', 'Muse Wonder', 'میوز واندر', 4, 20),
+  apiPlan('meta', 'Muse Spark 1.3', 'میوز اسپارک ۱٫۳', 1.25, 4.25),
+  apiPlan('meta', 'Muse Glimmer 1.5', 'میوز گلیمر ۱٫۵', 0.3, 1.2),
+  apiPlan('meta', 'Muse Ember 1.1', 'میوز امبر ۱٫۱', 0.07, 0.35),
+  apiPlan('xai', 'Grok 4.7', 'گراک ۴٫۷', 2, 6, 'برای درخواست‌های زیر ۲۰۰ هزار توکن؛ بالاتر دو برابر می‌شود.', 'Prompts under 200K tokens; doubles above.'),
+  apiPlan('xai', 'Grok 4.3', 'گراک ۴٫۳', 1.25, 2.5),
+  apiPlan('moonshot', 'Kimi K3.1 Pro', 'کیمی کی۳٫۱ پرو', 2, 10),
+  apiPlan('moonshot', 'Kimi K3', 'کیمی کی۳', 3, 15),
+  apiPlan('mistral', 'Mistral Medium 3.5', 'میسترال مدیوم ۳٫۵', 1.5, 7.5),
+  apiPlan('mistral', 'Mistral Large 4', 'میسترال لارج ۴', 0.7, 2.1),
+  apiPlan('mistral', 'Mistral Small 4', 'میسترال اسمال ۴', 0.15, 0.6),
+  apiPlan('cohere', 'Command A', 'کامند ای', 2.5, 10),
+  apiPlan('cohere', 'Command A+', 'کامند ای پلاس', 0.3, 1.5),
+  apiPlan('cohere', 'Command R7B', 'کامند آر۷بی', 0.0375, 0.15),
+];
+
 export const SHOP_PRODUCTS = [
   officialPlan("chatgpt-plus", "chatgpt", null, "ChatGPT Plus — 1 month", "چت‌جی‌پی‌تی پلاس — یک ماه", 20),
   officialPlan("chatgpt-pro100", "chatgpt", null, "ChatGPT Pro 100 — 1 month", "چت‌جی‌پی‌تی پرو ۱۰۰ — یک ماه", 100),
   officialPlan("chatgpt-pro200", "chatgpt", null, "ChatGPT Pro 200 — 1 month", "چت‌جی‌پی‌تی پرو ۲۰۰ — یک ماه", 200),
   officialPlan("chatgpt-pro500", "chatgpt", null, "ChatGPT Pro 500 — 1 month", "چت‌جی‌پی‌تی پرو ۵۰۰ — یک ماه", 500),
-  officialPlan("google-ai-plus", "gemini", "gemini", "Google AI Plus — 1 month", "گوگل ای‌آی پلاس — یک ماه", 4.99),
-  officialPlan("google-ai-pro", "gemini", "gemini", "Google AI Pro — 1 month", "گوگل ای‌آی پرو — یک ماه", 19.99),
-  officialPlan("google-ai-ultra5", "gemini", "gemini", "Google AI Ultra 5x — 1 month", "گوگل ای‌آی اولترا ۵ برابر — یک ماه", 99.99),
-  officialPlan("google-ai-ultra20", "gemini", "gemini", "Google AI Ultra 20x — 1 month", "گوگل ای‌آی اولترا ۲۰ برابر — یک ماه", 199.99),
-  officialPlan("claude-pro", "claude", "claude", "Claude Pro — 1 month", "کلاد پرو — یک ماه", 20),
-  officialPlan("claude-max", "claude", "claude", "Claude Max — 1 month", "کلاد مکس — یک ماه", 100),
-  officialPlan("claude-ultra", "claude", "claude", "Claude Ultra — 1 month", "کلاد اولترا — یک ماه", 200),
+  officialPlan("google-ai-plus", "gemini", null, "Google AI Plus — 1 month", "گوگل ای‌آی پلاس — یک ماه", 4.99),
+  officialPlan("google-ai-pro", "gemini", null, "Google AI Pro — 1 month", "گوگل ای‌آی پرو — یک ماه", 19.99),
+  officialPlan("google-ai-ultra5", "gemini", null, "Google AI Ultra 5x — 1 month", "گوگل ای‌آی اولترا ۵ برابر — یک ماه", 99.99),
+  officialPlan("google-ai-ultra20", "gemini", null, "Google AI Ultra 20x — 1 month", "گوگل ای‌آی اولترا ۲۰ برابر — یک ماه", 199.99),
+  officialPlan("claude-pro", "claude", null, "Claude Pro — 1 month", "کلاد پرو — یک ماه", 20),
+  officialPlan("claude-max", "claude", null, "Claude Max — 1 month", "کلاد مکس — یک ماه", 100),
+  officialPlan("claude-ultra", "claude", null, "Claude Ultra — 1 month", "کلاد اولترا — یک ماه", 200),
   officialPlan("capcut-pro", "capcut", null, "CapCut Pro — 1 month", "کپ‌کات پرو — یک ماه", 19.99),
   officialPlan("capcut-ultra", "capcut", null, "CapCut Ultra — 1 month", "کپ‌کات اولترا — یک ماه", 79),
-  officialPlan("grok-plus", "grok", "grok", "Grok Plus — 1 month", "گراک پلاس — یک ماه", 8),
-  officialPlan("grok-premium", "grok", "grok", "Grok Premium — 1 month", "گراک پریمیوم — یک ماه", 30),
-  officialPlan("grok-super", "grok", "grok", "Grok Super — 1 month", "گراک سوپر — یک ماه", 100),
-  officialPlan("grok-ultra", "grok", "grok", "Grok Ultra — 1 month", "گراک اولترا — یک ماه", 200),
+  officialPlan("grok-plus", "grok", null, "Grok Plus — 1 month", "گراک پلاس — یک ماه", 8),
+  officialPlan("grok-premium", "grok", null, "Grok Premium — 1 month", "گراک پریمیوم — یک ماه", 30),
+  officialPlan("grok-super", "grok", null, "Grok Super — 1 month", "گراک سوپر — یک ماه", 100),
+  officialPlan("grok-ultra", "grok", null, "Grok Ultra — 1 month", "گراک اولترا — یک ماه", 200),
   officialPlan("spotify-individual", "spotify", null, "Spotify Premium Individual — 1 month", "اسپاتیفای پریمیوم شخصی — یک ماه", 12.99),
   officialPlan("spotify-student", "spotify", null, "Spotify Premium Student — 1 month", "اسپاتیفای پریمیوم دانشجویی — یک ماه", 6.99),
   officialPlan("spotify-duo", "spotify", null, "Spotify Premium Duo — 1 month", "اسپاتیفای پریمیوم دونفره — یک ماه", 18.99),
@@ -342,9 +421,22 @@ export const SHOP_PRODUCTS = [
   officialPlan("tg-boost-1", "telegram", "tg-boost", "Telegram Channel Boost — 1 boost (approx.)", "بوست کانال تلگرام — ۱ بوست (تقریبی)", 5),
   officialPlan("tg-boost-4", "telegram", "tg-boost", "Telegram Channel Boost — 4 boosts (approx.)", "بوست کانال تلگرام — ۴ بوست (تقریبی)", 20),
   officialPlan("youtube-family", "youtube", null, "YouTube Premium Family — 1 month", "یوتیوب پریمیوم خانوادگی — یک ماه", 26.99),
+  officialPlan("lovable-pro", "lovable", null, "Lovable Pro (100 credits) — 1 month", "لاوابل پرو (۱۰۰ اعتبار) — یک ماه", 25),
+  officialPlan("lovable-pro-year", "lovable", null, "Lovable Pro (100 credits) — 1 year", "لاوابل پرو (۱۰۰ اعتبار) — یک سال", 250),
+  officialPlan("lovable-business", "lovable", null, "Lovable Business (100 credits) — 1 month", "لاوابل بیزنس (۱۰۰ اعتبار) — یک ماه", 50),
+  officialPlan("lovable-business-year", "lovable", null, "Lovable Business (100 credits) — 1 year", "لاوابل بیزنس (۱۰۰ اعتبار) — یک سال", 500),
+  officialPlan("muse-power", "muse", null, "Muse Power — 1 month", "میوز پاور — یک ماه", 20),
+  officialPlan("muse-maximum", "muse", null, "Muse Maximum — 1 month", "میوز مکسیمم — یک ماه", 100),
+  officialPlan("antigravity-pro", "antigravity", null, "Antigravity via Google AI Pro — 1 month", "آنتی‌گراویتی با گوگل ای‌آی پرو — یک ماه", 19.99),
+  officialPlan("antigravity-ultra5", "antigravity", null, "Antigravity via Google AI Ultra 5x — 1 month", "آنتی‌گراویتی با گوگل ای‌آی اولترا ۵ برابر — یک ماه", 99.99),
+  officialPlan("antigravity-ultra20", "antigravity", null, "Antigravity via Google AI Ultra 20x — 1 month", "آنتی‌گراویتی با گوگل ای‌آی اولترا ۲۰ برابر — یک ماه", 199.99),
+  officialPlan("huggingface-pro", "huggingface", null, "Hugging Face PRO — 1 month", "هاگینگ‌فیس پرو — یک ماه", 9),
+  officialPlan("huggingface-team", "huggingface", null, "Hugging Face Team (per user) — 1 month", "هاگینگ‌فیس تیم (هر کاربر) — یک ماه", 20),
+  officialPlan("huggingface-enterprise", "huggingface", null, "Hugging Face Enterprise (per user) — 1 month", "هاگینگ‌فیس اینترپرایز (هر کاربر) — یک ماه", 500),
+  ...API_PRODUCTS,
 ];
 export const shopProducts = (category, subcategory=null) => SHOP_PRODUCTS.filter(p=>
-  subcategory ? p.subcategory===subcategory : p.category===category);
+  subcategory ? (!category || p.category===category) && p.subcategory===subcategory : p.category===category);
 export const TELEGRAM_SUBCATEGORIES = [
   { id:'tg-stars', icon:'⭐', name:'Telegram Stars', nameFa:'خرید استارز' },
   { id:'tg-premium', icon:'✈️', name:'Telegram Premium', nameFa:'خرید پریمیوم' },

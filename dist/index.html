@@ -114,6 +114,9 @@ select{appearance:none;-webkit-appearance:none;padding-inline-end:34px;
   border-radius:999px;padding-block:7px;padding-inline:9px 14px;background:var(--card);color:var(--text);
   font:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:.2s var(--ease)}
 .chip:active{transform:scale(.96)}
+.apibtn{display:block;width:100%;margin:12px 0 2px;padding:13px;border:0;border-radius:16px;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff;font:inherit;font-weight:900;font-size:16px;box-shadow:0 8px 20px rgba(22,163,74,.35);cursor:pointer}
+.apibtn:active{transform:scale(.98)}
+.apibtn.on{outline:3px solid rgba(34,197,94,.45)}
 .chip.on{background:var(--grad-btn);border-color:transparent;color:#fff;font-weight:800;
   box-shadow:0 10px 22px -10px color-mix(in srgb,var(--btn) 85%,transparent)}
 .chip-ic{width:21px;height:21px;border-radius:7px;background:var(--g,var(--grad));color:#fff;
@@ -390,7 +393,7 @@ function productCard(p){
   return `<div class="card pcard">
   <div class="ptop">${plogo(p)}<button class="fav ${p.favorite?'on':''}" aria-label="علاقه‌مندی" onclick="toggleFav('${p.id}',this)">${icon('heart')}</button></div>
   <h3>${esc(p.nameFa)}</h3>
-  <div class="pmeta"><span class="dur">${p.duration==='year'?'اشتراک یک‌ساله':p.durationMonths===3?'اشتراک سه‌ماهه':p.durationMonths===6?'اشتراک شش‌ماهه':'اشتراک یک‌ماهه'}</span>${(p.badges||[]).map(b=>`<span class="badgechip">${b==='popular'?'🔥 پرفروش':'🆕 جدید'}</span>`).join('')}${p.sold?`<span class="sold">${icon('flame')} ${fmt(p.sold)} فروش موفق</span>`:''}</div>
+  <div class="pmeta"><span class="dur">${p.apiInputPer1M!=null?`ورودی $${p.apiInputPer1M} · خروجی $${p.apiOutputPer1M} / ۱ میلیون توکن`:p.duration==='year'?'اشتراک یک‌ساله':p.durationMonths===3?'اشتراک سه‌ماهه':p.durationMonths===6?'اشتراک شش‌ماهه':'اشتراک یک‌ماهه'}</span>${(p.badges||[]).map(b=>`<span class="badgechip">${b==='popular'?'🔥 پرفروش':'🆕 جدید'}</span>`).join('')}${p.sold?`<span class="sold">${icon('flame')} ${fmt(p.sold)} فروش موفق</span>`:''}</div>
   <div class="muted">فعال‌سازی تا ${fmt(p.slaHours||24)} ساعت · ضمانت فعال‌سازی${p.rating&&p.rating.count?` · ⭐ ${p.rating.average}/5 (${fmt(p.rating.count)} رأی)`:''}</div>
   <div class="price">${p.available?fmt(p.priceToman)+' <span class="cur">تومان</span>':'ناموجود'}</div>
   <div class="usd">$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)} استارز<br>قیمت نهایی با کارمزد فعال‌سازی</div>
@@ -399,7 +402,8 @@ function productCard(p){
   <div class="row">${[1,2,3,4,5].map(n=>`<button class="ghost" onclick="rateProduct('${p.id}',${n})">${n}⭐</button>`).join('')}</div></div>`;
 }
 function viewShop(){
-  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},{id:'aihub',name:'🔑 کلید API'},...(S.groups||[]).filter(g=>g.id!=='api').map(g=>({id:'group:'+g.id,name:g.icon+' '+g.nameFa}))];
+  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},...(S.groups||[]).map(g=>({id:'group:'+g.id,name:g.icon+' '+g.nameFa}))];
+  const apiMode=cat==='aihub'||String(cat).startsWith('api:');
   const brandCats=group?((S.groups||[]).find(g=>g.id===group)?.brands||[]).map(id=>S.categories.find(c=>c.id===id)).filter(Boolean):[];
   return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن</h2>
   <p>پرداخت دلاری توسط ما انجام می‌شه؛ تو فقط پلن رو انتخاب کن و با کیف پول، استارز یا کریپتو پرداخت کن.</p>
@@ -407,7 +411,9 @@ function viewShop(){
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button></div></div>
   <div class="searchwrap">${icon('search')}<input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"></div>
   <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id||(c.id==='group:'+group&&brandCats.some(b=>b.id===cat))?'on':''}" onclick="pickCat('${c.id}')">${c.svg?icon(c.svg,'chip-svg'):''} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>
+  ${group==='ai'?`<button class="apibtn ${apiMode?'on':''}" onclick="pickApi()">🔑 کلید API</button>`:''}
   ${brandCats.length?`<div class="chips">${brandCats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickBrand('${c.id}')">${initialTile(c.name)} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>`:''}
+  ${apiMode?`<div class="chips">${(S.subcategories||[]).map(c=>`<button class="chip ${cat==='api:'+c.id?'on':''}" onclick="pickApiCompany('${c.id}')">${c.icon} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>`:''}
   <div class="filters">
     <select onchange="setFilter('duration',this.value)">
       <option value="">همه مدت‌ها</option><option value="month" ${filter.duration==='month'?'selected':''}>ماهانه</option><option value="year" ${filter.duration==='year'?'selected':''}>سالانه</option></select>
@@ -429,6 +435,8 @@ async function loadCatalog(extra={}){
 }
 async function pickCat(id){ cat=id; group=id.startsWith('group:')?id.slice(6):null; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
 async function pickBrand(id){ cat=id; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
+async function pickApi(){ cat='aihub'; group='ai'; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
+async function pickApiCompany(id){ cat='api:'+id; group='ai'; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
 async function setFilter(k,v){ filter[k]=v; try{ await loadCatalog(); }catch(e){ toast(e.message); } }
 let searchTimer;
 function search(q){ clearTimeout(searchTimer); const seq=++catalogSeq; searchTimer=setTimeout(async()=>{

@@ -312,7 +312,7 @@ export default async function (payload) {
   const grp=/^shop:group:([a-z]+)$/.exec(data??'');
   if(!view && grp && shopGroup(grp[1])) view=shopGroupView(shopGroup(grp[1]),lang);
   else if(!view && data==='shop:refresh:aihub') view=await shopAiHubView(lang);
-  else if(!view && sub && aiSubcategory(sub[1])) view=await shopProductListView(`🧩 API ${aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub');
+  else if(!view && sub && aiSubcategory(sub[1])) view=await shopProductListView(`🔑 ${lang==='fa'?'کلید API':'API KEYS'} ${lang==='fa'?aiSubcategory(sub[1]).nameFa:aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub');
   else if(!view && prod && shopProduct(prod[1])) view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1]));
   else if(!view) {
     const m = /^shop:(cat|notify):([a-z0-9-]+)$/.exec(data ?? '');

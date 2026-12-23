@@ -18,7 +18,7 @@ const pub = (p, rate, sold = {}, favorites = []) => ({
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
   priceUsd: finalPriceUsd(p), listUsd: p.priceUsd,
   priceToman: rate ? roundToman(finalPriceUsd(p) * rate) : null,
-  stars: starsForUsd(finalPriceUsd(p)), sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
+  stars: starsForUsd(finalPriceUsd(p)), apiCompany: p.apiCompany ?? null, apiInputPer1M: p.apiInputPer1M ?? null, apiOutputPer1M: p.apiOutputPer1M ?? null, sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
 });
 const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, productId: o.productId ?? null,
@@ -109,9 +109,10 @@ export default async function (input, ctx) {
       let list;
       if (q) list = searchProducts(q, 60);
       else if (input.category === 'popular') list = popularProducts();
-      else if (input.category === 'aihub') list = SHOP_PRODUCTS.filter((p) => p.subcategory);
+      else if (input.category === 'aihub') list = shopProducts('aihub');
+      else if (String(input.category ?? '').startsWith('api:')) list = shopProducts('aihub', String(input.category).slice(4));
       else if (String(input.category ?? '').startsWith('group:')) list = groupProducts(String(input.category).slice(6));
-      else if (input.subcategory) list = shopProducts(null, String(input.subcategory));
+      else if (input.subcategory) list = shopProducts(String(input.subcategory).startsWith('tg-') ? 'telegram' : 'aihub', String(input.subcategory));
       else if (input.category === 'favorites') { const favs = await getFavorites(user.id); list = favs.map((id) => shopProduct(id)).filter(Boolean); }
       else if (input.category) list = shopProducts(String(input.category));
       else list = popularProducts();
