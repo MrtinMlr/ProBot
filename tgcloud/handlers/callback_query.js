@@ -9,9 +9,9 @@ import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify } from '../lib/shop.js';
-import { createOrder, listOrders, setPromoWaiting, getOrder, updateOrder } from '../lib/orders.js';
+import { createOrder, listOrders, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
 import { getUsdToman } from '../lib/rates.js';
-import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, setTopupWaiting, clearTopupWaiting } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, clearTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 
 async function profileStats(user) {
   const [w, orders] = await Promise.all([getWallet(user.id), listOrders(user.id)]);
@@ -25,7 +25,8 @@ async function makeTopup(user, amount) {
 }
 
 export default async function (payload) {
-  const data = payload?.data;
+  const data = typeof payload?.data === 'string' && payload.data.length <= 64 ? payload.data : null;
+  if (!data || !payload?.from?.id) { if (payload?.id) await api.answerCallbackQuery({ callback_query_id: payload.id }); return; }
   const chatId = payload?.message?.chat?.id;
   const messageId = payload?.message?.message_id;
   const toast = data?.startsWith('shop:refresh') ? t(await getLang(payload.from ?? {})).shopRefreshed : undefined;
@@ -77,14 +78,15 @@ export default async function (payload) {
   const tuAmt=/^topup:amount:(\d+)$/.exec(data??'');
   if(tuAmt || data==='topup:custom'){
     if(data==='topup:custom'){ await setTopupWaiting(user.id); view=topupCustomView(lang); }
-    else { const topup=await makeTopup(user,Number(tuAmt[1])); view=topupInvoiceView(topup,lang,await getBalance(user.id)); }
+    else if (!TOPUP_PRESETS.includes(Number(tuAmt[1]))) { view=addFundsView(lang,await getBalance(user.id)); }
+    else { const topup=await makeTopup(user,Number(tuAmt[1])); view=topup?topupInvoiceView(topup,lang,await getBalance(user.id)):addFundsView(lang,await getBalance(user.id)); }
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   const tuStars=/^topup:stars:(pay|status|cancel):([A-Za-z0-9-]+)$/.exec(data??'');
   if(tuStars){
     let topup=await getTopup(user.id,tuStars[2]);
-    if(tuStars[1]==='pay' && topup && topup.status==='pending_payment' && topup.stars){
+    if(tuStars[1]==='pay' && topup && topup.status==='pending_payment' && !isExpired(topup) && topup.stars){
       await api.sendInvoice({ chat_id: chatId,
         title: lang==='fa'?'افزایش اعتبار با استارز':'Wallet top-up with Stars',
         description: `${lang==='fa'?'شارژ کیف پول':'Wallet top-up'} · ${topup.id}`,
@@ -102,7 +104,9 @@ export default async function (payload) {
   if(tuPay){
     let topup=await getTopup(user.id,tuPay[2]);
     if(!topup) return;
+    if(topup.status!=='pending_payment' || isExpired(topup)) return;
     topup=await updateTopup(user.id,topup.id,{paymentMethod:tuPay[1]});
+    if(!topup) return;
     view=tuPay[1]==='stars' ? topupStarsView(topup,lang) : topupInstructionsView(topup,tuPay[1],lang);
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
@@ -111,7 +115,7 @@ export default async function (payload) {
   const starsAct=/^shop:stars:(pay|status|cancel):([A-Za-z0-9-]+)$/.exec(data??'');
   if(starsAct){
     const order=await getOrder(user.id,starsAct[2]);
-    if(starsAct[1]==='pay' && order && order.status==='pending_payment'){
+    if(starsAct[1]==='pay' && order && order.status==='pending_payment' && !isExpired(order)){
       const stars=starsForUsd(order.priceUsd);
       await updateOrder(user.id,order.id,{stars});
       await api.sendInvoice({
@@ -134,12 +138,14 @@ export default async function (payload) {
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
-  const pay=/^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)(?::([0-9]+))?$/.exec(data??'');
+  const pay=/^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
   if(pay && shopProduct(pay[2])){
-    let order=await createOrder(user,shopProduct(pay[2]),await getUsdToman(),{paymentMethod:pay[1],discount:Number(pay[3]??0)});
+    let order=await createOrder(user,shopProduct(pay[2]),await getUsdToman(),{paymentMethod:pay[1],discount:await getPromoApplied(user.id,pay[2])});
+    if(!order) return;
     if(pay[1]==='wallet' && order.status==='pending_payment' && order.priceToman){
       const bal=await debitWallet(user.id,order.priceToman);
-      if(bal!==null) order=await updateOrder(user.id,order.id,{status:'paid',paidAt:Date.now()});
+      if(bal!==null){ const paid=await updateOrder(user.id,order.id,{status:'paid',paidAt:Date.now()});
+        if(paid?.status==='paid') order=paid; else await refundWallet(user.id,order.priceToman); }
     }
     view=pay[1]==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,pay[1],lang);
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}

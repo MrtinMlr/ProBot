@@ -10,7 +10,8 @@ import { users } from '../schema.js';
 export function parseReferrer(text) {
   const param = (text ?? '').trim().split(/\s+/)[1] ?? '';
   const match = /^ref_(\d+)$/.exec(param);
-  return match ? Number(match[1]) : null;
+  const id = match ? Number(match[1]) : null;
+  return id && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 // Register the user on first sight; attribute the referral only then.

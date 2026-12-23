@@ -437,7 +437,7 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
     if(m.id==='usdt') label+=`: ${money(usd)}`;
     const enough = m.id==='wallet' && toman && walletBalance >= toman;
     if(m.id==='wallet' && !enough) label=fa?`👛 موجودی کیف پول ناکافی است (${money(walletBalance,0)} تومان)`:`👛 Wallet balance insufficient (${money(walletBalance,0)})`;
-    return [cb(label,`shop:pay:${m.id}:${p.id}${discount?`:${discount}`:''}`,m.id==='wallet'?(enough?'success':'danger'):m.style)];
+    return [cb(label,`shop:pay:${m.id}:${p.id}`,m.id==='wallet'?(enough?'success':'danger'):m.style)];
   });
   rows.push([cb(fa?'🎁 ثبت کد تخفیف':'🎁 Enter discount code',`shop:promo:${p.id}`,'primary')]);
   rows.push([cb(fa?'❌ انصراف و بازگشت':'❌ Cancel',`shop:product:${p.id}`,'danger')]);

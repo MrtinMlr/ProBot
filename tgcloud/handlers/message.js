@@ -8,11 +8,11 @@ import {
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, recordStart, referralCount } from '../lib/referral.js';
-import { listOrders, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder } from '../lib/orders.js';
+import { listOrders, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied } from '../lib/orders.js';
 import { shopProduct, discountPercent } from '../lib/shop.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
 
 export default async function (payload) {
@@ -25,7 +25,15 @@ export default async function (payload) {
   const send = (view) => api.sendMessage({ chat_id: chatId, ...view });
 
   const payment = payload.successful_payment;
-  if (payment && String(payment.invoice_payload ?? '').startsWith('TU-') && payment.currency === 'XTR') {
+  if (payment && String(payment.invoice_payload ?? '').startsWith('TU-')) {
+    const expected = await getTopup(user.id, payment.invoice_payload);
+    const validTopup = expected && payment.currency === 'XTR' && payment.total_amount === expected.stars
+      && (expected.status === 'pending_payment' || expected.status === 'paid') && !isExpired(expected)
+      && await claimChargeId(payment.telegram_payment_charge_id, expected.id);
+    if (!validTopup) {
+      const fa = lang === 'fa';
+      return send({ text: fa ? '❌ پرداخت با فاکتور مطابقت نداشت و شارژی ثبت نشد. با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; no credit was applied. Contact support.', reply_markup: mainMenu(lang) });
+    }
     const { topup, balance, credited } = await creditTopup(user.id, payment.invoice_payload, {
       paymentMethod: 'stars', stars: payment.total_amount,
       telegramPaymentChargeId: payment.telegram_payment_charge_id ?? null,
@@ -54,7 +62,14 @@ export default async function (payload) {
   if (payment) {
     const orderId = payment.invoice_payload;
     let order = orderId ? await getOrder(user.id, orderId) : null;
-    if (order && payment.currency === 'XTR') {
+    const validOrder = order && payment.currency === 'XTR' && payment.total_amount === starsForUsd(order.priceUsd)
+      && (order.status === 'pending_payment' || order.status === 'paid') && !isExpired(order)
+      && await claimChargeId(payment.telegram_payment_charge_id, order.id);
+    if (order && !validOrder) {
+      const fa = lang === 'fa';
+      return send({ text: fa ? '❌ پرداخت با فاکتور مطابقت نداشت و سفارش پرداخت‌شده ثبت نشد. با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; the order was not marked paid. Contact support.', reply_markup: mainMenu(lang) });
+    }
+    if (validOrder) {
       const wasPaid = order.status === 'paid';
       order = await updateOrder(user.id, order.id, {
         status: 'paid', paidAt: Date.now(), paymentMethod: 'stars',
@@ -130,6 +145,7 @@ export default async function (payload) {
     await clearTopupWaiting(user.id);
     const rate = await getUsdToman();
     const topup = await createTopup(user, amount, rate, rate ? starsForUsd(amount / rate) : null);
+    if (!topup) return send({ text: lang==='fa' ? '❌ الان نمی‌تونم شارژ بسازم. یه کم دیگه تلاش کن.' : '❌ Could not create the top-up right now. Try again shortly.' });
     return send(topupInvoiceView(topup, lang, await getBalance(user.id)));
   }
   if (!command.startsWith('/') && !action) {
@@ -141,6 +157,7 @@ export default async function (payload) {
         await send({ text: lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.' });
         return send(await invoiceView(shopProduct(promoProductId), lang, 0, await getBalance(user.id)));
       }
+      await setPromoApplied(user.id, promoProductId, pct);
       await send({ text: lang==='fa' ? `✅ کد تخفیف ${pct}٪ اعمال شد.` : `✅ ${pct}% discount applied.` });
       return send(await invoiceView(shopProduct(promoProductId), lang, pct, await getBalance(user.id)));
     }

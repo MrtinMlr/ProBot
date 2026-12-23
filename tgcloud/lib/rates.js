@@ -37,10 +37,12 @@ const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { st
 const num = (v, digits = 2) => Number(v).toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: Math.min(digits, 2) });
 
 async function getJson(url) {
-  const res = await fetch(url, { headers: { accept: 'application/json' } });
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000));
+  const res = await Promise.race([fetch(url, { headers: { accept: 'application/json' } }), timeout]);
   if (res && res.ok === false) throw new Error(`http ${res.status}`);
   return res.json();
 }
+const plausible = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 
 async function cached(key, load, force) {
   if (!force) {
@@ -49,7 +51,12 @@ async function cached(key, load, force) {
       if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
     } catch { /* kv unavailable */ }
   }
-  const data = await load();
+  let data;
+  try { data = await load(); } catch (e) {
+    try { const hit = await kv.get(`rates:v2:${key}`); if (hit?.data) return { ...hit.data, _stale: true, _at: hit.at }; } catch { /* no stale */ }
+    throw e;
+  }
+  data = { ...data, _at: Date.now() };
   try { await kv.set(`rates:v2:${key}`, { at: Date.now(), data }, { ttl: 3600 }); } catch {
     try { await kv.set(`rates:v2:${key}`, { at: Date.now(), data }); } catch { /* ignore */ }
   }
@@ -84,7 +91,7 @@ const LOADERS = {
     try { return { free: await tgju(false) }; } catch { /* fallback below */ }
     const j = await getJson('https://open.er-api.com/v6/latest/USD');
     const r = j?.rates ?? {};
-    if (!r.EUR) throw new Error('no rates');
+    if (!plausible(r.EUR, 0.1, 10) || !plausible(r.IRR, 1000, 10000000)) throw new Error('implausible rates');
     return { rates: r, date: j.time_last_update_utc ?? null };
   },
   // طلا: spot per troy ounce from gold-api.com, plus IRR for toman grams.
@@ -95,7 +102,7 @@ const LOADERS = {
       getJson('https://api.gold-api.com/price/XAG').catch(() => null),
       getJson('https://api.gold-api.com/price/XPT').catch(() => null),
     ]);
-    if (!xau?.price) throw new Error('no gold price');
+    if (!plausible(xau?.price, 100, 100000)) throw new Error('implausible gold price');
     let irr = null;
     try { irr = (await cached('currency', LOADERS.currency, false))?.rates?.IRR ?? null; } catch { /* optional */ }
     return { xau: xau.price, xag: xag?.price ?? null, xpt: xpt?.price ?? null, irr, date: xau.updatedAt ?? null };
@@ -103,13 +110,13 @@ const LOADERS = {
   // کریپتو: CoinGecko simple price with 24h change.
   crypto: async () => {
     const j = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true');
-    if (!j?.bitcoin?.usd) throw new Error('no crypto price');
+    if (!plausible(j?.bitcoin?.usd, 100, 10000000) || !plausible(j?.tether?.usd, 0.5, 2)) throw new Error('implausible crypto price');
     return j;
   },
   // فارکس: Frankfurter (ECB daily reference rates), USD base.
   forex: async () => {
     const j = await getJson('https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,GBP,JPY,CHF');
-    if (!j?.rates?.EUR) throw new Error('no forex rates');
+    if (!plausible(j?.rates?.EUR, 0.1, 10) || !plausible(j?.rates?.JPY, 10, 1000)) throw new Error('implausible forex rates');
     return j;
   },
 };
@@ -212,7 +219,8 @@ export async function rateCategoryView(cat, lang = 'fa', force = false) {
   };
   try {
     const data = await cached(cat, LOADERS[cat], force);
-    return { text: format(cat, data, lang), reply_markup: keyboard };
+    const stale = data._stale ? (lang === 'fa' ? '\n\n⚠️ منبع نرخ الان در دسترس نیست؛ این آخرین نرخ ذخیره‌شده است و ممکن است قدیمی باشد.' : '\n\n⚠️ Rate source unavailable; showing the last saved rate, which may be stale.') : '';
+    return { text: format(cat, data, lang) + stale, reply_markup: keyboard };
   } catch {
     return { text: [x.title, '', x.error].join('\n'), reply_markup: keyboard };
   }

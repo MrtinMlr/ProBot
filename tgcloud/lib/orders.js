@@ -1,5 +1,7 @@
 import { kv } from 'sdk';
 import { finalPriceUsd, roundToman } from './shop.js';
+import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
+export { isExpired };
 
 // Orders live in kv as one array per user (newest first, capped).
 // No passwords or account credentials are ever collected here.
@@ -12,17 +14,24 @@ export async function listOrders(userId) {
     return Array.isArray(v) ? v : [];
   } catch { return []; }
 }
+// Strict load for mutations: a KV error must never overwrite real orders.
+async function loadOrdersStrict(userId) {
+  const v = await kv.get(key(userId));
+  if (v == null) return [];
+  if (!Array.isArray(v)) throw new Error('orders corrupt');
+  return v;
+}
 
 export async function createOrder(user, product, usdTomanRate, opts={}) {
-  const orders = await listOrders(user.id);
+  let orders; try { orders = await loadOrdersStrict(user.id); } catch { return null; }
   const now = Date.now();
   // Double-tap guard: same product still pending within a minute = same order.
-  const dup = orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && o.status === 'pending_payment' && now - o.createdAt < 60000);
+  const dup = orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && (o.status === 'pending_payment' || o.status === 'paid') && now - o.createdAt < 60000);
   if (dup) return dup;
-  const discount = opts.discount ?? 0;
+  const discount = Math.min(90, Math.max(0, Number(opts.discount) || 0));
   const priceUsd = Math.round(finalPriceUsd(product) * (1 - discount/100) * 100) / 100;
   const order = {
-    id: `PB-${now.toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    id: randomId('PB'),
     userId: user.id,
     username: user.username ?? null,
     productId: product.id,
@@ -33,7 +42,7 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     paymentMethod: opts.paymentMethod ?? null,
     discount,
     status: 'pending_payment',
-    createdAt: now,
+    createdAt: now, expiresAt: now + PENDING_TTL_MS,
   };
   orders.unshift(order);
   await kv.set(key(user.id), orders.slice(0, MAX_ORDERS));
@@ -45,17 +54,24 @@ const promoKey=(uid)=>`promo-wait:${uid}`;
 export async function setPromoWaiting(uid,productId){try{await kv.set(promoKey(uid),productId,{ttl:600});}catch{try{await kv.set(promoKey(uid),productId);}catch{}}}
 export async function getPromoWaiting(uid){try{return await kv.get(promoKey(uid));}catch{return null;}}
 export async function clearPromoWaiting(uid){try{await kv.set(promoKey(uid),null);}catch{}}
+// Applied discount lives server-side; callback data must never carry the percent.
+const promoAppliedKey=(uid,pid)=>`promo-applied:${uid}:${pid}`;
+export async function setPromoApplied(uid,pid,pct){try{await kv.set(promoAppliedKey(uid,pid),pct,{ttl:1800});}catch{try{await kv.set(promoAppliedKey(uid,pid),pct);}catch{}}}
+export async function getPromoApplied(uid,pid){try{const v=await kv.get(promoAppliedKey(uid,pid));return Math.min(90,Math.max(0,Number(v)||0));}catch{return 0;}}
 
 export async function getOrder(userId, orderId) {
   const orders = await listOrders(userId);
   return orders.find((o) => o.id === orderId) ?? null;
 }
 
+const ORDER_TRANSITIONS = { pending_payment: ['pending_payment', 'paid', 'cancelled', 'expired'], paid: ['paid'], cancelled: ['cancelled'], expired: ['expired'] };
 export async function updateOrder(userId, orderId, patch) {
-  const orders = await listOrders(userId);
+  let orders; try { orders = await loadOrdersStrict(userId); } catch { return null; }
   const i = orders.findIndex((o) => o.id === orderId);
   if (i < 0) return null;
-  orders[i] = { ...orders[i], ...patch };
+  if (patch.status && !(ORDER_TRANSITIONS[orders[i].status] ?? []).includes(patch.status)) return orders[i];
+  const { priceUsd, priceToman, productId, userId: _u, ...safe } = patch;
+  orders[i] = { ...orders[i], ...safe };
   await kv.set(key(userId), orders.slice(0, MAX_ORDERS));
   return orders[i];
 }

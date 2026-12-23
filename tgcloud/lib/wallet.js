@@ -7,12 +7,34 @@ export const TOPUP_PRESETS = [500000, 1000000, 2000000, 5000000];
 export const TOPUP_MIN = 100000;
 export const TOPUP_MAX = 100000000;
 
+export const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
+export const isExpired = (x) => x?.status === 'pending_payment' && Date.now() - (x.createdAt ?? 0) > PENDING_TTL_MS;
+export function randomId(prefix) {
+  let rand;
+  try { rand = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(36).padStart(2, '0')).join(''); }
+  catch { rand = Math.random().toString(36).slice(2, 12); }
+  return `${prefix}-${Date.now().toString(36).toUpperCase()}-${rand.toUpperCase()}`;
+}
+// Fail-closed: a KV error is flagged, never silently turned into a real
+// zero balance for financial operations (display may still show 0).
 export async function getWallet(uid) {
   try {
     const v = await kv.get(key(uid));
-    if (v && typeof v === 'object') return { balance: Number(v.balance) || 0, topups: Array.isArray(v.topups) ? v.topups : [] };
-  } catch { /* fall through */ }
-  return { balance: 0, topups: [] };
+    if (v == null) return { balance: 0, topups: [] };
+    if (typeof v === 'object' && Number.isFinite(Number(v.balance)) && Array.isArray(v.topups))
+      return { balance: Number(v.balance), topups: v.topups };
+    return { balance: 0, topups: [], error: true };
+  } catch { return { balance: 0, topups: [], error: true }; }
+}
+// Global charge-id registry: one Telegram charge can credit exactly one record.
+export async function claimChargeId(chargeId, ref) {
+  if (!chargeId) return true;
+  try {
+    const existing = await kv.get(`charge:${chargeId}`);
+    if (existing && existing !== ref) return false;
+    if (!existing) await kv.set(`charge:${chargeId}`, ref);
+    return true;
+  } catch { return false; }
 }
 async function saveWallet(uid, w) {
   w.topups = w.topups.slice(0, MAX_TOPUPS);
@@ -34,17 +56,19 @@ export function parseAmount(text) {
 }
 
 export async function createTopup(user, amountToman, usdTomanRate, stars) {
+  if (!Number.isInteger(amountToman) || amountToman < TOPUP_MIN || amountToman > TOPUP_MAX) return null;
   const w = await getWallet(user.id);
+  if (w.error) return null;
   const now = Date.now();
-  const dup = w.topups.find((x) => x.amountToman === amountToman && x.status === 'pending_payment' && now - x.createdAt < 60000);
+  const dup = w.topups.find((x) => x.amountToman === amountToman && (x.status === 'pending_payment' || x.status === 'paid') && now - x.createdAt < 60000);
   if (dup) return dup;
   const topup = {
-    id: `TU-${now.toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    id: randomId('TU'),
     userId: user.id, username: user.username ?? null,
     amountToman,
     amountUsd: usdTomanRate ? Math.round((amountToman / usdTomanRate) * 100) / 100 : null,
     stars: stars ?? null,
-    paymentMethod: null, status: 'pending_payment', createdAt: now,
+    paymentMethod: null, status: 'pending_payment', createdAt: now, expiresAt: now + PENDING_TTL_MS,
   };
   w.topups.unshift(topup);
   await saveWallet(user.id, w);
@@ -53,20 +77,29 @@ export async function createTopup(user, amountToman, usdTomanRate, stars) {
 export async function getTopup(uid, id) {
   return (await getWallet(uid)).topups.find((x) => x.id === id) ?? null;
 }
+const TOPUP_TRANSITIONS = { pending_payment: ['pending_payment', 'paid', 'cancelled', 'expired'], paid: ['paid'], cancelled: ['cancelled'], expired: ['expired'] };
 export async function updateTopup(uid, id, patch) {
   const w = await getWallet(uid);
+  if (w.error) return null;
   const i = w.topups.findIndex((x) => x.id === id);
   if (i < 0) return null;
-  w.topups[i] = { ...w.topups[i], ...patch };
+  if (patch.status && !(TOPUP_TRANSITIONS[w.topups[i].status] ?? []).includes(patch.status)) return w.topups[i];
+  const { amountToman, stars, userId, ...safe } = patch; // immutable fields
+  w.topups[i] = { ...w.topups[i], ...safe };
   await saveWallet(uid, w);
   return w.topups[i];
 }
 // Credit a paid top-up exactly once. Returns {topup, balance, credited}.
 export async function creditTopup(uid, id, patch = {}) {
   const w = await getWallet(uid);
+  if (w.error) return { topup: null, balance: w.balance, credited: false, error: true };
   const i = w.topups.findIndex((x) => x.id === id);
   if (i < 0) return { topup: null, balance: w.balance, credited: false };
   if (w.topups[i].status === 'paid') return { topup: w.topups[i], balance: w.balance, credited: false };
+  if (w.topups[i].status !== 'pending_payment' || isExpired(w.topups[i]))
+    return { topup: w.topups[i], balance: w.balance, credited: false, rejected: true };
+  if (patch.telegramPaymentChargeId && w.topups.some((x) => x.id !== id && x.telegramPaymentChargeId === patch.telegramPaymentChargeId))
+    return { topup: w.topups[i], balance: w.balance, credited: false, rejected: true };
   w.topups[i] = { ...w.topups[i], ...patch, status: 'paid', paidAt: Date.now() };
   w.balance += w.topups[i].amountToman;
   await saveWallet(uid, w);
@@ -74,9 +107,19 @@ export async function creditTopup(uid, id, patch = {}) {
 }
 // Deduct for a wallet purchase. Returns new balance or null if insufficient.
 export async function debitWallet(uid, amountToman) {
+  if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid);
-  if (w.balance < amountToman) return null;
+  if (w.error || w.balance < amountToman) return null;
   w.balance -= amountToman;
+  await saveWallet(uid, w);
+  return w.balance;
+}
+
+export async function refundWallet(uid, amountToman) {
+  if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
+  const w = await getWallet(uid);
+  if (w.error) return null;
+  w.balance += amountToman;
   await saveWallet(uid, w);
   return w.balance;
 }
