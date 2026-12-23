@@ -1,0 +1,23 @@
+import { clearSearchWaiting, clearWatchWaiting, clearStarsWaiting } from './extras.js';
+import { clearTicketWaiting, clearGiftWaiting } from './features.js';
+import { clearPromoWaiting } from './orders.js';
+import { clearTopupWaiting } from './wallet.js';
+
+// Every "send me a text next" prompt (search, custom Stars amount, ticket,
+// gift code, top-up amount, price-watch target, promo code) stores its own
+// waiting flag. They must be mutually exclusive and must never survive
+// navigation: a stale flag makes the next plain text get consumed by the
+// wrong prompt (e.g. a search query rejected as an invalid Stars amount).
+// Handlers clear ALL flags on any command, reply-keyboard action, or menu
+// callback; a prompt that needs a flag sets it again after the clear.
+export async function clearAllWaiting(uid) {
+  await Promise.all([
+    clearSearchWaiting(uid),
+    clearWatchWaiting(uid),
+    clearStarsWaiting(uid),
+    clearTicketWaiting(uid),
+    clearGiftWaiting(uid),
+    clearPromoWaiting(uid),
+    clearTopupWaiting(uid),
+  ]);
+}

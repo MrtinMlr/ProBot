@@ -1,6 +1,6 @@
 import { api, InputFile } from 'sdk';
 import {
-  t, mainMenu, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
+  t, mainMenu, navRow, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
@@ -9,16 +9,17 @@ import {
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { listOrders, listOrdersResult, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
+import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
 import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
-import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, clearSearchWaiting, getWatchWaiting, clearWatchWaiting, getStarsWaiting, clearStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
+import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
-import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, clearTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, setGiftWaiting, getGiftWaiting, clearGiftWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
+import { clearAllWaiting } from '../lib/waiting.js';
+import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, setGiftWaiting, getGiftWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
 
 export default async function (payload) {
   const chatId = payload?.chat?.id;
@@ -136,6 +137,12 @@ export default async function (payload) {
     ].join('\n'), reply_markup: mainMenu(lang) });
   }
   registerKnownUser(user);
+  const action = REPLY_ACTIONS[text];
+  // Any command (/start included) or reply-keyboard menu tap cancels every
+  // pending text prompt up front, even if blacklist/maintenance then blocks
+  // the view, so no stale prompt can hijack the next plain text. Prompts
+  // opened by this very command (/search, /track) set their flag afterwards.
+  if (action || command.startsWith('/')) await clearAllWaiting(user.id);
   const isAdmin = user.id === ADMIN_CHAT_ID;
   if (!isAdmin && await isBlacklisted(user.id) && !['/support','/terms','/about','/status'].includes(command))
     return send({ text: lang==='fa'?'⛔ حسابت محدود شده. برای پیگیری با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.', reply_markup: supportView(lang).reply_markup });
@@ -185,8 +192,6 @@ export default async function (payload) {
     status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
   };
 
-  const action = REPLY_ACTIONS[text];
-  if (action || command.startsWith('/')) { await clearPromoWaiting(user.id); await clearTopupWaiting(user.id); await clearSearchWaiting(user.id); await clearWatchWaiting(user.id); await clearGiftWaiting(user.id); await clearStarsWaiting(user.id); }
   if (action === 'menu') return menu();
   if (action && views[action]) return send(await views[action]());
 
@@ -389,12 +394,12 @@ export default async function (payload) {
   if (!command.startsWith('/') && !action && await getStarsWaiting(user.id)) {
     const amount = Number(text.replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g,''));
     const product = starsCustomProduct(amount);
-    if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست.':'❌ Invalid amount. Minimum is 50 Stars.' });
-    await clearStarsWaiting(user.id);
+    if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
+    await clearAllWaiting(user.id);
     return send(await shopProductView(product, lang, await getBotUsername()));
   }
   if (!command.startsWith('/') && !action && await getGiftWaiting(user.id)) {
-    await clearGiftWaiting(user.id);
+    await clearAllWaiting(user.id);
     const r = await redeemGiftCard(user.id, text);
     if (!r.ok) return send({ text: { INVALID: lang==='fa'?'❌ این کد کارت هدیه معتبر نیست.':'❌ Invalid gift card code.',
       USED: lang==='fa'?'❌ این کارت هدیه قبلاً استفاده شده.':'❌ This gift card was already used.',
@@ -406,7 +411,7 @@ export default async function (payload) {
   }
   if (!command.startsWith('/') && !action && await getTicketWaiting(user.id)) {
     const waiting = await getTicketWaiting(user.id);
-    await clearTicketWaiting(user.id);
+    await clearAllWaiting(user.id);
     if (!await featureOn('tickets')) return send(supportView(lang));
     const ticket = await createTicket(user, text, typeof waiting === 'string' ? waiting : null);
     if (!ticket) return send({ text: lang==='fa'?'❌ ثبت تیکت انجام نشد. دوباره تلاش کن.':'❌ Could not create the ticket. Try again.' });
@@ -416,9 +421,10 @@ export default async function (payload) {
   if (!command.startsWith('/') && !action && await getTopupWaiting(user.id)) {
     const amount = parseAmount(text);
     if (!amount) return send({ text: lang==='fa'
-      ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل ۱۰۰٬۰۰۰.'
-      : '❌ Invalid amount. Send a number in Toman, minimum 100,000.' });
-    await clearTopupWaiting(user.id);
+      ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل ۱۰۰٬۰۰۰، یا با دکمه‌های پایین برگرد.'
+      : '❌ Invalid amount. Send a number in Toman, minimum 100,000, or go back with the buttons below.',
+      reply_markup: { inline_keyboard: [navRow(lang, 'addfunds')] } });
+    await clearAllWaiting(user.id);
     const rate = await getUsdToman();
     const topup = await createTopup(user, amount, rate, rate ? starsForUsd(amount / rate) : null);
     if (!topup) return send({ text: lang==='fa' ? '❌ الان نمی‌تونم شارژ بسازم. یه کم دیگه تلاش کن.' : '❌ Could not create the top-up right now. Try again shortly.' });
@@ -426,21 +432,21 @@ export default async function (payload) {
   }
   if (!command.startsWith('/') && !action && await getWatchWaiting(user.id)) {
     const asset = await getWatchWaiting(user.id);
-    await clearWatchWaiting(user.id);
+    await clearAllWaiting(user.id);
     const target = Number(text.replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g, ''));
     if (!(target > 0)) return send({ text: lang==='fa' ? '❌ قیمت هدف معتبر نیست.' : '❌ Invalid target price.' });
     await addWatch(user.id, asset, target);
     return send(watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang));
   }
   if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
-    await clearSearchWaiting(user.id);
+    await clearAllWaiting(user.id);
     if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
     return send(await searchResultsView(text, searchProducts(text), lang));
   }
   if (!command.startsWith('/') && !action) {
     const promoProductId = await getPromoWaiting(user.id);
     if (promoProductId && shopProduct(promoProductId)) {
-      await clearPromoWaiting(user.id);
+      await clearAllWaiting(user.id);
       const product = shopProduct(promoProductId);
       const check = await validateDiscountForUser(text, user.id, { priceUsd: finalPriceUsd(product) });
       const limits = check.ok ? await checkDiscountLimits(text, user.id) : check;

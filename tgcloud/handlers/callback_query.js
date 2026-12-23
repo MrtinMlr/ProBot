@@ -11,13 +11,14 @@ import { referralCount, referralStats, joinDate, listReferrals } from '../lib/re
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites } from '../lib/extras.js';
+import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
 import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
 import { getUsdToman } from '../lib/rates.js';
-import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, clearTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
@@ -50,6 +51,9 @@ export default async function (payload) {
   const user = payload.from ?? {};
   let lang = await getLang(user);
   registerKnownUser(user);
+  // Any menu tap cancels pending text prompts; prompt-opening callbacks
+  // below set only their own flag again, keeping them mutually exclusive.
+  await clearAllWaiting(user.id);
   if (user.id !== ADMIN_CHAT_ID && await isBlacklisted(user.id) && !['support','terms','about','menu','status'].includes(data)) {
     try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
@@ -109,7 +113,6 @@ export default async function (payload) {
   }
   const make = views[data];
   if (make) {
-    await clearTopupWaiting(user.id);
     // Refresh can re-render identical content; Telegram rejects that edit.
     try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...(await make()) }); } catch { /* unchanged */ }
     if (data === 'lang:toggle') {

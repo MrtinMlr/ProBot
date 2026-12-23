@@ -14,6 +14,7 @@ import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
 import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
+import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
 import { ADMIN_CHAT_ID } from '../tgcloud/lib/config.js';
 import { dailyWalletUsage } from '../tgcloud/lib/wallet.js';
@@ -690,6 +691,45 @@ await test('API keys: companies -> models priced per 1M input/output, new AI bra
   const view = await shopProductView(shopProducts('aihub','openai')[0], 'fa', 'ProBotTest', false);
   assert.match(view.text, /هزینه ورودی/); assert.match(view.text, /هزینه خروجی/);
   assert.deepEqual(view.reply_markup.inline_keyboard.at(-1), navRow('fa','shop:sub:openai'));
+});
+
+
+await test('waiting states: /start and menu taps cancel stale search/stars prompts', async () => {
+  const uid = 301;
+  const msg = (text) => messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid, first_name: 'M' }, text });
+  const tap = (data) => callbackHandler({ id: 'cb1', data, from: { id: uid, first_name: 'M' }, message: { chat: { id: uid }, message_id: 1 } });
+  const lastText = () => __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1)?.payload.text ?? '';
+  // Screenshot bug: custom-Stars prompt and search prompt both pending,
+  // /start shown, then the search query was rejected as invalid Stars.
+  __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`search-wait:${uid}`, 1);
+  __test.store.set(`ticket-wait:${uid}`, 1);
+  await msg('/start');
+  for (const k of ['stars-wait','search-wait','ticket-wait','gift-wait','topup-wait','watch-wait','promo-wait'])
+    assert.equal(__test.store.get(`${k}:${uid}`) ?? null, null, `${k} cleared by /start`);
+  await msg('دولینگو');
+  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/, 'plain text after /start is not eaten by stale Stars prompt');
+  // Opening search from the menu replaces a pending Stars prompt (exclusive).
+  __test.store.set(`stars-wait:${uid}`, 1);
+  await tap('shop:search');
+  assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'search tap clears Stars prompt');
+  assert.equal(__test.store.get(`search-wait:${uid}`), 1, 'search prompt armed');
+  await msg('دولینگو');
+  assert.match(lastText(), /نتایج جستجو/, 'query runs as search, not Stars amount');
+  // Back/home menu tap cancels a pending prompt instead of leaving it armed.
+  __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`search-wait:${uid}`, 1);
+  await tap('menu');
+  assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'home tap clears Stars prompt');
+  assert.equal(__test.store.get(`search-wait:${uid}`) ?? null, null, 'home tap clears search prompt');
+  await msg('دولینگو');
+  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/);
+  // Invalid Stars amount keeps the prompt but offers back/home buttons.
+  __test.store.set(`stars-wait:${uid}`, 1);
+  await msg('abc');
+  const invalid = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1);
+  assert.match(invalid.payload.text, /حداقل ۵۰ استارز/);
+  assert.deepEqual(invalid.payload.reply_markup.inline_keyboard.at(-1), navRow('fa', 'shop:tgsub:tg-stars'));
 });
 
 console.log(`TESTS PASS (${passed})`);
