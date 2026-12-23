@@ -1,0 +1,219 @@
+import { fetch, kv } from 'sdk';
+
+// Live rates (نرخ): currency / gold / crypto / forex from free no-key APIs.
+// Responses are cached in the Serverless kv store for 5 minutes so taps
+// don't hammer the providers. Any failure lands on a graceful message.
+
+const CACHE_MS = 5 * 60 * 1000;
+// TGJU free-market (بازار آزاد) mirrors, no key. Values are rial strings.
+const TGJU_HOSTS = ['call2', 'call3', 'call1'];
+const TGJU_KEYS = { USD:'price_dollar_rl', EUR:'price_eur', GBP:'price_gbp', AED:'price_aed', TRY:'price_try' };
+const TROY_OZ_GRAMS = 31.1034768;
+
+const S = {
+  fa: {
+    title: '📈 نرخ‌ها', body: 'یه بخش رو انتخاب کن:',
+    currency: '💵 ارز', gold: '🥇 طلا', crypto: '🪙 کریپتو', forex: '💱 فارکس',
+    back: '🔙 بازگشت به نرخ‌ها', menu: '🏠 منوی اصلی', refresh: '🔄 به‌روزرسانی',
+    error: 'الان نتونستم نرخ رو بگیرم. یه کم دیگه دوباره تلاش کن.',
+    updated: 'آخرین به‌روزرسانی', source: 'منبع',
+    toman: 'تومان', perOz: 'هر اونس', gram24: 'هر گرم طلای ۲۴ عیار (تقریبی)',
+    gram18: 'هر گرم طلای ۱۸ عیار (تقریبی)', silver: 'نقره', platinum: 'پلاتین',
+    goldName: 'طلا (XAU)', daily: 'نرخ روزانه مرجع',
+  },
+  en: {
+    title: '📈 Rates', body: 'Pick a section:',
+    currency: '💵 Currency', gold: '🥇 Gold', crypto: '🪙 Crypto', forex: '💱 Forex',
+    back: '🔙 Back to rates', menu: '🏠 Menu', refresh: '🔄 Refresh',
+    error: "Couldn't fetch rates right now. Try again in a bit.",
+    updated: 'Updated', source: 'Source',
+    toman: 'Toman', perOz: 'per troy oz', gram24: 'per gram 24k gold (approx.)',
+    gram18: 'per gram 18k gold (approx.)', silver: 'Silver', platinum: 'Platinum',
+    goldName: 'Gold (XAU)', daily: 'daily reference rate',
+  },
+};
+const s = (lang) => S[lang] ?? S.fa;
+const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
+const num = (v, digits = 2) => Number(v).toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: Math.min(digits, 2) });
+
+async function getJson(url) {
+  const res = await fetch(url, { headers: { accept: 'application/json' } });
+  if (res && res.ok === false) throw new Error(`http ${res.status}`);
+  return res.json();
+}
+
+async function cached(key, load, force) {
+  if (!force) {
+    try {
+      const hit = await kv.get(`rates:v2:${key}`);
+      if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
+    } catch { /* kv unavailable */ }
+  }
+  const data = await load();
+  try { await kv.set(`rates:v2:${key}`, { at: Date.now(), data }, { ttl: 3600 }); } catch {
+    try { await kv.set(`rates:v2:${key}`, { at: Date.now(), data }); } catch { /* ignore */ }
+  }
+  return data;
+}
+
+
+const rial = (row) => { const v = Number(String(row?.p ?? '').replace(/,/g, '')); return v > 0 ? v / 10 : null; }; // rial -> toman
+async function loadTgju() {
+  let last;
+  for (const host of TGJU_HOSTS) {
+    try {
+      const j = await getJson(`https://${host}.tgju.org/ajax.json`);
+      const c = j?.current ?? {};
+      const toman = {};
+      for (const [code, key] of Object.entries(TGJU_KEYS)) toman[code] = rial(c[key]);
+      if (!toman.USD || toman.USD < 10000) throw new Error('implausible tgju usd');
+      return {
+        toman, gram18: rial(c.geram18), gram24: rial(c.geram24),
+        sekee: rial(c.sekee), ons: Number(String(c.ons?.p ?? '').replace(/,/g, '')) || null,
+        date: c.price_dollar_rl?.ts ?? null, source: 'tgju.org (بازار آزاد)',
+      };
+    } catch (e) { last = e; }
+  }
+  throw last ?? new Error('tgju unavailable');
+}
+const tgju = (force) => cached('tgju', loadTgju, force);
+
+const LOADERS = {
+  // ارز: USD base from open.er-api.com (attribution required by its terms).
+  currency: async () => {
+    try { return { free: await tgju(false) }; } catch { /* fallback below */ }
+    const j = await getJson('https://open.er-api.com/v6/latest/USD');
+    const r = j?.rates ?? {};
+    if (!r.EUR) throw new Error('no rates');
+    return { rates: r, date: j.time_last_update_utc ?? null };
+  },
+  // طلا: spot per troy ounce from gold-api.com, plus IRR for toman grams.
+  gold: async () => {
+    try { const f = await tgju(false); if (f.gram18) return { free: f }; } catch { /* fallback below */ }
+    const [xau, xag, xpt] = await Promise.all([
+      getJson('https://api.gold-api.com/price/XAU'),
+      getJson('https://api.gold-api.com/price/XAG').catch(() => null),
+      getJson('https://api.gold-api.com/price/XPT').catch(() => null),
+    ]);
+    if (!xau?.price) throw new Error('no gold price');
+    let irr = null;
+    try { irr = (await cached('currency', LOADERS.currency, false))?.rates?.IRR ?? null; } catch { /* optional */ }
+    return { xau: xau.price, xag: xag?.price ?? null, xpt: xpt?.price ?? null, irr, date: xau.updatedAt ?? null };
+  },
+  // کریپتو: CoinGecko simple price with 24h change.
+  crypto: async () => {
+    const j = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true');
+    if (!j?.bitcoin?.usd) throw new Error('no crypto price');
+    return j;
+  },
+  // فارکس: Frankfurter (ECB daily reference rates), USD base.
+  forex: async () => {
+    const j = await getJson('https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,GBP,JPY,CHF');
+    if (!j?.rates?.EUR) throw new Error('no forex rates');
+    return j;
+  },
+};
+
+export async function getUsdToman() {
+  try { const f=await tgju(false); if (f?.toman?.USD) return f.toman.USD; } catch { /* fallback */ }
+  try { const d=await cached('currency', LOADERS.currency, false); return d?.free?.toman?.USD ?? (d?.rates?.IRR ? d.rates.IRR/10 : null); } catch { return null; }
+}
+export const RATE_CATEGORIES = ['currency', 'gold', 'crypto', 'forex'];
+
+export function ratesView(lang = 'fa') {
+  const x = s(lang);
+  return {
+    text: [x.title, '', x.body].join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        [cb(x.currency, 'rates:currency', 'primary'), cb(x.gold, 'rates:gold', 'primary')],
+        [cb(x.crypto, 'rates:crypto', 'primary'), cb(x.forex, 'rates:forex', 'primary')],
+        [cb(x.menu, 'menu', 'success')],
+      ],
+    },
+  };
+}
+
+function format(cat, data, lang) {
+  const x = s(lang);
+  const lines = [];
+  if (cat === 'currency' && data.free) {
+    const f = data.free, flags = { USD:'🇺🇸', EUR:'🇪🇺', GBP:'🇬🇧', AED:'🇦🇪', TRY:'🇹🇷' };
+    lines.push(x.currency, '');
+    for (const code of ['USD','EUR','GBP','AED','TRY']) if (f.toman[code]) lines.push(`${flags[code]} ${code}: ${num(f.toman[code], 0)} ${x.toman}`);
+    if (f.date) lines.push('', `${x.updated}: ${f.date}`);
+    lines.push(`${x.source}: tgju.org`);
+  } else if (cat === 'currency') {
+    const r = data.rates;
+    lines.push(x.currency, '');
+    if (r.IRR) {
+      const toman = (code) => num(r.IRR / r[code] / 10, 0);
+      lines.push(`🇺🇸 USD: ${toman('USD')} ${x.toman}`);
+      if (r.EUR) lines.push(`🇪🇺 EUR: ${toman('EUR')} ${x.toman}`);
+      if (r.GBP) lines.push(`🇬🇧 GBP: ${toman('GBP')} ${x.toman}`);
+      if (r.AED) lines.push(`🇦🇪 AED: ${toman('AED')} ${x.toman}`);
+      if (r.TRY) lines.push(`🇹🇷 TRY: ${toman('TRY')} ${x.toman}`);
+    } else {
+      lines.push(`1 USD = ${num(r.EUR, 4)} EUR`, `1 USD = ${num(r.GBP, 4)} GBP`);
+    }
+    if (data.date) lines.push('', `${x.updated}: ${data.date}`);
+    lines.push(`${x.source}: exchangerate-api.com`);
+  } else if (cat === 'gold' && data.free) {
+    const f = data.free;
+    lines.push(x.gold, '');
+    if (f.gram18) lines.push(`🥇 ${lang === 'fa' ? 'هر گرم طلای ۱۸ عیار' : 'per gram 18k gold'}: ${num(f.gram18, 0)} ${x.toman}`);
+    if (f.gram24) lines.push(`🥇 ${lang === 'fa' ? 'هر گرم طلای ۲۴ عیار' : 'per gram 24k gold'}: ${num(f.gram24, 0)} ${x.toman}`);
+    if (f.sekee) lines.push(`🪙 ${lang === 'fa' ? 'سکه امامی' : 'Emami coin'}: ${num(f.sekee, 0)} ${x.toman}`);
+    if (f.ons) lines.push(`🌍 ${x.goldName}: $${num(f.ons)} ${x.perOz}`);
+    if (f.date) lines.push('', `${x.updated}: ${f.date}`);
+    lines.push(`${x.source}: tgju.org`);
+  } else if (cat === 'gold') {
+    const gram24Usd = data.xau / TROY_OZ_GRAMS;
+    lines.push(x.gold, '');
+    lines.push(`🥇 ${x.goldName}: $${num(data.xau)} ${x.perOz}`);
+    lines.push(`${x.gram24}: $${num(gram24Usd)}`);
+    lines.push(`${x.gram18}: $${num(gram24Usd * 0.75)}`);
+    if (data.irr) {
+      lines.push(`${x.gram18}: ${num(gram24Usd * 0.75 * data.irr / 10, 0)} ${x.toman}`);
+    }
+    if (data.xag) lines.push(`🥈 ${x.silver} (XAG): $${num(data.xag)} ${x.perOz}`);
+    if (data.xpt) lines.push(`⚪ ${x.platinum} (XPT): $${num(data.xpt)} ${x.perOz}`);
+    lines.push('', `${x.source}: gold-api.com`);
+  } else if (cat === 'crypto') {
+    const coins = [['bitcoin', '₿ BTC'], ['ethereum', 'Ξ ETH'], ['the-open-network', '💎 TON'], ['tether', '💲 USDT']];
+    lines.push(x.crypto, '');
+    for (const [id, label] of coins) {
+      const c = data[id];
+      if (!c?.usd) continue;
+      const ch = c.usd_24h_change;
+      const arrow = typeof ch === 'number' ? ` ${ch >= 0 ? '🟢' : '🔴'} ${ch >= 0 ? '+' : ''}${num(ch)}%` : '';
+      lines.push(`${label}: $${num(c.usd, c.usd < 10 ? 4 : 2)}${arrow}`);
+    }
+    lines.push('', `${x.source}: CoinGecko`);
+  } else {
+    const r = data.rates;
+    lines.push(x.forex, '');
+    lines.push(`EUR/USD: ${num(1 / r.EUR, 4)}`);
+    lines.push(`GBP/USD: ${num(1 / r.GBP, 4)}`);
+    if (r.JPY) lines.push(`USD/JPY: ${num(r.JPY, 2)}`);
+    if (r.CHF) lines.push(`USD/CHF: ${num(r.CHF, 4)}`);
+    lines.push('', `${x.updated}: ${data.date ?? ''} (${x.daily})`, `${x.source}: Frankfurter (ECB)`);
+  }
+  return lines.join('\n');
+}
+
+export async function rateCategoryView(cat, lang = 'fa', force = false) {
+  const x = s(lang);
+  const keyboard = {
+    inline_keyboard: [
+      [cb(x.refresh, `rates:refresh:${cat}`)],
+      [cb(x.back, 'rates'), cb(x.menu, 'menu', 'success')],
+    ],
+  };
+  try {
+    const data = await cached(cat, LOADERS[cat], force);
+    return { text: format(cat, data, lang), reply_markup: keyboard };
+  } catch {
+    return { text: [x.title, '', x.error].join('\n'), reply_markup: keyboard };
+  }
+}

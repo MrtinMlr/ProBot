@@ -1,0 +1,155 @@
+import { kv } from 'sdk';
+
+// ProShop categories. Activation service: no inventory/stock anywhere;
+// products are not live yet, so a category tap lands on a "coming soon"
+// screen with a notify-me toggle stored in the Serverless kv store.
+export const SHOP_CATEGORIES = [
+  { id: 'aihub', icon: '🧩', name: 'AI HUB | API KEYS', full: true },
+  { id: 'chatgpt', icon: '🤖', name: 'ChatGPT' },
+  { id: 'gemini', icon: '✨', name: 'Gemini' },
+  { id: 'capcut', icon: '✂️', name: 'CapCut' },
+  { id: 'grok', icon: '𝕏', name: 'Grok' },
+  { id: 'claude', icon: '🟠', name: 'Claude' },
+  { id: 'spotify', icon: '🎵', name: 'Spotify' },
+  { id: 'duolingo', icon: '🦉', name: 'Duolingo' },
+  { id: 'kling', icon: '🎬', name: 'Kling AI' },
+  { id: 'suno', icon: '🎧', name: 'Suno AI' },
+  { id: 'elevenlabs', icon: '🎙️', name: 'ElevenLabs' },
+  { id: 'netflix', icon: '🎞️', name: 'Netflix' },
+  { id: 'veo', icon: '📹', name: 'Veo 3' },
+  { id: 'youtube', icon: '▶️', name: 'YouTube' },
+  { id: 'telegram', icon: '✈️', name: 'Telegram Premium', full: true },
+  { id: 'midjourney', icon: '🎨', name: 'Midjourney' },
+  { id: 'canva', icon: '🖌️', name: 'Canva' },
+  { id: 'perplexity', icon: '🔎', name: 'Perplexity' },
+  { id: 'cursor', icon: '💻', name: 'Cursor' },
+  { id: 'applemusic', icon: '🍎', name: 'Apple Music' },
+  { id: 'discord', icon: '🎮', name: 'Discord Nitro' },
+  { id: 'notion', icon: '📝', name: 'Notion' },
+  { id: 'grammarly', icon: '✍️', name: 'Grammarly' },
+  { id: 'linkedin', icon: '💼', name: 'LinkedIn Premium', full: true },
+];
+
+export const shopCategory = (id) => SHOP_CATEGORIES.find((c) => c.id === id) ?? null;
+
+// 20% service margin on top of the official USD list price (Martin, 2026-12-23).
+export const SERVICE_MARGIN = 0.20;
+export const finalPriceUsd = (product) => Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
+// Toman prices always rounded to nearest 100,000 (e.g. 4,500,000).
+export const roundToman = (v) => v==null?null:Math.round(v/100000)*100000;
+// Discount codes: { CODE: percentOff } — empty until Martin adds codes.
+export const DISCOUNT_CODES = {};
+export const discountPercent = (code) => DISCOUNT_CODES[String(code??'').trim().toUpperCase()] ?? 0;
+
+const notifyKey = (categoryId, userId) => `shop-notify:${categoryId}:${userId}`;
+
+export async function isNotified(categoryId, userId) {
+  try { return (await kv.get(notifyKey(categoryId, userId))) === 1; } catch { return false; }
+}
+
+// Toggles the notify subscription; returns the new state.
+export async function toggleNotify(categoryId, userId) {
+  const next = !(await isNotified(categoryId, userId));
+  try {
+    await kv.set(notifyKey(categoryId, userId), next ? 1 : 0);
+  } catch { /* kv unavailable (local stub) */ }
+  return next;
+}
+
+export const AI_HUB_SUBCATEGORIES = [
+  { id:'claude', icon:'🟠', name:'Claude' }, { id:'codex', icon:'🤖', name:'Codex' },
+  { id:'deepseek', icon:'🐳', name:'DeepSeek' }, { id:'kimi', icon:'🌙', name:'Kimi' },
+  { id:'glm', icon:'🧠', name:'GLM' }, { id:'gemini', icon:'✨', name:'Gemini' },
+  { id:'qwen', icon:'🟣', name:'Qwen' }, { id:'grok', icon:'𝕏', name:'Grok' },
+];
+export const aiSubcategory = (id) => AI_HUB_SUBCATEGORIES.find(c=>c.id===id) ?? null;
+
+// Martin fills his own catalog here. Fields:
+// { id, category, subcategory?, nameFa, nameEn, priceUsd, sold,
+//   descriptionFa, descriptionEn, warrantyFa, warrantyEn, formatFa, formatEn,
+//   details: [{labelFa,labelEn,valueFa,valueEn}] }
+// Official US list prices checked 2026-12-23 (see report). Reference only:
+// Activation service (we pay in USD for the client). Toman = USD x live rate.
+const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => ({
+  id, category, ...(subcategory ? { subcategory } : {}), nameEn, nameFa, priceUsd, sold: 0,
+  descriptionEn: 'Subscription activation service: you pay us, and we activate this official plan for you with USD payment. Final price includes our 20% service fee on top of the official US list price.',
+  descriptionFa: 'خدمت فعال‌سازی اشتراک: شما به ما پرداخت می‌کنید و ما این پلن رسمی را با پرداخت دلاری برایتان فعال می‌کنیم. قیمت نهایی شامل ۲۰٪ کارمزد خدمت ما روی قیمت رسمی لیست آمریکاست.',
+  warrantyEn: 'Not applicable yet', warrantyFa: 'فعلاً ندارد',
+  formatEn: 'Activation on your account', formatFa: 'فعال‌سازی روی اکانت شما', details: [],
+});
+export const SHOP_PRODUCTS = [
+  officialPlan("chatgpt-plus", "chatgpt", null, "ChatGPT Plus — 1 month", "چت‌جی‌پی‌تی پلاس — یک ماه", 20),
+  officialPlan("chatgpt-pro100", "chatgpt", null, "ChatGPT Pro 100 — 1 month", "چت‌جی‌پی‌تی پرو ۱۰۰ — یک ماه", 100),
+  officialPlan("chatgpt-pro200", "chatgpt", null, "ChatGPT Pro 200 — 1 month", "چت‌جی‌پی‌تی پرو ۲۰۰ — یک ماه", 200),
+  officialPlan("chatgpt-pro500", "chatgpt", null, "ChatGPT Pro 500 — 1 month", "چت‌جی‌پی‌تی پرو ۵۰۰ — یک ماه", 500),
+  officialPlan("google-ai-plus", "gemini", "gemini", "Google AI Plus — 1 month", "گوگل ای‌آی پلاس — یک ماه", 4.99),
+  officialPlan("google-ai-pro", "gemini", "gemini", "Google AI Pro — 1 month", "گوگل ای‌آی پرو — یک ماه", 19.99),
+  officialPlan("google-ai-ultra5", "gemini", "gemini", "Google AI Ultra 5x — 1 month", "گوگل ای‌آی اولترا ۵ برابر — یک ماه", 99.99),
+  officialPlan("google-ai-ultra20", "gemini", "gemini", "Google AI Ultra 20x — 1 month", "گوگل ای‌آی اولترا ۲۰ برابر — یک ماه", 199.99),
+  officialPlan("claude-pro", "claude", "claude", "Claude Pro — 1 month", "کلاد پرو — یک ماه", 20),
+  officialPlan("claude-max", "claude", "claude", "Claude Max — 1 month", "کلاد مکس — یک ماه", 100),
+  officialPlan("claude-ultra", "claude", "claude", "Claude Ultra — 1 month", "کلاد اولترا — یک ماه", 200),
+  officialPlan("capcut-pro", "capcut", null, "CapCut Pro — 1 month", "کپ‌کات پرو — یک ماه", 19.99),
+  officialPlan("capcut-ultra", "capcut", null, "CapCut Ultra — 1 month", "کپ‌کات اولترا — یک ماه", 79),
+  officialPlan("grok-plus", "grok", "grok", "Grok Plus — 1 month", "گراک پلاس — یک ماه", 8),
+  officialPlan("grok-premium", "grok", "grok", "Grok Premium — 1 month", "گراک پریمیوم — یک ماه", 30),
+  officialPlan("grok-super", "grok", "grok", "Grok Super — 1 month", "گراک سوپر — یک ماه", 100),
+  officialPlan("grok-ultra", "grok", "grok", "Grok Ultra — 1 month", "گراک اولترا — یک ماه", 200),
+  officialPlan("spotify-individual", "spotify", null, "Spotify Premium Individual — 1 month", "اسپاتیفای پریمیوم شخصی — یک ماه", 12.99),
+  officialPlan("spotify-student", "spotify", null, "Spotify Premium Student — 1 month", "اسپاتیفای پریمیوم دانشجویی — یک ماه", 6.99),
+  officialPlan("spotify-duo", "spotify", null, "Spotify Premium Duo — 1 month", "اسپاتیفای پریمیوم دونفره — یک ماه", 18.99),
+  officialPlan("spotify-family", "spotify", null, "Spotify Premium Family — 1 month", "اسپاتیفای پریمیوم خانوادگی — یک ماه", 21.99),
+  officialPlan("duolingo-super", "duolingo", null, "Super Duolingo — 1 month (approx.)", "سوپر دولینگو — یک ماه (تقریبی)", 12.99),
+  officialPlan("duolingo-super-family", "duolingo", null, "Super Duolingo Family — 1 year (approx.)", "سوپر دولینگو خانوادگی — یک سال (تقریبی)", 119.99),
+  officialPlan("kling-standard", "kling", null, "Kling Standard — 1 month", "کلینگ استاندارد — یک ماه", 8.8),
+  officialPlan("kling-pro", "kling", null, "Kling Pro — 1 month", "کلینگ پرو — یک ماه", 32.56),
+  officialPlan("kling-premier", "kling", null, "Kling Premier 18K — 1 month", "کلینگ پریمیر ۱۸ هزار — یک ماه", 181.99),
+  officialPlan("kling-ultra", "kling", null, "Kling Ultra+ — 1 month", "کلینگ اولترا پلاس — یک ماه", 544.99),
+  officialPlan("suno-pro", "suno", null, "Suno Pro — 1 month", "سونو پرو — یک ماه", 10),
+  officialPlan("suno-premier", "suno", null, "Suno Premier — 1 month", "سونو پریمیر — یک ماه", 30),
+  officialPlan("suno-platinum", "suno", null, "Suno Platinum — 1 month", "سونو پلاتینیوم — یک ماه", 120),
+  officialPlan("eleven-starter", "elevenlabs", null, "ElevenLabs Starter — 1 month", "الون‌لبز استارتر — یک ماه", 6),
+  officialPlan("eleven-creator", "elevenlabs", null, "ElevenLabs Creator — 1 month", "الون‌لبز کریتور — یک ماه", 22),
+  officialPlan("eleven-pro", "elevenlabs", null, "ElevenLabs Pro — 1 month", "الون‌لبز پرو — یک ماه", 99),
+  officialPlan("eleven-scale", "elevenlabs", null, "ElevenLabs Scale — 1 month", "الون‌لبز اسکیل — یک ماه", 299),
+  officialPlan("eleven-business", "elevenlabs", null, "ElevenLabs Business — 1 month", "الون‌لبز بیزنس — یک ماه", 990),
+  officialPlan("netflix-ads", "netflix", null, "Netflix Standard with ads — 1 month", "نتفلیکس استاندارد با تبلیغ — یک ماه", 8.99),
+  officialPlan("netflix-standard", "netflix", null, "Netflix Standard — 1 month", "نتفلیکس استاندارد — یک ماه", 19.99),
+  officialPlan("netflix-premium", "netflix", null, "Netflix Premium — 1 month", "نتفلیکس پریمیوم — یک ماه", 26.99),
+  officialPlan("veo-ai-plus", "veo", null, "Veo via Google AI Plus — 1 month", "وئو با گوگل ای‌آی پلاس — یک ماه", 4.99),
+  officialPlan("veo-ai-pro", "veo", null, "Veo via Google AI Pro — 1 month", "وئو با گوگل ای‌آی پرو — یک ماه", 19.99),
+  officialPlan("veo-ai-ultra5", "veo", null, "Veo via Google AI Ultra 5x — 1 month", "وئو با گوگل ای‌آی اولترا ۵ برابر — یک ماه", 99.99),
+  officialPlan("veo-ai-ultra20", "veo", null, "Veo via Google AI Ultra 20x — 1 month", "وئو با گوگل ای‌آی اولترا ۲۰ برابر — یک ماه", 199.99),
+  officialPlan("youtube-lite", "youtube", null, "YouTube Premium Lite — 1 month", "یوتیوب پریمیوم لایت — یک ماه", 8.99),
+  officialPlan("youtube-individual", "youtube", null, "YouTube Premium Individual — 1 month", "یوتیوب پریمیوم شخصی — یک ماه", 15.99),
+  officialPlan("youtube-student", "youtube", null, "YouTube Premium Student — 1 month", "یوتیوب پریمیوم دانشجویی — یک ماه", 8.99),
+
+  // Telegram Premium gift pricing (Fragment USD / Bot API Stars) + popular beiten.me services, official USD list.
+  officialPlan("tg-premium-3m", "telegram", null, "Telegram Premium — 3 months (1000 Stars gift)", "تلگرام پریمیوم — سه ماه (هدیه ۱۰۰۰ استارز)", 11.99),
+  officialPlan("tg-premium-6m", "telegram", null, "Telegram Premium — 6 months (1500 Stars gift)", "تلگرام پریمیوم — شش ماه (هدیه ۱۵۰۰ استارز)", 15.99),
+  officialPlan("tg-premium-12m", "telegram", null, "Telegram Premium — 12 months (2500 Stars gift)", "تلگرام پریمیوم — یک سال (هدیه ۲۵۰۰ استارز)", 28.99),
+  officialPlan("midjourney-basic", "midjourney", null, "Midjourney Basic — 1 month", "میدجورنی بیسیک — یک ماه", 10),
+  officialPlan("midjourney-standard", "midjourney", null, "Midjourney Standard — 1 month", "میدجورنی استاندارد — یک ماه", 30),
+  officialPlan("midjourney-pro", "midjourney", null, "Midjourney Pro — 1 month", "میدجورنی پرو — یک ماه", 60),
+  officialPlan("midjourney-mega", "midjourney", null, "Midjourney Mega — 1 month", "میدجورنی مگا — یک ماه", 120),
+  officialPlan("canva-pro", "canva", null, "Canva Pro — 1 month", "کانوا پرو — یک ماه", 18),
+  officialPlan("canva-pro-year", "canva", null, "Canva Pro — 1 year", "کانوا پرو — یک سال", 144),
+  officialPlan("perplexity-pro", "perplexity", null, "Perplexity Pro — 1 month", "پرپلکسیتی پرو — یک ماه", 20),
+  officialPlan("perplexity-max", "perplexity", null, "Perplexity Max — 1 month", "پرپلکسیتی مکس — یک ماه", 200),
+  officialPlan("cursor-plus", "cursor", null, "Cursor Plus — 1 month", "کرسر پلاس — یک ماه", 8),
+  officialPlan("cursor-premium", "cursor", null, "Cursor Premium — 1 month", "کرسر پریمیوم — یک ماه", 30),
+  officialPlan("applemusic-individual", "applemusic", null, "Apple Music Individual — 1 month", "اپل موزیک شخصی — یک ماه", 11.99),
+  officialPlan("applemusic-student", "applemusic", null, "Apple Music Student — 1 month", "اپل موزیک دانشجویی — یک ماه", 6.99),
+  officialPlan("applemusic-family", "applemusic", null, "Apple Music Family — 1 month", "اپل موزیک خانوادگی — یک ماه", 19.99),
+  officialPlan("discord-nitro-basic", "discord", null, "Discord Nitro Basic — 1 month", "دیسکورد نیترو بیسیک — یک ماه", 2.99),
+  officialPlan("discord-nitro", "discord", null, "Discord Nitro — 1 month", "دیسکورد نیترو — یک ماه", 9.99),
+  officialPlan("notion-plus", "notion", null, "Notion Plus — 1 month", "نوشن پلاس — یک ماه", 10),
+  officialPlan("grammarly-pro-month", "grammarly", null, "Grammarly Pro — 1 month", "گرامرلی پرو — یک ماه", 30),
+  officialPlan("grammarly-pro-year", "grammarly", null, "Grammarly Pro — 1 year", "گرامرلی پرو — یک سال", 144),
+  officialPlan("linkedin-career", "linkedin", null, "LinkedIn Premium Career — 1 month", "لینکدین پریمیوم کریر — یک ماه", 39.99),
+  officialPlan("linkedin-business", "linkedin", null, "LinkedIn Premium Business — 1 month", "لینکدین پریمیوم بیزنس — یک ماه", 69.99),
+  officialPlan("youtube-family", "youtube", null, "YouTube Premium Family — 1 month", "یوتیوب پریمیوم خانوادگی — یک ماه", 26.99),
+];
+export const shopProducts = (category, subcategory=null) => SHOP_PRODUCTS.filter(p=>
+  subcategory ? p.subcategory===subcategory : p.category===category);
+export const shopProduct = (id) => SHOP_PRODUCTS.find(p=>p.id===id) ?? null;

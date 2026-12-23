@@ -1,0 +1,13 @@
+{
+  "name": "probot-serverless",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "status": "tgcloud status",
+    "run:message": "tgcloud run handlers/message"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "^0.3.0"
+  }
+}
