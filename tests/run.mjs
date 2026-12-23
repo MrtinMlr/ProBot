@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, profileView, supportView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -922,6 +922,26 @@ await test('main menu layout + support three options', async () => {
   assert.ok(!flat.includes('purchases')); assert.ok(!flat.includes('info'));
   const prof = profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().map(b=>b.callback_data);
   assert.ok(prof.includes('purchases')); assert.ok(prof.includes('info'));
+  // Profile sits on the right (second in the row renders right).
+  assert.equal(rows[2][1].callback_data, 'profile');
+  assert.equal(rows[2][0].callback_data, 'addfunds');
+  // Home is the banner photo with a bold quote caption.
+  const home = homeView('fa', 'Martin');
+  assert.match(home.photo, /menu-banner\.jpg$/);
+  assert.match(home.caption, /<blockquote><b>/);
+  assert.equal(home.parse_mode, 'HTML');
+  assert.ok(home.caption.length > 150 && home.caption.length <= 1024);
+  await messageHandler({ text: '/menu', chat: { id: 920, type: 'private' }, from: { id: 920, first_name: 'Martin' } });
+  const photoMsg = __test.apiCalls.filter((c) => c.name === 'sendPhoto').at(-1);
+  assert.match(photoMsg.payload.photo, /menu-banner\.jpg$/);
+  // Leaving the photo home for a text section replaces the message;
+  // returning home from text edits it into the photo.
+  await callbackHandler({ id: 'cbHome1', data: 'profile', from: { id: 920, first_name: 'Martin' }, message: { chat: { id: 920 }, message_id: 5, photo: [{}] } });
+  assert.ok(__test.apiCalls.some((c) => c.name === 'deleteMessage' && c.payload.message_id === 5));
+  assert.ok(__test.apiCalls.some((c) => c.name === 'sendMessage' && c.payload.chat_id === 920));
+  await callbackHandler({ id: 'cbHome2', data: 'menu', from: { id: 920, first_name: 'Martin' }, message: { chat: { id: 920 }, message_id: 6 } });
+  const media = __test.apiCalls.filter((c) => c.name === 'editMessageMedia').at(-1);
+  assert.match(media.payload.media.media, /menu-banner\.jpg$/);
   const sup = supportView('fa').reply_markup.inline_keyboard;
   assert.equal(sup[0][0].callback_data,'ticket:new');
   assert.equal(sup[1][0].url,'https://t.me/prmpli');

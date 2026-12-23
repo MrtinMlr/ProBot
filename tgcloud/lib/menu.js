@@ -1,4 +1,4 @@
-import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL } from './config.js';
+import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL } from './config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman } from './rates.js';
@@ -118,9 +118,22 @@ export function mainMenu(lang = 'fa') {
   const rows = [];
   if (MINI_APP_URL) rows.push([{ text: s.miniApp, web_app: { url: MINI_APP_URL } }]);
   rows.push([cb(s.catalog, 'shop', 'success')]);
-  rows.push([cb(s.profile, 'profile', 'success'), cb(s.addFunds, 'addfunds', 'success')]);
+  rows.push([cb(s.addFunds, 'addfunds', 'success'), cb(s.profile, 'profile', 'success')]);
   rows.push([cb(s.support, 'support', 'success'), cb(s.rates, 'rates', 'primary')]);
   return { inline_keyboard: rows };
+}
+
+const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// Home is a photo message: banner on top, bold title and a longer bold
+// quote caption (like the reference shop bots), menu buttons below.
+export function homeView(lang = 'fa', name = '') {
+  const fa = lang === 'fa';
+  const caption = fa
+    ? [`🐾 <b>پروبات</b>${name ? ` — سلام ${escHtml(name)} 👋` : ' 👋'}`, '',
+       '<blockquote><b>پروبات، فروشگاه اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی؛ فعال‌سازی سریع روی اکانت خودت، بدون نیاز به رمز عبور، با پرداخت دلاری توسط ما و قیمت شفاف به تومان. از کاتالوگ انتخاب کن، سفارش بده و بقیه‌ش با ما.</b></blockquote>'].join('\n')
+    : [`🐾 <b>ProBot</b>${name ? ` — Hi ${escHtml(name)} 👋` : ' 👋'}`, '',
+       '<blockquote><b>ProBot — digital subscriptions and AI tools, activated fast on your own account with no password needed. We pay in USD for you, with transparent Toman pricing. Pick from the catalog, place your order, and leave the rest to us.</b></blockquote>'].join('\n');
+  return { photo: HOME_BANNER_URL, caption, parse_mode: 'HTML', reply_markup: mainMenu(lang) };
 }
 
 export function backMenu(lang = 'fa', back = 'info') {
@@ -465,7 +478,7 @@ export function replyKeyboard(lang = 'fa') {
   return {
     keyboard: [
       [rk(s.catalog, 'success')],
-      [rk(s.profile, 'success'), rk(s.addFunds, 'success')],
+      [rk(s.addFunds, 'success'), rk(s.profile, 'success')],
       [rk(s.support, 'success'), rk(s.rates, 'primary')],
     ],
     resize_keyboard: true,

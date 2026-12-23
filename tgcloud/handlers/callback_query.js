@@ -1,6 +1,6 @@
 import { api } from 'sdk';
 import {
-  t, mainMenu, navRow, profileView, inviteView, channelsView, supportView,
+  t, mainMenu, homeView, navRow, profileView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
@@ -91,6 +91,23 @@ export default async function (payload) {
   const messageId = payload?.message?.message_id;
   if (payload?.id) await api.answerCallbackQuery({ callback_query_id: payload.id });
   if (!chatId || !messageId) return;
+  const fromPhoto = Array.isArray(payload?.message?.photo);
+  // Home is a photo message and sections are text: editMessageText cannot
+  // touch a photo and captions cap at 1024 chars, so crossing between the
+  // two replaces the message instead of editing it.
+  const editMessageText = async (view) => {
+    const { chat_id, message_id, ...v } = view;
+    if (v.photo) {
+      if (fromPhoto) return api.editMessageCaption({ chat_id, message_id, caption: v.caption, parse_mode: v.parse_mode, reply_markup: v.reply_markup });
+      try { return await api.editMessageMedia({ chat_id, message_id, media: { type: 'photo', media: v.photo, caption: v.caption, parse_mode: v.parse_mode }, reply_markup: v.reply_markup }); }
+      catch { try { await api.deleteMessage({ chat_id, message_id }); } catch {} return api.sendPhoto({ chat_id, ...v }); }
+    }
+    if (fromPhoto) {
+      try { await api.deleteMessage({ chat_id, message_id }); } catch {}
+      return api.sendMessage({ chat_id, ...v });
+    }
+    return api.editMessageText({ chat_id, message_id, ...v });
+  };
   const user = payload.from ?? {};
   let lang = await getLang(user);
   registerKnownUser(user);
@@ -98,22 +115,22 @@ export default async function (payload) {
   // below set only their own flag again, keeping them mutually exclusive.
   await clearAllWaiting(user.id);
   if (user.id !== ADMIN_CHAT_ID && await isBlacklisted(user.id) && !['support','terms','about','menu','status'].includes(data)) {
-    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
   if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:|card:check:)/.test(data)) {
     const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
-    if (!rl.ok) { try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
+    if (!rl.ok) { try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
   }
   if (user.id !== ADMIN_CHAT_ID && await maintenanceOn() && !['support','info','faq','help','channels','menu','lang:toggle','status'].includes(data) && !data.startsWith('faq:')) {
-    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...maintenanceView(lang) }); } catch {}
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...maintenanceView(lang) }); } catch {}
     return;
   }
   if (data === 'lang:toggle') lang = await setLang(user.id, lang === 'fa' ? 'en' : 'fa');
 
   const views = {
     rates: () => ratesView(lang),
-    menu: () => ({ text: t(lang).welcome(user.first_name ?? ''), reply_markup: mainMenu(lang) }),
+    menu: () => homeView(lang, user.first_name ?? ''),
     shop: async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     'shop:refresh': async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
@@ -151,13 +168,13 @@ export default async function (payload) {
     noop: () => ({ text: '…', reply_markup: mainMenu(lang) }),
   };
   if (user.id !== ADMIN_CHAT_ID && ((data==='shop' && !await featureOn('shop')) || (data==='cart' && !await featureOn('cart')))) {
-    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.', reply_markup: mainMenu(lang) }); } catch {}
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.', reply_markup: mainMenu(lang) }); } catch {}
     return;
   }
   const make = views[data];
   if (make) {
     // Refresh can re-render identical content; Telegram rejects that edit.
-    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...(await make()) }); } catch { /* unchanged */ }
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...(await make()) }); } catch { /* unchanged */ }
     if (data === 'lang:toggle') {
       // Editing the inline message cannot replace the persistent reply
       // keyboard; Telegram only swaps it on a newly sent message.
@@ -169,7 +186,7 @@ export default async function (payload) {
   if (searchPageM) {
     const query = await getLastSearchQuery(user.id);
     const v = query ? await searchResultsView(query, searchProducts(query, 500), lang, Number(searchPageM[1])) : searchPromptView(lang);
-    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...v }); } catch {}
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...v }); } catch {}
     return;
   }
   let view=null;
@@ -179,14 +196,14 @@ export default async function (payload) {
       ? { text: r.percent > 0 ? (lang==='fa' ? `🎡 ${r.percent}٪ تخفیف بردی! روی خرید بعدی خودکار اعمال می‌شه.` : `🎡 You won ${r.percent}% off! It applies automatically to your next purchase.`) : (lang==='fa' ? '🎡 این بار تخفیفی نیومد. فردا دوباره بچرخون.' : '🎡 No discount this time. Spin again tomorrow.'),
           reply_markup: { inline_keyboard: [[cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop','success')],navRow(lang,'profile')] } }
       : spinView(await spinStatus(user.id), lang);
-    try{await api.editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{}
+    try{await editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{}
     return;
   }
   const invoiceM=/^invoice:([A-Za-z0-9-]+)$/.exec(data);
   if (invoiceM) {
     const order = await getOrder(user.id, invoiceM[1]);
     view = invoiceTextView(order ? orderInvoiceText(order, lang) : null, invoiceM[1], lang);
-    try{await api.editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{}
+    try{await editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{}
     return;
   }
   const purchasesPage=/^purchases:(\d+)$/.exec(data);
@@ -249,10 +266,10 @@ export default async function (payload) {
   else if (watchAdd) { await setWatchWaiting(user.id,watchAdd[1]); view=watchTargetPromptView(watchAdd[1],lang); }
   else if (watchRemove) { await removeWatch(user.id,watchRemove[1]); view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang); }
   else if (data==='watch:check') view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang);
-  if (view) { try{await api.editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{} return; }
+  if (view) { try{await editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{} return; }
   const rm = /^rates:(refresh:)?([a-z]+)$/.exec(data ?? '');
   if (rm && RATE_CATEGORIES.includes(rm[2])) {
-    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...(await rateCategoryView(rm[2], lang, !!rm[1])) }); } catch { /* unchanged */ }
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...(await rateCategoryView(rm[2], lang, !!rm[1])) }); } catch { /* unchanged */ }
     return;
   }
   const cardCheck=/^card:check:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
@@ -293,7 +310,7 @@ export default async function (payload) {
         view=cardGozarTopupView(topup,lang,confirmed.balance ?? await getBalance(user.id),confirmed.ok?null:(fa?'⏳ پرداخت هنوز تأیید نشده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ Payment is not verified yet. If you just paid, check again in a few minutes.'));
       }
     }
-    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   const tuAmt=/^topup:amount:(\d+)$/.exec(data??'');
@@ -301,7 +318,7 @@ export default async function (payload) {
     if(data==='topup:custom'){ await setTopupWaiting(user.id); view=topupCustomView(lang); }
     else if (!TOPUP_PRESETS.includes(Number(tuAmt[1]))) { view=addFundsView(lang,await getBalance(user.id)); }
     else { const topup=await makeTopup(user,Number(tuAmt[1])); view=topup?topupInvoiceView(topup,lang,await getBalance(user.id)):addFundsView(lang,await getBalance(user.id)); }
-    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   const tuStars=/^topup:stars:(pay|status|cancel):([A-Za-z0-9-]+)$/.exec(data??'');
@@ -318,7 +335,7 @@ export default async function (payload) {
     if(tuStars[1]==='cancel' && topup && topup.status==='pending_payment')
       topup=await updateTopup(user.id,topup.id,{status:'cancelled',cancelledAt:Date.now()});
     view=topupStatusView(topup,lang,await getBalance(user.id));
-    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   const tuPay=/^topup:pay:(card|stars|usdt|ton|trx):([A-Za-z0-9-]+)$/.exec(data??'');
@@ -340,7 +357,7 @@ export default async function (payload) {
       if(tuPay[1]!=='stars' && firstManualChoice) await notifyPendingTopup(api, topup, user);
       view=tuPay[1]==='stars' ? topupStarsView(topup,lang) : topupInstructionsView(topup,tuPay[1],lang);
     }
-    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   // Shop category screens: shop:cat:<id> opens, shop:notify:<id> toggles notify-me.
@@ -367,7 +384,7 @@ export default async function (payload) {
     } else {
       view=starsStatusView(order,lang);
     }
-    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   const pay=/^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
@@ -377,7 +394,7 @@ export default async function (payload) {
     if(pay[1]==='wallet'){
       const r=await checkoutWallet(user,[pay[2]],rate);
       if(!r.ok){ view=await invoiceView(shopProduct(pay[2]),lang,await effectiveDiscount(user.id,pay[2]),await getBalance(user.id));
-        try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return; }
+        try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return; }
       order=r.orders[0];
     } else {
       const info=await effectiveDiscountInfo(user.id,pay[2]);
@@ -387,28 +404,28 @@ export default async function (payload) {
         const attached=await attachCardGozarOrder(order,user);
         if(attached){
           view=cardGozarOrderView(attached,lang);
-          try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+          try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
           return;
         }
       }
       if(pay[1]!=='stars') await notifyPendingOrder(api, order, user);
     }
     view=pay[1]==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,pay[1],lang);
-    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   const promo=/^shop:promo:([a-z0-9_-]+)$/.exec(data??'');
   if(promo && isProductAvailable(shopProduct(promo[1]))){
     await setPromoWaiting(user.id,promo[1]);
     view=promoPromptView(shopProduct(promo[1]),lang);
-    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   const ord=/^shop:order:([a-z0-9_-]+)$/.exec(data??'');
   if(ord && shopProduct(ord[1])){
     const stats=await profileStats(user);
     view=await invoiceView(shopProduct(ord[1]),lang,await effectiveDiscount(user.id,ord[1]),await getBalance(user.id));
-    try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
   const tgsub=/^shop:tgsub:([a-z-]+)$/.exec(data??'');
@@ -441,5 +458,5 @@ export default async function (payload) {
       }
     }
   }
-  try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+  try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
 }

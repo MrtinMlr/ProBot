@@ -1,6 +1,6 @@
 import { api, InputFile } from 'sdk';
 import {
-  t, mainMenu, navRow, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
+  t, mainMenu, homeView, navRow, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
@@ -154,7 +154,7 @@ export default async function (payload) {
   if (!isAdmin && await maintenanceOn() && !['/support','/info','/faq','/help','/channels','/status'].includes(command) && !['support','info','help','channels'].includes(REPLY_ACTIONS[text] ?? '')) {
     return send(maintenanceView(lang));
   }
-  const menu = () => send({ text: t(lang).welcome(user.first_name ?? ''), reply_markup: mainMenu(lang) });
+  const menu = () => api.sendPhoto({ chat_id: chatId, ...homeView(lang, user.first_name ?? '') });
 
   const views = {
     rates: () => ratesView(lang),
