@@ -9,7 +9,7 @@ import {
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
+import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
 import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
 import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
@@ -229,7 +229,7 @@ export default async function (payload) {
   // Direct order-id tracking: sending PB-... anytime shows the order.
   if (/^PB-[A-Za-z0-9-]+$/i.test(text))
     return send(trackOrderView(await getOrder(user.id, text.toUpperCase()), lang));
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/vipgrant' || command === '/export')) {
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
@@ -365,7 +365,7 @@ export default async function (payload) {
       if (!rec) return send({ text: 'استفاده: /vipgrant USER_ID DAYS (۰ = لغو)' });
       return send({ text: rec.vip ? `💎 VIP کاربر ${uid} تا ${new Date(rec.expiresAt).toISOString().slice(0,10)} فعال شد.` : `VIP کاربر ${uid} لغو شد.` });
     }
-    if (command === '/export') {
+    if (command === '/export' || command === '/rebuildindex') {
       const kind = arg === 'users' ? 'users' : 'orders';
       const csv = kind === 'users' ? usersCsv(await listKnownUsers()) : ordersCsv(await listAllOrders(500));
       const filename = `probot-${kind}.csv`;
@@ -377,6 +377,10 @@ export default async function (payload) {
       } catch {
         return send({ text: `📥 خروجی ${kind} آماده‌ست ولی ارسال فایل انجام نشد. از پنل مینی‌اپ دانلود کن.` });
       }
+    }
+    if (command === '/rebuildindex') {
+      const r = await rebuildOrderIndex(await listKnownUsers());
+      return send({ text: r.ok ? `🧾 شاخص سفارش‌ها بازسازی شد: ${r.orders} سفارش از ${r.users} کاربر، شاخص الان ${r.indexed} رکورد دارد.` : '⚠️ بازسازی شاخص کامل نشد؛ دوباره تلاش کن.' });
     }
     const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
     if (command === '/orders' || arg === 'orders') {

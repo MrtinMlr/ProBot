@@ -237,7 +237,7 @@ async function refundOrderInner(api, userId, order) {
   // never auto-retry it and never claim success/failure. Admin must check
   // the rail manually; reconciliation flags refund_processing_stuck.
   const attempts = order.refundAttempts ?? [];
-  if (attempts.some((a) => a.status === 'started'))
+  if (attempts.some((a) => a.status === 'started' || a.status === 'unknown'))
     return { ok: false, code: 'REFUND_OUTCOME_UNKNOWN', order };
   const attempt = { id: randomId('RF'), at: Date.now(), method: order.paymentMethod ?? null, status: 'started' };
   const started = await updateOrder(userId, order.id, { refundStatus: 'processing', refundAttemptAt: attempt.at, refundAttempts: [...attempts, attempt].slice(-20) });
@@ -259,9 +259,18 @@ async function refundOrderInner(api, userId, order) {
     try {
       await api.refundStarPayment({ user_id: userId, telegram_payment_charge_id: order.telegramPaymentChargeId });
       method = 'stars';
-    } catch {
-      const failed = await finishAttempt('failed', { refundStatus: 'failed', refundFailedAt: Date.now() });
-      return { ok: false, code: 'STARS_REFUND_FAILED', order: failed ?? order };
+    } catch (e) {
+      // Definite provider rejection (4xx except 429 handled below as
+      // not-processed) = failed, retryable. Network loss / 5xx / no
+      // error_code = outcome UNKNOWN: Telegram may have refunded while
+      // the response was lost, so never auto-retry (double refund risk).
+      const code = Number(e?.error_code ?? e?.status ?? 0);
+      if (code === 429 || (code >= 400 && code < 500)) {
+        const failed = await finishAttempt('failed', { refundStatus: 'failed', refundFailedAt: Date.now() });
+        return { ok: false, code: 'STARS_REFUND_FAILED', order: failed ?? order };
+      }
+      const unknown = await finishAttempt('unknown', { refundStatus: 'unknown', refundUnknownAt: Date.now() });
+      return { ok: false, code: 'REFUND_OUTCOME_UNKNOWN', order: unknown ?? order };
     }
   } else if (order.priceToman) {
     const balance = await refundWallet(userId, order.priceToman, order.id);

@@ -152,18 +152,42 @@ export async function indexOrder(order) {
   const l=await withLock('admin:orders-index',()=>indexOrderInner(order),{retries:25});
   return l.ok;
 }
+const orderSummary = (order) => ({ id: order.id, userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
+  nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman,
+  status: order.status, activationStatus: order.activationStatus ?? null, timeline: order.timeline ?? [], deliveryEvidence: order.deliveryEvidence ?? null, refundStatus: order.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
+  paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null });
 async function indexOrderInner(order) {
   try {
     const v = await kv.get(ADMIN_ORDERS_KEY);
     const list = Array.isArray(v) ? v : [];
-    const summary = { id: order.id, userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
-      nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman,
-      status: order.status, activationStatus: order.activationStatus ?? null, timeline: order.timeline ?? [], deliveryEvidence: order.deliveryEvidence ?? null, refundStatus: order.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
-      paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null };
+    const summary = orderSummary(order);
     const i = list.findIndex((o) => o.id === order.id);
     if (i >= 0) list[i] = summary; else list.unshift(summary);
     await kv.set(ADMIN_ORDERS_KEY, list.slice(0, 2000));
-  } catch { /* index is best-effort; per-user record stays source of truth */ }
+    return true;
+  } catch { return false; /* index is best-effort; per-user record stays source of truth, rebuildOrderIndex repairs it */ }
+}
+// Rebuild/merge the admin index from per-user order records (source of
+// truth). Repairs orders missing from the index after a failed index
+// write. Existing index-only entries are kept; fresh summaries win.
+export async function rebuildOrderIndex(userIds = []) {
+  const ids = [...new Set((userIds ?? []).map((u) => u?.id ?? u).filter((x) => x != null))];
+  const fresh = []; let errors = 0;
+  for (const uid of ids) {
+    const r = await listOrdersResult(uid);
+    if (r.error) { errors += 1; continue; }
+    for (const o of r.orders) fresh.push(orderSummary(o));
+  }
+  const l = await withLock('admin:orders-index', async () => {
+    const v = await kv.get(ADMIN_ORDERS_KEY);
+    const byId = new Map((Array.isArray(v) ? v : []).map((o) => [o.id, o]));
+    for (const s of fresh) byId.set(s.id, s);
+    const merged = [...byId.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, 2000);
+    await kv.set(ADMIN_ORDERS_KEY, merged);
+    return merged.length;
+  }, { retries: 25 });
+  return l.ok ? { ok: true, users: ids.length, orders: fresh.length, indexed: l.value, errors }
+              : { ok: false, users: ids.length, orders: fresh.length, indexed: 0, errors: errors + 1 };
 }
 export async function listAllOrders(limit = 50) {
   try { const v = await kv.get(ADMIN_ORDERS_KEY); return Array.isArray(v) ? v.slice(0, limit) : []; }

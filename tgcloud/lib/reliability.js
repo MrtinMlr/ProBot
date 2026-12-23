@@ -112,6 +112,7 @@ export function reconciliation(orders=[],journalRows=[],queue=[],ledgers={}){
   if(o.status==='paid'&&!o.paidAt)issues.push({type:'paid_without_paidAt',orderId:o.id});
   if(o.refundStatus==='processing')issues.push({type:'refund_processing_stuck',orderId:o.id});
   if(o.refundStatus==='failed')issues.push({type:'refund_failed',orderId:o.id});
+  if(o.refundStatus==='unknown')issues.push({type:'refund_outcome_unknown',orderId:o.id});
   if(o.status==='pending_payment'&&Date.now()-(o.createdAt??0)>86400000)issues.push({type:'pending_expired_not_persisted',orderId:o.id});
   if(o.status==='paid'&&o.activationStatus==='not_started'&&Date.now()-(o.paidAt??o.createdAt??0)>86400000)issues.push({type:'activation_overdue',orderId:o.id});
  }

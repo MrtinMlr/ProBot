@@ -7,7 +7,7 @@ import {
   claimChargeId, getBalance,
   DAILY_TOPUP_LIMIT_TOMAN, DAILY_DEBIT_LIMIT_TOMAN,
 } from '../tgcloud/lib/wallet.js';
-import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts, getOrder, listAllOrders } from '../tgcloud/lib/orders.js';
+import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts, getOrder, listAllOrders, rebuildOrderIndex } from '../tgcloud/lib/orders.js';
 import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../tgcloud/lib/checkout.js';
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
@@ -233,7 +233,7 @@ await test('refund idempotent, states, success only after money moves', async ()
   // Stars refund failure: order stays paid, refundStatus failed, retryable.
   const o2 = await createOrder({ id: 51 }, shopProduct('chatgpt-plus'), 100000, { paymentMethod: 'stars' });
   const paid2 = await updateOrder(51, o2.id, { status: 'paid', paidAt: Date.now(), telegramPaymentChargeId: 'ch-x' });
-  const failingApi = { refundStarPayment: async () => { throw new Error('tg down'); }, sendMessage: async () => ({}) };
+  const failingApi = { refundStarPayment: async () => { const e = new Error('bad charge'); e.error_code = 400; throw e; }, sendMessage: async () => ({}) }; // definite provider rejection
   const rf = await refundOrder(failingApi, 51, paid2);
   assert.equal(rf.ok, false); assert.equal(rf.code, 'STARS_REFUND_FAILED');
   assert.equal(rf.order.status, 'paid'); assert.equal(rf.order.refundStatus, 'failed');
@@ -1064,6 +1064,39 @@ await test('audit round: support idempotency, queue merge, multi-runtime lock, r
   __test.failKvGet=true;
   assert.equal(await debitWallet(1202,1000,'kv-fail-ref'),null,'debit fails closed on KV read failure');
   __test.failKvGet=false;
+});
+
+await test('deploy-audit: refund unknown vs failed, index rebuild', async () => {
+  const mkPaid = async (uid, charge) => {
+    const o = await createOrder({id:uid}, shopProduct('claude-pro'), 289500, {paymentMethod:'stars'});
+    return updateOrder(uid, o.id, {status:'paid', paidAt:Date.now(), telegramPaymentChargeId:charge});
+  };
+  // definite provider rejection (400) = failed, retryable
+  const p1 = await mkPaid(1301,'ch1');
+  const bad = { refundStarPayment: async () => { const e=new Error('bad'); e.error_code=400; throw e; }, sendMessage: async()=>{} };
+  const r1 = await refundOrder(bad, 1301, p1);
+  assert.equal(r1.code,'STARS_REFUND_FAILED'); assert.equal(r1.order.refundStatus,'failed');
+  const good = { refundStarPayment: async()=>{}, sendMessage: async()=>{} };
+  const r1b = await refundOrder(good, 1301, r1.order);
+  assert.equal(r1b.ok,true,'definite failure can be retried');
+  // network loss (no error_code) = unknown, never auto-retried
+  const p2 = await mkPaid(1302,'ch2');
+  let calls=0;
+  const net = { refundStarPayment: async () => { calls++; throw new Error('socket hang up'); }, sendMessage: async()=>{} };
+  const r2 = await refundOrder(net, 1302, p2);
+  assert.equal(r2.code,'REFUND_OUTCOME_UNKNOWN'); assert.equal(r2.order.refundStatus,'unknown');
+  assert.equal(r2.order.status,'paid','unknown refund never claims refunded');
+  const r2b = await refundOrder(good, 1302, r2.order);
+  assert.equal(r2b.code,'REFUND_OUTCOME_UNKNOWN','unknown attempt blocks retry');
+  assert.equal(calls,1);
+  assert.ok(reconciliation([r2.order]).issues.some(i=>i.type==='refund_outcome_unknown'));
+  // index rebuild repairs a missing admin-index entry from per-user record
+  const o3 = await createOrder({id:1303}, shopProduct('chatgpt-plus'), 289500, {paymentMethod:'card'});
+  __test.store.set('admin:orders', []);
+  assert.equal((await listAllOrders(50)).some(x=>x.id===o3.id), false);
+  const rb = await rebuildOrderIndex([{id:1303},{id:1301}]);
+  assert.equal(rb.ok,true); assert.ok(rb.orders>=2);
+  assert.ok((await listAllOrders(50)).some(x=>x.id===o3.id),'rebuild restored missing index entry');
 });
 console.log(`TESTS PASS (${passed})`);
 
