@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ProBot</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--text:var(--tg-theme-text-color,#111);--hint:var(--tg-theme-hint-color,#888);--btn:var(--tg-theme-button-color,#2481cc);--btntext:var(--tg-theme-button-text-color,#fff);--sec:var(--tg-theme-secondary-bg-color,#f2f3f5);--link:var(--tg-theme-link-color,#2481cc)}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--text);padding-bottom:76px}
+header{position:sticky;top:0;background:var(--bg);padding:14px 16px 8px;z-index:5;border-bottom:1px solid var(--sec)}
+h1{font-size:20px;margin:0}.sub{color:var(--hint);font-size:13px;margin-top:2px}
+main{padding:12px 14px;max-width:640px;margin:auto}
+input,textarea,select{width:100%;padding:12px;border:1px solid var(--sec);border-radius:12px;background:var(--sec);color:var(--text);font:inherit}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{white-space:nowrap;border:0;border-radius:999px;padding:8px 14px;background:var(--sec);color:var(--text);font:inherit;cursor:pointer}
+.chip.on{background:var(--btn);color:var(--btntext)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--sec);border-radius:16px;padding:14px}
+.card h3{margin:0 0 6px;font-size:15px;line-height:1.5}
+.price{font-weight:700}.usd{color:var(--hint);font-size:12px}
+.row{display:flex;gap:8px;margin-top:10px}
+button.act{flex:1;border:0;border-radius:10px;padding:10px;background:var(--btn);color:var(--btntext);font:inherit;cursor:pointer}
+button.ghost{flex:1;border:0;border-radius:10px;padding:10px;background:var(--bg);color:var(--link);font:inherit;cursor:pointer}
+button.danger{background:#e5484d;color:#fff}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--bg);border-top:1px solid var(--sec);padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:5}
+nav button{flex:1;border:0;background:none;color:var(--hint);font:inherit;font-size:11px;padding:6px 0;cursor:pointer}
+nav button.on{color:var(--link);font-weight:700}
+nav .ic{display:block;font-size:20px}
+.list{display:flex;flex-direction:column;gap:10px}
+.kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed var(--sec)}
+.kv:last-child{border:0}.muted{color:var(--hint);font-size:13px}
+pre{white-space:pre-wrap;font:inherit;line-height:1.9;margin:0}
+.toast{position:fixed;bottom:92px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:.25s;pointer-events:none;max-width:90%;text-align:center;z-index:9}
+.toast.show{opacity:.95}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--bg);font-size:12px}
+.empty{text-align:center;color:var(--hint);padding:36px 0}
+.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.statgrid .card{text-align:center}.statgrid b{font-size:19px;display:block}
+</style>
+</head>
+<body>
+<header><h1>🚀 پروبات</h1><div class="sub" id="headSub">فروشگاه اشتراک و ابزار دیجیتال</div></header>
+<main id="app"><div class="empty">در حال بارگذاری…</div></main>
+<nav id="nav"></nav>
+<div class="toast" id="toast"></div>
+<script>
+const tg = window.Telegram?.WebApp;
+tg?.ready(); tg?.expand();
+const $ = (s) => document.querySelector(s);
+const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('fa-IR');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S = null, tab = 'shop', cat = 'popular', products = [], rateCat = 'currency', adminData = null;
+
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2600); }
+function call(action, data={}){
+  return new Promise((resolve,reject)=>{
+    if(!tg?.Serverless?.call) return reject(new Error('مینی‌اپ رو از داخل تلگرام باز کن.'));
+    tg.Serverless.call('app',{action,...data},(err,res)=>{
+      if(err) reject(new Error(err.message||'خطا رخ داد.')); else resolve(res);
+    });
+  });
+}
+const TABS=[['shop','🛍','فروشگاه'],['cart','🧺','سبد'],['wallet','👛','کیف پول'],['orders','🧾','سفارش‌ها'],['rates','📈','نرخ‌ها'],['profile','👤','پروفایل']];
+function renderNav(){
+  const tabs=[...TABS]; if(S?.profile?.isAdmin) tabs.push(['admin','🛠','ادمین']);
+  $('#nav').innerHTML=tabs.map(([id,ic,label])=>`<button class="${tab===id?'on':''}" onclick="go('${id}')"><span class="ic">${ic}</span>${label}</button>`).join('');
+}
+async function go(id){ tab=id; renderNav(); render(); }
+async function refresh(){ S=await call('bootstrap'); products=S.popular; renderNav(); render(); }
+
+function productCard(p){
+  return `<div class="card"><h3>${esc(p.nameFa)}</h3>
+  <div class="price">${fmt(p.priceToman)} تومان</div>
+  <div class="usd">$${p.priceUsd} · ⭐ ${fmt(p.stars)} استارز · قیمت نهایی با کارمزد</div>
+  <div class="row"><button class="act" onclick="buy('${p.id}')">خرید</button>
+  <button class="ghost" onclick="addCart('${p.id}')">+ سبد</button></div></div>`;
+}
+function viewShop(){
+  const cats=[{id:'popular',icon:'🔥',name:'محبوب‌ها'},...S.categories];
+  return `<input id="q" placeholder="🔎 جستجوی محصول…" oninput="search(this.value)">
+  <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickCat('${c.id}')">${c.icon} ${esc(c.name)}</button>`).join('')}</div>
+  ${S.maintenance?'<div class="card">🛠 فروشگاه موقتاً در حال تعمیره.</div>':''}
+  <div class="grid">${products.map(productCard).join('')||'<div class="empty">محصولی پیدا نشد.</div>'}</div>
+  <p class="muted">خدمت فعال‌سازی اشتراک: پرداخت دلاری توسط ما انجام می‌شه. نرخ دلار بازار آزاد: ${fmt(S.usdToman)} تومان</p>`;
+}
+async function pickCat(id){ cat=id; const r=await call('catalog',{category:id}); products=r.products; render(); }
+let searchTimer;
+function search(q){ clearTimeout(searchTimer); searchTimer=setTimeout(async()=>{ const r=await call('catalog',{query:q}); products=r.products; render(); const el=$('#q'); if(el){el.value=q; el.focus();} },350); }
+async function addCart(id){ try{ const r=await call('cart:add',{productId:id}); S.cart=r.cart; toast(r.full?'سبد پره (حداکثر ۱۰)':'به سبد اضافه شد ✅'); }catch(e){ toast(e.message); } }
+async function buy(id){
+  const method=prompt('روش پرداخت رو بنویس:\nwallet = کیف پول\nstars = استارز تلگرام\ncard = کارت‌به‌کارت\nusdt / ton / trx = کریپتو','stars');
+  if(!method) return;
+  try{
+    const r=await call('order:create',{productId:id,method:method.trim().toLowerCase()});
+    if(r.invoiceLink){ tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'پرداخت موفق ✅':'وضعیت پرداخت: '+st); refresh(); }); }
+    else if(r.order.status==='paid'){ toast('سفارش پرداخت شد ✅'); await refresh(); }
+    else { toast(`سفارش ${r.order.id} ثبت شد؛ برای پرداخت به پشتیبانی @${r.support} پیام بده.`); await refresh(); }
+  }catch(e){ toast(e.message); }
+}
+function viewCart(){
+  const c=S.cart;
+  if(!c.items.length) return '<div class="empty">سبد خرید خالیه.</div>';
+  return `<div class="list">${c.items.map(i=>`<div class="card"><h3>${esc(i.nameFa)}</h3><div class="price">${fmt(i.priceToman)} تومان</div>
+  <div class="row"><button class="ghost" onclick="removeCart(${i.index})">حذف</button></div></div>`).join('')}</div>
+  <div class="card" style="margin-top:12px"><div class="kv"><span>مجموع</span><b>${fmt(c.totalToman)} تومان</b></div>
+  <div class="kv"><span>موجودی کیف پول</span><b>${fmt(c.balance)} تومان</b></div>
+  <div class="row"><button class="act" onclick="checkout()">پرداخت همه با کیف پول</button>
+  <button class="ghost" onclick="clearCart()">خالی کردن</button></div></div>`;
+}
+async function removeCart(i){ const r=await call('cart:remove',{index:i}); S.cart=r.cart; render(); }
+async function clearCart(){ const r=await call('cart:clear'); S.cart=r.cart; render(); }
+async function checkout(){ try{ await call('cart:checkout'); toast('خرید انجام شد ✅'); await refresh(); tab='orders'; renderNav(); render(); }catch(e){ toast(e.message); } }
+function viewWallet(){
+  const p=S.profile;
+  return `<div class="card"><div class="muted">موجودی کیف پول</div><div style="font-size:26px;font-weight:800">${fmt(p.balance)} تومان</div></div>
+  <h3>افزایش اعتبار</h3><div class="grid">${S.topupPresets.map(a=>`<button class="act" onclick="topup(${a})">${fmt(a)} تومان</button>`).join('')}</div>
+  <div class="row"><input id="customAmt" inputmode="numeric" placeholder="مبلغ دلخواه (تومان)"><button class="act" onclick="topup(Number(document.getElementById('customAmt').value.replace(/[^0-9]/g,'')))">شارژ</button></div>
+  <h3>گردش حساب</h3><div class="list">${p.ledger.map(l=>`<div class="card"><div class="kv"><span>${esc(l.type)} ${l.ref?'· '+esc(l.ref):''}</span><b>${fmt(l.amountToman)}</b></div><div class="muted">موجودی بعدش: ${fmt(l.balanceAfter)} تومان · ${new Date(l.at).toLocaleString('fa-IR')}</div></div>`).join('')||'<div class="empty">تراکنشی نیست.</div>'}</div>`;
+}
+async function topup(amount){
+  if(!amount) return toast('مبلغ رو وارد کن.');
+  const method=prompt('روش پرداخت:\nstars = استارز تلگرام\ncard = کارت‌به‌کارت (از پشتیبانی)','stars');
+  if(!method) return;
+  try{
+    const r=await call('wallet:topup',{amount,method:method.trim().toLowerCase()});
+    if(r.invoiceLink) tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'شارژ انجام شد ✅':'وضعیت: '+st); refresh(); });
+    else toast(`درخواست شارژ ${r.topup.id} ثبت شد؛ به پشتیبانی @${r.support} پیام بده.`);
+  }catch(e){ toast(e.message); }
+}
+const STATUS={pending_payment:'⏳ در انتظار پرداخت',paid:'✅ پرداخت‌شده',cancelled:'❌ لغوشده',refunded:'↩️ بازپرداخت‌شده',expired:'⌛ منقضی‌شده'};
+const ACT={not_started:'شروع نشده',activated:'✅ فعال شده',failed:'ناموفق'};
+function orderCard(o,admin=false){
+  return `<div class="card"><h3>${esc(o.nameFa)}</h3>
+  <div class="kv"><span>شماره</span><b dir="ltr">${esc(o.id)}</b></div>
+  <div class="kv"><span>مبلغ</span><b>${fmt(o.priceToman)} تومان</b></div>
+  <div class="kv"><span>وضعیت پرداخت</span><span class="badge">${STATUS[o.status]||o.status}</span></div>
+  <div class="kv"><span>فعال‌سازی</span><span>${ACT[o.activationStatus]||'—'}</span></div>
+  ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
+  <div class="row"><button class="act" onclick="adminAct('activate','${o.id}')">فعال‌سازی</button>
+  <button class="act danger" onclick="adminAct('refund','${o.id}')">بازپرداخت</button></div>`:''}
+  <div class="muted">${new Date(o.createdAt).toLocaleString('fa-IR')}</div></div>`;
+}
+function viewOrders(){ const o=S.profile.orders; return o.length?`<div class="list">${o.map(x=>orderCard(x)).join('')}</div>`:'<div class="empty">هنوز سفارشی ثبت نشده.</div>'; }
+function viewRates(){
+  const cats=[['currency','💵 ارز'],['gold','🥇 طلا'],['crypto','🪙 کریپتو'],['forex','💱 فارکس']];
+  return `<div class="chips">${cats.map(([id,l])=>`<button class="chip ${rateCat===id?'on':''}" onclick="loadRates('${id}')">${l}</button>`).join('')}</div>
+  <div class="card"><pre id="ratesText">در حال گرفتن نرخ…</pre></div>`;
+}
+async function loadRates(c){ rateCat=c; render(); try{ const r=await call('rates',{category:c}); const el=$('#ratesText'); if(el) el.textContent=r.text; }catch(e){ const el=$('#ratesText'); if(el) el.textContent=e.message; } }
+function viewProfile(){
+  const p=S.profile;
+  return `<div class="card"><h3>${esc(p.user.firstName||'کاربر پروبات')} ${p.user.username?'@'+esc(p.user.username):''}</h3>
+  <div class="kv"><span>شناسه</span><b>${p.user.id}</b></div>
+  <div class="kv"><span>موجودی</span><b>${fmt(p.balance)} تومان</b></div>
+  <div class="kv"><span>سفارش موفق</span><b>${fmt(p.paidCount)}</b></div>
+  <div class="kv"><span>مجموع خرج</span><b>${fmt(p.spentToman)} تومان</b></div>
+  <div class="kv"><span>سطح وفاداری</span><b>${esc(p.loyalty.fa)}${p.loyalty.bonusPercent?' · '+fmt(p.loyalty.bonusPercent)+'٪ تخفیف':''}</b></div>
+  <div class="kv"><span>معرفی موفق</span><b>${fmt(p.referrals)}</b></div>
+  <div class="kv"><span>عضویت</span><b>${p.joinedAt?new Date(p.joinedAt).toLocaleDateString('fa-IR'):'—'}</b></div></div>
+  <p class="muted">پشتیبانی: @${esc(p.support)}</p>`;
+}
+function viewAdmin(){
+  if(!adminData) return '<div class="empty">در حال بارگذاری پنل ادمین…</div>';
+  const st=adminData.stats;
+  return `<div class="statgrid">
+  <div class="card"><b>${fmt(st.users)}</b>کاربر</div><div class="card"><b>${fmt(st.orders)}</b>سفارش</div>
+  <div class="card"><b>${fmt(st.paid)}</b>پرداخت‌شده</div><div class="card"><b>${fmt(st.pending)}</b>در انتظار</div>
+  <div class="card"><b>${fmt(st.revenueToman)}</b>درآمد (تومان)</div><div class="card"><b>$${st.revenueUsd}</b>درآمد دلاری</div></div>
+  <div class="card" style="margin-top:12px"><div class="kv"><span>حالت تعمیر</span><b>${adminData.maintenance?'روشن 🛠':'خاموش'}</b></div>
+  <div class="row"><button class="act" onclick="adminMaintenance(${adminData.maintenance?'false':'true'})">${adminData.maintenance?'خاموش کردن تعمیر':'روشن کردن تعمیر'}</button></div></div>
+  <div class="card" style="margin-top:12px"><h3>پیام همگانی</h3><textarea id="bc" rows="3" placeholder="متن پیام برای همه کاربران…"></textarea>
+  <div class="row"><button class="act" onclick="adminBroadcast()">ارسال به همه</button></div></div>
+  <h3>آخرین سفارش‌ها</h3><div class="list">${adminData.orders.map(o=>orderCard(o,true)).join('')||'<div class="empty">سفارشی نیست.</div>'}</div>`;
+}
+async function loadAdmin(){ try{ adminData=await call('admin:stats'); }catch(e){ toast(e.message); } render(); }
+async function adminAct(kind,id){ if(!confirm(kind==='refund'?'بازپرداخت انجام بشه؟':'فعال‌سازی ثبت بشه؟')) return;
+  try{ await call('admin:'+kind,{orderId:id}); toast('انجام شد ✅'); await loadAdmin(); }catch(e){ toast(e.message); } }
+async function adminMaintenance(on){ try{ const r=await call('admin:maintenance',{on}); adminData.maintenance=r.maintenance; toast(on?'حالت تعمیر روشن شد':'حالت تعمیر خاموش شد'); render(); }catch(e){ toast(e.message); } }
+async function adminBroadcast(){ const text=$('#bc').value.trim(); if(!text) return toast('متن پیام خالیه.');
+  if(!confirm('پیام برای همه کاربران ارسال بشه؟')) return;
+  try{ const r=await call('admin:broadcast',{text}); toast(`ارسال شد: ${r.sent} از ${r.total}`); }catch(e){ toast(e.message); } }
+
+function render(){
+  if(!S) return;
+  const views={shop:viewShop,cart:viewCart,wallet:viewWallet,orders:viewOrders,rates:viewRates,profile:viewProfile,admin:viewAdmin};
+  $('#app').innerHTML=views[tab]();
+  if(tab==='rates') loadRates(rateCat);
+  if(tab==='admin'&&!adminData) loadAdmin();
+}
+refresh().catch(e=>{ $('#app').innerHTML='<div class="empty">'+esc(e.message)+'</div>'; });
+</script>
+</body>
+</html>
