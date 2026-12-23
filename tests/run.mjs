@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, profileView, supportView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -913,6 +913,19 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
   });
   const edited = __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === 910).at(-1);
   assert.match(edited.payload.text, /پشتیبانی/, 'empty key falls back to support flow');
+});
+
+await test('main menu layout + support three options', async () => {
+  const rows = mainMenu('fa').inline_keyboard;
+  assert.equal(rows[1].length, 1); assert.equal(rows[1][0].callback_data, 'shop');
+  const flat = rows.flat().map(b=>b.callback_data);
+  assert.ok(!flat.includes('purchases')); assert.ok(!flat.includes('info'));
+  const prof = profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().map(b=>b.callback_data);
+  assert.ok(prof.includes('purchases')); assert.ok(prof.includes('info'));
+  const sup = supportView('fa').reply_markup.inline_keyboard;
+  assert.equal(sup[0][0].callback_data,'ticket:new');
+  assert.equal(sup[1][0].url,'https://t.me/prmpli');
+  assert.equal(sup[2][0].url,'https://t.me/pgapy');
 });
 
 console.log(`TESTS PASS (${passed})`);

@@ -117,10 +117,9 @@ export function mainMenu(lang = 'fa') {
   const s = t(lang);
   const rows = [];
   if (MINI_APP_URL) rows.push([{ text: s.miniApp, web_app: { url: MINI_APP_URL } }]);
-  rows.push([cb(s.catalog, 'shop', 'success'), cb(s.profile, 'profile', 'success')]);
-  rows.push([cb(s.addFunds, 'addfunds', 'success'), cb(s.purchases, 'purchases', 'success')]);
-  rows.push([cb(s.info, 'info', 'success'), cb(s.support, 'support', 'success')]);
-  rows.push([cb(s.rates, 'rates', 'primary')]);
+  rows.push([cb(s.catalog, 'shop', 'success')]);
+  rows.push([cb(s.profile, 'profile', 'success'), cb(s.addFunds, 'addfunds', 'success')]);
+  rows.push([cb(s.support, 'support', 'success'), cb(s.rates, 'rates', 'primary')]);
   return { inline_keyboard: rows };
 }
 
@@ -151,6 +150,7 @@ export function profileView(user, lang = 'fa', stats = {}) {
         [cb(s.pPromo, 'promo'), cb(s.pPreorder, 'preorder')],
         [cb(s.pInvite, 'invite'), cb(s.pApiKey, 'apikey')],
         [cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger'), cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart')],[cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites:profile'),cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket')],[cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals'),cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms')],[cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'),cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],[cb(lang==='fa'?'💎 VIP':'💎 VIP','vip'),cb(lang==='fa'?'🟢 وضعیت سیستم':'🟢 System status','status')],
+        [cb(s.info, 'info', 'primary')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
     },
@@ -289,7 +289,7 @@ export function infoView(lang = 'fa') {
         [cb(s.channels, 'channels'), cb(s.help, 'help')],
         [cb(s.settings, 'settings'), cb(s.support, 'support')],
         [cb(lang==='fa'?'❓ پرسش‌های متداول':'❓ FAQ', 'faq', 'primary')],[cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms'),cb(lang==='fa'?'ℹ️ درباره پروبات':'ℹ️ About','about')],[cb(lang==='fa'?'🟢 وضعیت سیستم':'🟢 System status','status','primary')],
-        [cb(s.menuBtn, 'menu', 'success')],
+        navRow(lang, 'profile'),
       ],
     },
   };
@@ -329,10 +329,15 @@ export function channelsView(lang = 'fa') {
 }
 
 export function supportView(lang = 'fa') {
-  const s = t(lang);
+  const s = t(lang), fa = lang === 'fa';
   return {
-    text: [s.supportTitle, '', s.supportBody].join('\n'),
-    reply_markup: { inline_keyboard: [[{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }], navRow(lang, 'info')] },
+    text: [s.supportTitle, '', fa ? 'یکی از راه‌های زیر رو انتخاب کن:' : 'Choose one of the options below:'].join('\n'),
+    reply_markup: { inline_keyboard: [
+      [cb(fa ? '🤖 پیام به پشتیبانی ربات' : '🤖 Message bot support', 'ticket:new', 'success')],
+      [{ text: fa ? '💬 پیام به اکانت پشتیبانی' : '💬 Message support account', url: `https://t.me/${SUPPORT_USERNAME}` }],
+      [{ text: fa ? '👥 پرسش در گروه' : '👥 Ask in the group', url: 'https://t.me/pgapy' }],
+      navRow(lang, 'menu'),
+    ] },
   };
 }
 
@@ -459,10 +464,9 @@ export function replyKeyboard(lang = 'fa') {
   const s = t(lang);
   return {
     keyboard: [
-      [rk(s.catalog, 'success'), rk(s.profile, 'success')],
-      [rk(s.addFunds, 'success'), rk(s.purchases, 'success')],
-      [rk(s.info, 'success'), rk(s.support, 'success')],
-      [rk(s.rates, 'primary')],
+      [rk(s.catalog, 'success')],
+      [rk(s.profile, 'success'), rk(s.addFunds, 'success')],
+      [rk(s.support, 'success'), rk(s.rates, 'primary')],
     ],
     resize_keyboard: true,
     is_persistent: true,
