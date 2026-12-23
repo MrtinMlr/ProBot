@@ -4,13 +4,14 @@ import {
   helpView, settingsView, shopView, shopCategoryView, shopAiHubView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, popularView, trackOrderView, faqView, cartView, compareView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView,
+  searchPromptView, popularView, trackOrderView, faqView, cartView, compareView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable } from '../lib/shop.js';
-import { getCart, addToCart, removeFromCart, clearCart, getCompare, toggleCompare, clearCompare, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor } from '../lib/extras.js';
+import { getCart, addToCart, removeFromCart, clearCart, getCompare, toggleCompare, clearCompare, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites } from '../lib/extras.js';
+import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
@@ -43,6 +44,14 @@ export default async function (payload) {
   const user = payload.from ?? {};
   let lang = await getLang(user);
   registerKnownUser(user);
+  if (user.id !== ADMIN_CHAT_ID && await isBlacklisted(user.id) && !['support','terms','about','menu'].includes(data)) {
+    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
+    return;
+  }
+  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:)/.test(data)) {
+    const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
+    if (!rl.ok) { try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
+  }
   if (user.id !== ADMIN_CHAT_ID && await maintenanceOn() && !['support','info','faq','help','channels','menu','lang:toggle'].includes(data) && !data.startsWith('faq:')) {
     try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...maintenanceView(lang) }); } catch {}
     return;
@@ -76,7 +85,17 @@ export default async function (payload) {
     'shop:search': async () => { await setSearchWaiting(user.id); return searchPromptView(lang); },
     'shop:popular': () => popularView(popularProducts(), lang),
     'lang:toggle': () => settingsView(lang),
+    terms: () => termsView(lang), about: () => aboutView(lang),
+    favorites: () => favoritesView(user.id, lang),
+    ticket: async () => ticketsView(await listUserTickets(user.id), lang),
+    'ticket:new': async () => { await setTicketWaiting(user.id); return ticketPromptView(lang); },
+    renewals: async () => renewalsView(await listOrders(user.id), lang),
+    noop: () => ({ text: '…', reply_markup: mainMenu(lang) }),
   };
+  if (user.id !== ADMIN_CHAT_ID && ((data==='shop' && !await featureOn('shop')) || (data==='cart' && !await featureOn('cart')))) {
+    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.', reply_markup: mainMenu(lang) }); } catch {}
+    return;
+  }
   const make = views[data];
   if (make) {
     await clearTopupWaiting(user.id);
@@ -90,6 +109,10 @@ export default async function (payload) {
     return;
   }
   let view=null;
+  const purchasesPage=/^purchases:(\d+)$/.exec(data);
+  const favToggle=/^fav:toggle:([a-z0-9_-]+)$/.exec(data);
+  const reviewPick=/^review:pick:([a-z0-9_-]+)$/.exec(data);
+  const reviewRate=/^review:([a-z0-9_-]+):([1-5])$/.exec(data);
   const faqM=/^faq:(\d+)$/.exec(data);
   const trackM=/^track:([A-Za-z0-9-]+)$/.exec(data);
   const cartAdd=/^cart:add:([a-z0-9_-]+)$/.exec(data);
@@ -97,7 +120,21 @@ export default async function (payload) {
   const cmpToggle=/^compare:toggle:([a-z0-9_-]+)$/.exec(data);
   const watchAdd=/^watch:add:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
   const watchRemove=/^watch:remove:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
-  if (faqM) view=faqView(lang, Number(faqM[1]));
+  if (purchasesPage) { const r=await listOrdersResult(user.id); view=purchasesView(r.orders, lang, r.error, Number(purchasesPage[1])); }
+  else if (favToggle && shopProduct(favToggle[1])) {
+    if (!await featureOn('favorites')) view={text:lang==='fa'?'❤️ علاقه‌مندی‌ها موقتاً غیرفعاله.':'❤️ Favorites are temporarily disabled.',reply_markup:mainMenu(lang)};
+    else { const r=await toggleFavorite(user.id, favToggle[1]);
+      view = r.ok ? await shopProductView(shopProduct(favToggle[1]), lang, await getBotUsername(), r.favorite)
+        : {text:lang==='fa'?'❌ ذخیره علاقه‌مندی انجام نشد.':'❌ Could not save favorite.',reply_markup:mainMenu(lang)}; } }
+  else if (reviewPick && shopProduct(reviewPick[1])) view=reviewPickView(shopProduct(reviewPick[1]), lang);
+  else if (reviewRate && shopProduct(reviewRate[1])) {
+    const orders=await listOrders(user.id);
+    const bought=orders.some(o=>o.productId===reviewRate[1] && o.status==='paid');
+    if (!await featureOn('reviews')) view={text:lang==='fa'?'⭐ امتیازدهی موقتاً غیرفعاله.':'⭐ Reviews are temporarily disabled.',reply_markup:mainMenu(lang)};
+    else if (!bought) view={text:lang==='fa'?'⭐ فقط خریدارانی که این محصول رو پرداخت کردن می‌تونن امتیاز بدن.':'⭐ Only verified buyers can rate this product.',reply_markup:mainMenu(lang)};
+    else { const r=await addReview(user.id, reviewRate[1], Number(reviewRate[2]));
+      view={text:r?(lang==='fa'?`✅ امتیازت ثبت شد. میانگین محصول: ${r.average}/5 (${r.count} رأی)`:`✅ Rating saved. Product average: ${r.average}/5 (${r.count})`):(lang==='fa'?'❌ ثبت امتیاز انجام نشد.':'❌ Could not save rating.'),reply_markup:mainMenu(lang)}; } }
+  else if (faqM) view=faqView(lang, Number(faqM[1]));
   else if (trackM) view=trackOrderView(await getOrder(user.id, trackM[1]), lang);
   else if (cartAdd && isProductAvailable(shopProduct(cartAdd[1]))) { const r=await addToCart(user.id, cartAdd[1]);
     view = r.error ? { text: lang==='fa'?'❌ سبد خرید موقتاً قابل ذخیره نیست. دوباره تلاش کن.':'❌ Cart could not be saved. Try again.', reply_markup:{inline_keyboard:[[cb(t(lang).menuBtn,'menu','success')]]} }
@@ -236,7 +273,7 @@ export default async function (payload) {
   const prod=/^shop:(?:refresh:)?product:([a-z0-9_-]+)$/.exec(data??'');
   if(data==='shop:refresh:aihub') view=await shopAiHubView(lang);
   else if(sub && aiSubcategory(sub[1])) view=await shopProductListView(`🧩 API ${aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub',`shop:refresh:sub:${sub[1]}`);
-  else if(prod && shopProduct(prod[1])) view=await shopProductView(shopProduct(prod[1]),lang);
+  else if(prod && shopProduct(prod[1])) view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1]));
   else {
     const m = /^shop:(cat|notify):([a-z0-9]+)$/.exec(data ?? '');
     const category = m ? shopCategory(m[2]) : null;

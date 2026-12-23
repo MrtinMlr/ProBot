@@ -4,11 +4,11 @@ import {
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, compareView, watchlistView, ledgerView, maintenanceView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, compareView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
-import { parseReferrer, recordStart, referralCount, referralStats, joinDate } from '../lib/referral.js';
+import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate } from '../lib/referral.js';
 import { listOrders, listOrdersResult, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
 import { activateOrder, refundOrder } from '../lib/checkout.js';
 import { shopProduct, validateDiscount, checkDiscountLimits, redeemDiscount, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
@@ -18,6 +18,7 @@ import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
+import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, clearTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn } from '../lib/features.js';
 
 export default async function (payload) {
   const chatId = payload?.chat?.id;
@@ -122,6 +123,12 @@ export default async function (payload) {
   }
   registerKnownUser(user);
   const isAdmin = user.id === ADMIN_CHAT_ID;
+  if (!isAdmin && await isBlacklisted(user.id) && !['/support','/terms','/about'].includes(command))
+    return send({ text: lang==='fa'?'⛔ حسابت محدود شده. برای پیگیری با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.', reply_markup: supportView(lang).reply_markup });
+  if (!isAdmin && command.startsWith('/')) {
+    const rl = await rateLimit(user.id, 'command', 30, 60000);
+    if (!rl.ok) return send({ text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again in a few seconds.' });
+  }
   if (!isAdmin && await maintenanceOn() && !['/support','/info','/faq','/help','/channels'].includes(command) && !['support','info','help','channels'].includes(REPLY_ACTIONS[text] ?? '')) {
     return send(maintenanceView(lang));
   }
@@ -153,6 +160,10 @@ export default async function (payload) {
     support: () => supportView(lang),
     settings: () => settingsView(lang),
     help: () => helpView(lang),
+    terms: () => termsView(lang), about: () => aboutView(lang),
+    favorites: () => favoritesView(user.id, lang),
+    ticket: async () => ticketsView(await listUserTickets(user.id), lang),
+    renewals: async () => renewalsView(await listOrders(user.id), lang),
   };
 
   const action = REPLY_ACTIONS[text];
@@ -167,14 +178,14 @@ export default async function (payload) {
     '/profile': 'profile', '/invite': 'invite', '/channels': 'channels',
     '/support': 'support', '/settings': 'settings', '/help': 'help',
     '/faq': 'faq', '/search': 'search', '/popular': 'popular', '/cart': 'cart',
-    '/compare': 'compare', '/watchlist': 'watchlist', '/ledger': 'ledger',
+    '/compare': 'compare', '/watchlist': 'watchlist', '/ledger': 'ledger', '/terms': 'terms', '/about': 'about', '/favorites': 'favorites', '/ticket': 'ticket', '/renewals': 'renewals',
   };
   if (command === '/track') {
     const id = text.split(/\s+/)[1];
     if (!id) { await setSearchWaiting(user.id); return send(trackPromptView(lang)); }
     return send(trackOrderView(await getOrder(user.id, id), lang));
   }
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/maintenance' || command === '/walletlock')) {
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
@@ -218,6 +229,49 @@ export default async function (payload) {
       if (!r.ok) return send({ text: `❌ بازپرداخت انجام نشد (${r.code}). سفارش هنوز پرداخت‌شده است و می‌توانی دوباره تلاش کنی.` });
       return send({ text: r.already ? `ℹ️ سفارش ${orderId} قبلاً بازپرداخت شده بود؛ مبلغ دوباره برنگشت.` : `↩️ بازپرداخت ${orderId} انجام شد (${r.method === 'stars' ? 'استارز' : 'کیف پول'}).` });
     }
+    if (command === '/note' || command === '/notes') {
+      const [uidRaw, ...rest] = arg.split(/\s+/); const uid = Number(uidRaw);
+      if (!uid) return send({ text: 'استفاده: /note USER_ID متن · /notes USER_ID' });
+      if (command === '/note') { if (!rest.length) return send({ text: 'متن یادداشت خالیه.' });
+        await addAdminNote(uid, rest.join(' '), user.id); await auditLog('admin.note', user.id, { uid });
+        return send({ text: `📝 یادداشت برای کاربر ${uid} ثبت شد.` }); }
+      const notes = await listAdminNotes(uid);
+      return send({ text: notes.length ? notes.map(n=>`📝 ${new Date(n.at).toISOString().slice(0,10)} ${n.text}`).join('\n') : 'یادداشتی نیست.' });
+    }
+    if (command === '/blacklist') {
+      const [uidRaw, stateRaw, ...rest] = arg.split(/\s+/); const uid = Number(uidRaw);
+      if (!uid || !['on','off'].includes(stateRaw)) return send({ text: 'استفاده: /blacklist USER_ID on|off [دلیل]' });
+      await setBlacklisted(uid, stateRaw==='on', rest.join(' ')); await auditLog('admin.blacklist', user.id, { uid, on: stateRaw==='on' });
+      return send({ text: stateRaw==='on' ? `⛔ کاربر ${uid} در لیست سیاه قرار گرفت.` : `✅ کاربر ${uid} از لیست سیاه خارج شد.` });
+    }
+    if (command === '/audit') {
+      const log = await listAuditLog(20);
+      return send({ text: log.length ? ['🧾 لاگ اقدامات','',...log.map(x=>`${new Date(x.at).toISOString().slice(0,16)} · ${x.action} · ${JSON.stringify(x.detail)}`)].join('\n') : 'لاگی نیست.' });
+    }
+    if (command === '/tickets' || command === '/replyticket' || command === '/closeticket') {
+      if (command === '/tickets') { const list = await listTickets(20);
+        return send({ text: list.length ? list.map(x=>`🎫 ${x.id} · ${x.status} · کاربر ${x.userId}${x.username?' @'+x.username:''}\n${x.text.slice(0,150)}`).join('\n\n') : 'تیکتی نیست.' }); }
+      const [tid, ...rest] = arg.split(/\s+/);
+      if (!tid) return send({ text: `استفاده: ${command} TICKET_ID ${command==='/replyticket'?'متن پاسخ':''}` });
+      const ticket = (await listTickets(500)).find(x=>x.id===tid);
+      if (!ticket) return send({ text: 'تیکت پیدا نشد.' });
+      if (command === '/closeticket') { await updateTicket(tid,{status:'closed'}); await auditLog('ticket.close',user.id,{tid});
+        try{ await api.sendMessage({chat_id:ticket.userId,text:`🎫 تیکت ${tid} بسته شد.`}); }catch{}
+        return send({ text: `✅ تیکت ${tid} بسته شد.` }); }
+      if (!rest.length) return send({ text: 'متن پاسخ خالیه.' });
+      await updateTicket(tid,{status:'open',replies:[...(ticket.replies??[]),{text:rest.join(' '),by:'admin',at:Date.now()}]});
+      await auditLog('ticket.reply',user.id,{tid});
+      try{ await api.sendMessage({chat_id:ticket.userId,text:`💬 پاسخ پشتیبانی به تیکت ${tid}:\n${rest.join(' ')}`}); }catch{}
+      return send({ text: `✅ پاسخ به تیکت ${tid} ارسال شد.` });
+    }
+    if (command === '/flag' || command === '/flags') {
+      if (command === '/flags') return send({ text: Object.entries(await featureFlags()).map(([k,v])=>`${v?'🟢':'🔴'} ${k}`).join('\n') });
+      const [name, stateRaw] = arg.split(/\s+/);
+      const flags = await setFeatureFlag(name, stateRaw==='on');
+      if (!flags) return send({ text: 'استفاده: /flag shop|cart|reviews|tickets|cashback|referralRewards|favorites|watchlist on|off' });
+      await auditLog('admin.flag', user.id, { name, on: stateRaw==='on' });
+      return send({ text: `🚩 ${name} ${stateRaw==='on'?'روشن':'خاموش'} شد.` });
+    }
     const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
     if (command === '/orders' || arg === 'orders') {
       const lines = ['🧾 آخرین سفارش‌ها', ''];
@@ -237,6 +291,15 @@ export default async function (payload) {
   }
   if (commands[command]) return send(await views[commands[command]]());
 
+  if (!command.startsWith('/') && !action && await getTicketWaiting(user.id)) {
+    const waiting = await getTicketWaiting(user.id);
+    await clearTicketWaiting(user.id);
+    if (!await featureOn('tickets')) return send(supportView(lang));
+    const ticket = await createTicket(user, text, typeof waiting === 'string' ? waiting : null);
+    if (!ticket) return send({ text: lang==='fa'?'❌ ثبت تیکت انجام نشد. دوباره تلاش کن.':'❌ Could not create the ticket. Try again.' });
+    try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🎫 تیکت جدید ${ticket.id}\n👤 ${user.username?'@'+user.username:user.id} (${user.id})${ticket.orderId?`\n🧾 سفارش: ${ticket.orderId}`:''}\n${ticket.text}` }); } catch {}
+    return send({ text: lang==='fa'?`✅ تیکتت ثبت شد: ${ticket.id}`:`✅ Ticket created: ${ticket.id}`, reply_markup: mainMenu(lang) });
+  }
   if (!command.startsWith('/') && !action && await getTopupWaiting(user.id)) {
     const amount = parseAmount(text);
     if (!amount) return send({ text: lang==='fa'
@@ -286,7 +349,13 @@ export default async function (payload) {
     }
   }
   if (command === '/start' || command === '/menu') {
-    if (command === '/start') await recordStart(user, parseReferrer(text));
+    if (command === '/start') {
+      const { referrerId, productId } = parseStartParam(text);
+      await recordStart(user, referrerId);
+      if (productId && shopProduct(productId))
+        return send(await shopProductView(shopProduct(productId), lang, await getBotUsername()));
+      if (!await onboardingSeen(user.id)) { await markOnboarded(user.id); return send(onboardingView(lang, user.first_name ?? '')); }
+    }
     return menu();
   }
   if (payload.chat.type === 'private') {

@@ -37,8 +37,12 @@ const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { st
 const num = (v, digits = 2) => Number(v).toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: Math.min(digits, 2) });
 
 async function getJson(url) {
-  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000));
-  const res = await Promise.race([fetch(url, { headers: { accept: 'application/json' } }), timeout]);
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 12000));
+  const res = await Promise.race([fetch(url, { headers: {
+    accept: 'application/json',
+    'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+    referer: 'https://www.tgju.org/',
+  } }), timeout]);
   if (res && res.ok === false) throw new Error(`http ${res.status}`);
   return res.json();
 }
@@ -47,18 +51,18 @@ const plausible = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 async function cached(key, load, force) {
   if (!force) {
     try {
-      const hit = await kv.get(`rates:v2:${key}`);
+      const hit = await kv.get(`rates:v3:${key}`);
       if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
     } catch { /* kv unavailable */ }
   }
   let data;
   try { data = await load(force); } catch (e) {
-    try { const hit = await kv.get(`rates:v2:${key}`); if (hit?.data) return { ...hit.data, _stale: true, _at: hit.at }; } catch { /* no stale */ }
+    try { const hit = await kv.get(`rates:v3:${key}`); if (hit?.data) return { ...hit.data, _stale: true, _at: hit.at }; } catch { /* no stale */ }
     throw e;
   }
   data = { ...data, _at: Date.now() };
-  try { await kv.set(`rates:v2:${key}`, { at: Date.now(), data }, { ttl: 3600 }); } catch {
-    try { await kv.set(`rates:v2:${key}`, { at: Date.now(), data }); } catch { /* ignore */ }
+  try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }, { ttl: 3600 }); } catch {
+    try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }); } catch { /* ignore */ }
   }
   return data;
 }
@@ -98,10 +102,26 @@ async function loadTgju() {
 }
 const tgju = (force) => cached('tgju', loadTgju, force);
 
+// Fallback when TGJU blocks the serverless egress IP: Wallex public API,
+// USDT/TMN last price tracks free-market USD closely. No key needed.
+async function loadWallex() {
+  const j = await getJson('https://api.wallex.ir/v1/markets');
+  const st = j?.result?.symbols?.USDTTMN?.stats;
+  const usd = Number(st?.lastPrice);
+  if (!plausible(usd, 10000, 5000000)) throw new Error('implausible wallex usdt');
+  return { toman: { USD: usd }, changes: { USD: Number(st['24h_ch']) || null },
+    gram18: null, gram24: null, sekee: null, ons: null,
+    date: new Date().toISOString(), source: 'wallex.ir (تتر، نزدیک دلار آزاد)' };
+}
+const wallex = (force) => cached('wallex', loadWallex, force);
+async function freeMarket(force) {
+  try { return await tgju(force); } catch { return wallex(force); }
+}
+
 const LOADERS = {
   // ارز: USD base from open.er-api.com (attribution required by its terms).
   currency: async (force = false) => {
-    try { return { free: await tgju(force) }; } catch { /* fallback below */ }
+    try { return { free: await freeMarket(force) }; } catch { /* fallback below */ }
     const j = await getJson('https://open.er-api.com/v6/latest/USD');
     const r = j?.rates ?? {};
     if (!plausible(r.EUR, 0.1, 10) || !plausible(r.IRR, 1000, 10000000)) throw new Error('implausible rates');
@@ -109,7 +129,7 @@ const LOADERS = {
   },
   // طلا: spot per troy ounce from gold-api.com, plus IRR for toman grams.
   gold: async (force = false) => {
-    try { const f = await tgju(force); if (f.gram18) return { free: f }; } catch { /* fallback below */ }
+    try { const f = await freeMarket(force); if (f.gram18) return { free: f }; } catch { /* fallback below */ }
     const [xau, xag, xpt] = await Promise.all([
       getJson('https://api.gold-api.com/price/XAU'),
       getJson('https://api.gold-api.com/price/XAG').catch(() => null),
@@ -117,7 +137,7 @@ const LOADERS = {
     ]);
     if (!plausible(xau?.price, 100, 100000)) throw new Error('implausible gold price');
     let irr = null;
-    try { irr = (await cached('currency', LOADERS.currency, force))?.rates?.IRR ?? null; } catch { /* optional */ }
+    try { const u = await getUsdToman(); irr = u ? u * 10 : null; } catch { /* optional */ }
     return { xau: xau.price, xag: xag?.price ?? null, xpt: xpt?.price ?? null, irr, date: xau.updatedAt ?? null };
   },
   // کریپتو: CoinGecko simple price with 24h change.
@@ -144,7 +164,7 @@ const LOADERS = {
 };
 
 export async function getUsdToman() {
-  try { const f=await tgju(false); if (f?.toman?.USD) return f.toman.USD; } catch { /* fallback */ }
+  try { const f=await freeMarket(false); if (f?.toman?.USD) return f.toman.USD; } catch { /* fallback */ }
   try { const d=await cached('currency', LOADERS.currency, false); return d?.free?.toman?.USD ?? (d?.rates?.IRR ? d.rates.IRR/10 : null); } catch { return null; }
 }
 export const RATE_CATEGORIES = ['currency', 'gold', 'crypto', 'forex'];
@@ -172,7 +192,7 @@ function format(cat, data, lang) {
     lines.push(x.currency, '');
     for (const code of ['USD','EUR','GBP','AED','TRY']) if (f.toman[code]) lines.push(`${flags[code]} ${code}: ${num(f.toman[code], 0)} ${x.toman}${chg(f.changes?.[code])}`);
     if (f.date) lines.push('', `${x.updated}: ${f.date}`);
-    lines.push(`${x.source}: tgju.org`);
+    lines.push(`${x.source}: ${f.source ?? 'tgju.org'}`);
   } else if (cat === 'currency') {
     const r = data.rates;
     lines.push(x.currency, '');
@@ -196,7 +216,7 @@ function format(cat, data, lang) {
     if (f.sekee) lines.push(`🪙 ${lang === 'fa' ? 'سکه امامی' : 'Emami coin'}: ${num(f.sekee, 0)} ${x.toman}${chg(f.sekeeChange)}`);
     if (f.ons) lines.push(`🌍 ${x.goldName}: $${num(f.ons)} ${x.perOz}${chg(f.onsChange)}`);
     if (f.date) lines.push('', `${x.updated}: ${f.date}`);
-    lines.push(`${x.source}: tgju.org`);
+    lines.push(`${x.source}: ${f.source ?? 'tgju.org'}`);
   } else if (cat === 'gold') {
     const gram24Usd = data.xau / TROY_OZ_GRAMS;
     lines.push(x.gold, '');
@@ -252,7 +272,7 @@ export async function rateCategoryView(cat, lang = 'fa', force = false) {
 
 export async function currentPrices() {
   const out = { USD: null, GOLD18: null, BTC: null, ETH: null, TON: null };
-  try { const f = await tgju(false); out.USD = f?.toman?.USD ?? null; out.GOLD18 = f?.gram18 ?? null; } catch { /* optional */ }
+  try { const f = await freeMarket(false); out.USD = f?.toman?.USD ?? null; out.GOLD18 = f?.gram18 ?? null; } catch { /* optional */ }
   try { const c = await cached('crypto', LOADERS.crypto, false);
     out.BTC = c?.bitcoin?.usd ?? null; out.ETH = c?.ethereum?.usd ?? null; out.TON = c?.['the-open-network']?.usd ?? null; } catch { /* optional */ }
   return out;

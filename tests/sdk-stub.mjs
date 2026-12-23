@@ -13,6 +13,7 @@ export const __test = {
     this.fetchHandler = null;
     this.fetchCalls = [];
     this.apiCalls = [];
+    this.dbRows = [];
   },
 };
 const clone = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
@@ -39,9 +40,17 @@ const record = (name) => async (payload) => {
   return { ok: true };
 };
 export const api = new Proxy({}, { get: (_, name) => record(String(name)) });
-export const db = {
-  prepare() { throw new Error('db not stubbed'); },
-};
+// Minimal chainable DB stub: referral lookups return no row in tests
+// unless a test seeds __test.dbRows (array of user rows).
+__test.dbRows = [];
+const chain = () => { const c = { from: () => c, where: () => c, values: () => c,
+  get: async () => __test.dbRows[0] ?? null, all: async () => __test.dbRows, run: async () => ({}) }; return c; };
+export const db = { select: chain, insert: chain, prepare() { throw new Error('db not stubbed'); },
+  $count: async () => __test.dbRows.length };
+export const eq = (a, b) => ({ a, b });
+export const table = (name, cols) => ({ name, ...cols });
+const col = () => { const c = { primaryKey: () => c, notNull: () => c, unique: () => c, default: () => c }; return c; };
+export const integer = col; export const text = col; export const sql = () => ({});
 export class EndpointError extends Error {
   constructor(message, options = {}) {
     super(message);

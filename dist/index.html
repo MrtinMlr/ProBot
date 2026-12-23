@@ -283,6 +283,7 @@ h3.sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+.chart{display:flex;align-items:flex-end;gap:6px;height:110px;padding-top:10px}.chart .bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:10px;color:var(--muted)}.chart .bar i{display:block;width:100%;border-radius:8px 8px 3px 3px;background:linear-gradient(180deg,#38bdf8,#6366f1);min-height:3px}.badgechip{display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(245,158,11,.16);font-size:11px;font-weight:800}
 </style>
 </head>
 <body>
@@ -389,11 +390,13 @@ function productCard(p){
   return `<div class="card pcard">
   <div class="ptop">${plogo(p)}<button class="fav ${p.favorite?'on':''}" aria-label="علاقه‌مندی" onclick="toggleFav('${p.id}',this)">${icon('heart')}</button></div>
   <h3>${esc(p.nameFa)}</h3>
-  <div class="pmeta"><span class="dur">${p.duration==='year'?'اشتراک یک‌ساله':'اشتراک یک‌ماهه'}</span>${p.sold?`<span class="sold">${icon('flame')} ${fmt(p.sold)} فروش موفق</span>`:''}</div>
+  <div class="pmeta"><span class="dur">${p.duration==='year'?'اشتراک یک‌ساله':p.durationMonths===3?'اشتراک سه‌ماهه':p.durationMonths===6?'اشتراک شش‌ماهه':'اشتراک یک‌ماهه'}</span>${(p.badges||[]).map(b=>`<span class="badgechip">${b==='popular'?'🔥 پرفروش':'🆕 جدید'}</span>`).join('')}${p.sold?`<span class="sold">${icon('flame')} ${fmt(p.sold)} فروش موفق</span>`:''}</div>
+  <div class="muted">فعال‌سازی تا ${fmt(p.slaHours||24)} ساعت · ضمانت فعال‌سازی${p.rating&&p.rating.count?` · ⭐ ${p.rating.average}/5 (${fmt(p.rating.count)} رأی)`:''}</div>
   <div class="price">${p.available?fmt(p.priceToman)+' <span class="cur">تومان</span>':'ناموجود'}</div>
   <div class="usd">$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)} استارز<br>قیمت نهایی با کارمزد فعال‌سازی</div>
   <div class="row"><button class="act" ${p.available?'':'disabled'} onclick="openBuy('${p.id}')">خرید</button>
-  <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div></div>`;
+  <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div>
+  <div class="row">${[1,2,3,4,5].map(n=>`<button class="ghost" onclick="rateProduct('${p.id}',${n})">${n}⭐</button>`).join('')}</div></div>`;
 }
 function viewShop(){
   const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},...S.categories];
@@ -588,7 +591,8 @@ function orderCard(o,admin=false){
 function viewOrders(){
   if(S.profile.ordersError) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سفارش‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   const o=S.profile.orders;
-  return o.length?`<div class="list">${o.map(x=>orderCard(x)).join('')}</div>`
+  const shown=o.slice(0,window._ordersShown||5);
+  return o.length?`<div class="list">${shown.map(x=>orderCard(x)).join('')}</div>${o.length>shown.length?`<div class="row"><button class="ghost" onclick="window._ordersShown=(window._ordersShown||5)+5;render()">نمایش بیشتر (${fmt(o.length-shown.length)} سفارش دیگر)</button></div>`:''}`
     :'<div class="empty"><span class="big">'+icon('receipt')+'</span>هنوز سفارشی ثبت نشده.</div>';
 }
 function viewRates(){
@@ -624,6 +628,12 @@ function viewProfile(){
   <p class="muted">${l.bonusPercent?`تخفیف ${fmt(l.bonusPercent)}٪ روی همه خریدها به‌صورت خودکار اعمال می‌شه.`:'با خرید بیشتر، تخفیف خودکار روی سفارش‌ها می‌گیری.'}
   ${l.next?`<br>تا سطح ${esc(l.next.fa)}: ${fmt(l.toNext)} تومان خرید دیگر (${fmt(l.next.bonusPercent)}٪ تخفیف)`:'<br>بالاترین سطح رو داری'}</p>
   <div class="progress"><i style="width:${pct}%"></i></div></div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">📊 خرج ماهانه</h3>${barChart((p.spendChart||[]).map(x=>({label:x.month.slice(5),value:x.totalToman})))}</div>
+  ${(p.renewals||[]).length?`<div class="card" style="margin-top:12px"><h3 style="margin-top:0">🔁 نزدیک انقضا</h3>${p.renewals.map(x=>`<div class="kv"><span>${esc(x.nameFa)}</span><b>${x.daysLeft<=0?'منقضی شده':fmt(x.daysLeft)+' روز مانده'}</b></div>`).join('')}</div>`:''}
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎫 تیکت پشتیبانی</h3>
+  ${(p.tickets||[]).slice(0,5).map(x=>`<div class="kv"><span>${esc(x.id)} · ${x.status==='open'?'باز':'بسته'}</span><b>${esc(x.text.slice(0,60))}</b></div>${(x.replies||[]).slice(-1).map(r=>`<p class="muted">💬 ${esc(r.text)}</p>`).join('')}`).join('')||'<p class="muted">تیکتی نداری.</p>'}
+  <textarea id="ticketText" rows="2" placeholder="مشکلت رو بنویس…"></textarea>
+  <div class="row"><button class="act" onclick="sendTicket()">ثبت تیکت</button><button class="ghost" onclick="showTerms()">قوانین و درباره</button></div></div>
   <p class="muted">پشتیبانی: @${esc(p.support)} · رمز اکانتت رو هیچ‌وقت اینجا نفرست.</p>
   ${p.isAdmin?'<div class="row"><button class="act" onclick="go(\'admin\')">'+icon('sliders')+' پنل ادمین</button></div>':''}
   <h3 class="sec"><span class="sec-ic">${icon('wallet')}</span>کیف پول</h3>${viewWallet()}`;
@@ -640,6 +650,17 @@ function viewAdmin(){
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0;display:flex;align-items:center;gap:8px">${icon('mega')} پیام همگانی</h3>
   <textarea id="bc" rows="3" placeholder="متن پیام برای همه کاربران شناخته‌شده…"></textarea>
   <div class="row"><button class="act" onclick="adminBroadcast()">ارسال به همه</button></div></div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">📊 درآمد ۱۴ روز اخیر</h3>${barChart((adminData.revenueChart||[]).map(x=>({label:x.date.slice(8),value:x.revenueToman})))}</div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🚩 قابلیت‌ها</h3>
+  ${Object.entries(adminData.flags||{}).map(([k,v])=>`<div class="kv"><span>${esc(k)}</span><button class="ghost" onclick="adminFlag('${k}',${v?'false':'true'})">${v?'🟢 روشن':'🔴 خاموش'}</button></div>`).join('')}</div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎫 تیکت‌ها</h3>
+  ${(adminData.tickets||[]).slice(0,10).map(x=>`<div class="kv"><span>${esc(x.id)} · کاربر ${x.userId} · ${x.status}</span></div><p class="muted">${esc(x.text)}</p><div class="row"><button class="ghost" onclick="adminTicketReply('${x.id}')">پاسخ</button><button class="danger" onclick="adminTicketClose('${x.id}')">بستن</button></div>`).join('')||'<p class="muted">تیکتی نیست.</p>'}</div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">⛔ لیست سیاه / یادداشت کاربر</h3>
+  <div class="row"><input id="admUid" inputmode="numeric" placeholder="شناسه کاربر"><input id="admNote" placeholder="یادداشت / دلیل"></div>
+  <div class="row"><button class="ghost" onclick="adminNote()">ثبت یادداشت</button><button class="danger" onclick="adminBlacklist(true)">لیست سیاه</button><button class="ghost" onclick="adminBlacklist(false)">خروج از لیست</button></div>
+  ${(adminData.blacklist||[]).map(x=>`<div class="kv"><span>${x.userId}</span><b>${esc(x.reason||'')}</b></div>`).join('')}</div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🧾 لاگ اقدامات</h3>
+  ${(adminData.audit||[]).slice(0,15).map(x=>`<div class="kv"><span>${esc(x.action)}</span><b>${new Date(x.at).toLocaleString('fa-IR')}</b></div>`).join('')||'<p class="muted">لاگی نیست.</p>'}</div>
   <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>آخرین سفارش‌ها</h3>
   <div class="list">${adminData.orders.map(o=>orderCard(o,true)).join('')||'<div class="empty">سفارشی نیست.</div>'}</div>`;
 }
@@ -668,6 +689,39 @@ async function doBroadcast(){ await guard(async()=>{
   const r=await call('admin:broadcast',{text:window._bcText}); closeSheet();
   toast(`ارسال شد: ${r.sent} از ${r.total}`); }); }
 
+function barChart(data){
+  const max=Math.max(1,...data.map(x=>x.value||0));
+  return `<div class="chart">${data.map(x=>`<div class="bar" title="${fmt(x.value||0)} تومان"><i style="height:${Math.max(3,Math.round((x.value||0)/max*80))}px"></i><span>${esc(x.label)}</span></div>`).join('')}</div>`;
+}
+async function rateProduct(id,stars){ await guard(async()=>{
+  const r=await call('review:submit',{productId:id,stars});
+  toast(`امتیاز ثبت شد ⭐ میانگین: ${r.rating.average}/5`); await refresh(); }); }
+async function sendTicket(){ await guard(async()=>{
+  const text=$('#ticketText').value.trim(); if(!text) return toast('متن تیکت خالیه.');
+  const r=await call('ticket:create',{text}); S.profile.tickets=r.tickets;
+  toast('تیکت ثبت شد ✅ '+r.ticket.id); render(); }); }
+async function showTerms(){ const r=await call('terms');
+  openSheet(`<h3>قوانین و درباره پروبات</h3><p class="muted">${esc(r.termsFa)}</p><p class="muted">${esc(r.aboutFa)}</p><div class="row"><button class="ghost" onclick="closeSheet()">بستن</button></div>`); }
+async function adminFlag(name,on){ await guard(async()=>{
+  const r=await call('admin:flag',{name,on}); adminData.flags=r.flags; toast('ثبت شد ✅'); render(); }); }
+async function adminNote(){ await guard(async()=>{
+  const uid=Number($('#admUid').value), text=$('#admNote').value.trim();
+  if(!uid||!text) return toast('شناسه و متن لازمه.');
+  await call('admin:note',{userId:uid,text}); toast('یادداشت ثبت شد ✅'); }); }
+async function adminBlacklist(on){ await guard(async()=>{
+  const uid=Number($('#admUid').value); if(!uid) return toast('شناسه کاربر لازمه.');
+  const r=await call('admin:blacklist',{userId:uid,on,reason:$('#admNote').value.trim()});
+  adminData.blacklist=r.blacklist; toast(on?'در لیست سیاه قرار گرفت':'از لیست سیاه خارج شد'); render(); }); }
+function adminTicketReply(id){
+  openSheet(`<h3>پاسخ به تیکت ${esc(id)}</h3><textarea id="ticketReply" rows="3" placeholder="متن پاسخ…"></textarea>
+  <div class="row"><button class="act" onclick="doTicketReply('${id}')">ارسال پاسخ</button><button class="ghost" onclick="closeSheet()">انصراف</button></div>`); }
+async function doTicketReply(id){ await guard(async()=>{
+  const text=$('#ticketReply').value.trim(); if(!text) return toast('متن پاسخ خالیه.');
+  const r=await call('admin:ticket-reply',{ticketId:id,text}); adminData.tickets=r.tickets;
+  closeSheet(); toast('پاسخ ارسال شد ✅'); render(); }); }
+async function adminTicketClose(id){ await guard(async()=>{
+  const r=await call('admin:ticket-close',{ticketId:id}); adminData.tickets=r.tickets;
+  toast('تیکت بسته شد'); render(); }); }
 function render(){
   if(!S) return;
   const views={home:viewHome,shop:viewShop,cart:viewCart,services:viewServices,profile:viewProfile,admin:viewAdmin};

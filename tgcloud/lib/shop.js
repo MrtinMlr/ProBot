@@ -108,12 +108,21 @@ export const aiSubcategory = (id) => AI_HUB_SUBCATEGORIES.find(c=>c.id===id) ?? 
 //   details: [{labelFa,labelEn,valueFa,valueEn}] }
 // Official US list prices checked 2026-12-23 (see report). Reference only:
 // Activation service (we pay in USD for the client). Toman = USD x live rate.
+const POPULAR_SET = new Set(['chatgpt-plus','claude-pro','tg-premium-12m','google-ai-pro','spotify-individual','netflix-standard','youtube-individual','midjourney-basic','canva-pro','perplexity-pro','cursor-plus','discord-nitro','grok-plus','capcut-pro']);
+const NEW_SET = new Set(['tg-premium-3m','tg-premium-6m','tg-premium-12m','midjourney-basic','perplexity-pro','cursor-plus','linkedin-career']);
+export const durationMonthsOf = (nameEn) => /12 months|1 year/i.test(nameEn) ? 12 : /6 months/i.test(nameEn) ? 6 : /3 months/i.test(nameEn) ? 3 : 1;
 const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => ({
   id, category, ...(subcategory ? { subcategory } : {}), nameEn, nameFa, priceUsd, sold: 0, available: true,
+  durationMonths: durationMonthsOf(nameEn), slaHours: 24,
+  badges: [...(POPULAR_SET.has(id) ? ['popular'] : []), ...(NEW_SET.has(id) ? ['new'] : [])],
   descriptionEn: 'Subscription activation service: you pay us, and we activate this official plan for you with USD payment. Final price includes our 20% service fee on top of the official US list price.',
   descriptionFa: 'خدمت فعال‌سازی اشتراک: شما به ما پرداخت می‌کنید و ما این پلن رسمی را با پرداخت دلاری برایتان فعال می‌کنیم. قیمت نهایی شامل ۲۰٪ کارمزد خدمت ما روی قیمت رسمی لیست آمریکاست.',
-  warrantyEn: 'Not applicable yet', warrantyFa: 'فعلاً ندارد',
-  formatEn: 'Activation on your account', formatFa: 'فعال‌سازی روی اکانت شما', details: [],
+  warrantyEn: 'Activation guarantee: if we cannot activate it, you get a full refund to your wallet (or Stars back).', warrantyFa: 'ضمانت فعال‌سازی: اگه نتونیم فعالش کنیم، مبلغ کامل به کیف پولت برمی‌گرده (یا استارز برگشت داده می‌شه).',
+  formatEn: 'Activation on your account', formatFa: 'فعال‌سازی روی اکانت شما',
+  details: [
+    { labelFa: 'زمان فعال‌سازی', labelEn: 'Activation time', valueFa: 'معمولاً تا ۲۴ ساعت بعد از پرداخت', valueEn: 'Usually within 24h after payment' },
+    { labelFa: 'نیاز به رمز عبور', labelEn: 'Password needed', valueFa: 'نه؛ رمزت رو هیچ‌وقت نفرست', valueEn: 'No; never send your password' },
+  ],
 });
 export const SHOP_PRODUCTS = [
   officialPlan("chatgpt-plus", "chatgpt", null, "ChatGPT Plus — 1 month", "چت‌جی‌پی‌تی پلاس — یک ماه", 20),

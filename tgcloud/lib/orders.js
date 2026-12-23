@@ -63,9 +63,9 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     productSnapshot: {
       id: product.id, category: product.category, subcategory: product.subcategory ?? null,
       nameFa: product.nameFa, nameEn: product.nameEn,
-      listPriceUsd: product.priceUsd, available: product.available === true,
+      listPriceUsd: product.priceUsd, available: product.available === true, durationMonths: product.durationMonths ?? null, slaHours: product.slaHours ?? null, badges: product.badges ?? [],
     },
-    serviceMargin: SERVICE_MARGIN,
+    serviceMargin: SERVICE_MARGIN, durationMonths: product.durationMonths ?? null,
     usdTomanRate: usdTomanRate ?? null,
     priceUsd,
     priceToman: usdTomanRate ? roundToman(priceUsd * usdTomanRate) : null,

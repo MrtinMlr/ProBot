@@ -7,6 +7,11 @@ import { users } from '../schema.js';
 // return null/0 instead of throwing into a handler.
 
 // "/start ref_12345" -> 12345, anything else -> null
+export function parseStartParam(text) {
+  const param = (text ?? '').trim().split(/\s+/)[1] ?? '';
+  const prod = /^prod_([a-z0-9_-]+)$/.exec(param);
+  return { referrerId: parseReferrer(text), productId: prod ? prod[1] : null };
+}
 export function parseReferrer(text) {
   const param = (text ?? '').trim().split(/\s+/)[1] ?? '';
   const match = /^ref_(\d+)$/.exec(param);
@@ -61,5 +66,11 @@ export async function joinDate(userId) {
     if (!row?.createdAt) return null;
     const v = row.createdAt;
     return v instanceof Date ? v.getTime() : Number(v) > 1e12 ? Number(v) : Number(v) * 1000;
+  } catch { return null; }
+}
+export async function getReferrer(userId) {
+  try {
+    const row = await db.select().from(users).where(eq(users.tgId, userId)).get();
+    return row && Number(row.tgId) === Number(userId) ? (row.referredBy ?? null) : null;
   } catch { return null; }
 }

@@ -165,6 +165,19 @@ export async function refundWallet(uid, amountToman, ref = null) {
   return w.balance;
 }
 
+// Generic idempotent credit (cashback / referral reward). Ref is required
+// so a retry can never credit twice; locked wallets still receive rewards.
+export async function creditWallet(uid, amountToman, ref, type = 'credit') {
+  if (!Number.isInteger(amountToman) || amountToman <= 0 || !ref) return null;
+  const w = await getWallet(uid);
+  if (w.error) return null;
+  if ((w.ledger ?? []).some((x) => x.type === type && x.ref === ref)) return w.balance;
+  w.balance += amountToman;
+  addLedger(w, type, amountToman, ref);
+  try { await saveWallet(uid, w); } catch { return null; }
+  return w.balance;
+}
+
 // Custom-amount entry state (next message is the amount).
 const waitKey = (uid) => `topup-wait:${uid}`;
 export async function setTopupWaiting(uid) { try { await kv.set(waitKey(uid), 1, { ttl: 600 }); } catch { try { await kv.set(waitKey(uid), 1); } catch {} } }

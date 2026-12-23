@@ -2,7 +2,9 @@ import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL } from './config.js';
 import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, shopProducts, finalPriceUsd, roundToman, isProductAvailable } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman } from './rates.js';
-import { loyaltyFor } from './extras.js';
+import { loyaltyFor, getFavorites } from './extras.js';
+import { paginate, productReviews, renewalReminders } from './features.js';
+import { shopProduct } from './shop.js';
 
 // Main menu + profile layout inspired by common shop bots: two-column
 // green (success) buttons, profile with balance/spent/orders and a green
@@ -141,7 +143,7 @@ export function profileView(user, lang = 'fa', stats = {}) {
         [cb(s.pLanguage, 'settings'), cb(s.pTopups, 'topups')],
         [cb(s.pPromo, 'promo'), cb(s.pPreorder, 'preorder')],
         [cb(s.pInvite, 'invite'), cb(s.pApiKey, 'apikey')],
-        [cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger'), cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart')],
+        [cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger'), cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart')],[cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites'),cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket')],[cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals'),cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
     },
@@ -226,7 +228,8 @@ export function topupInstructionsView(topup, method, lang = 'fa') {
     [cb(s.pTopups, 'topups'), cb(s.menuBtn, 'menu', 'success')],
   ] } };
 }
-export function purchasesView(orders = [], lang = 'fa', error = false) {
+export function purchasesView(allOrders = [], lang = 'fa', error = false, page = 0) {
+  const pg = paginate(allOrders, page, 5); const orders = pg.items;
   const s = t(lang), fa = lang === 'fa';
   if (error) return simpleView(s.purchasesTitle, fa ? '⚠️ سفارش‌ها موقتاً قابل خواندن نیستن؛ کمی بعد دوباره تلاش کن.' : '⚠️ Orders are temporarily unreadable; please try again shortly.', lang);
   if (!orders.length) return simpleView(s.purchasesTitle, s.purchasesEmpty, lang);
@@ -236,7 +239,8 @@ export function purchasesView(orders = [], lang = 'fa', error = false) {
       `⭐ ${fa ? 'قیمت' : 'Price'}: $${money(o.priceUsd)}${o.priceToman ? ` · ${money(roundToman(o.priceToman), 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
       `⭐ ${s.orderStatus}: ${statusLabel(orderFulfillmentStatus(o), lang)}`, '');
   }
-  const rows = orders.slice(0, 10).map((o) => [cb(`🔎 ${o.id}`, `track:${o.id}`, 'primary')]);
+  const rows = orders.map((o) => [cb(`🔎 ${o.id}`, `track:${o.id}`, 'primary')]);
+  if (pg.totalPages > 1) rows.push([...(pg.hasPrev ? [cb(fa?'⬅️ قبلی':'⬅️ Prev', `purchases:${pg.page-1}`)] : []), cb(`${pg.page+1}/${pg.totalPages}`, 'noop'), ...(pg.hasNext ? [cb(fa?'بعدی ➡️':'Next ➡️', `purchases:${pg.page+1}`)] : [])]);
   rows.push([cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]);
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
 }
@@ -260,7 +264,7 @@ export function infoView(lang = 'fa') {
       inline_keyboard: [
         [cb(s.channels, 'channels'), cb(s.help, 'help')],
         [cb(s.settings, 'settings'), cb(s.support, 'support')],
-        [cb(lang==='fa'?'❓ پرسش‌های متداول':'❓ FAQ', 'faq', 'primary')],
+        [cb(lang==='fa'?'❓ پرسش‌های متداول':'❓ FAQ', 'faq', 'primary')],[cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms'),cb(lang==='fa'?'ℹ️ درباره پروبات':'ℹ️ About','about')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
     },
@@ -324,11 +328,14 @@ export async function shopProductListView(title,products,lang='fa',back='shop',r
  rows.push([cb(lang==='fa'?'⬅️ بازگشت':'⬅️ Back',back),cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop')]);
  return {text:title,reply_markup:{inline_keyboard:rows}};
 }
-export async function shopProductView(p,lang='fa'){
- const fa=lang==='fa', rate=await getUsdToman(), sold=(await soldCounts())[p.id] ?? 0;
- const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: $${money(finalPriceUsd(p))}${rate?` · ${money(roundToman(finalPriceUsd(p)*rate),0)} ${fa?'تومان':'Toman'}`:''}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you'}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${sold}`,`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
+export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=false){
+ const fa=lang==='fa', rate=await getUsdToman(), sold=(await soldCounts())[p.id] ?? 0, rev=await productReviews(p.id).catch(()=>({count:0,average:null})); const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
+ const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: $${money(finalPriceUsd(p))}${rate?` · ${money(roundToman(finalPriceUsd(p)*rate),0)} ${fa?'تومان':'Toman'}`:''}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you'}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${sold}`,`⭐ ${fa?'زمان فعال‌سازی':'Activation SLA'}: ${fa?`تا ${p.slaHours??24} ساعت`:`within ${p.slaHours??24}h`}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(rev.count?[`⭐ ${fa?'امتیاز کاربران':'User rating'}: ${rev.average}/5 (${rev.count})`]:[]),`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
  for(const d of p.details??[]) lines.push('',`⭐ ${fa?d.labelFa:d.labelEn}: ${fa?d.valueFa:d.valueEn}`);
- const actionRows=isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)]]:[[cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)]];
+ const shareLink=botUsername?`https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${botUsername}?start=prod_${p.id}`)}&text=${encodeURIComponent(fa?p.nameFa:p.nameEn)}`:null;
+ const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)]]:[[cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)]]),
+ [cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`),...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[])],
+ [cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
  return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,[cb(t(lang).shopRefresh,`shop:refresh:product:${p.id}`)],[cb(fa?'⬅️ بازگشت':'⬅️ Back',p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`),cb(fa?'🛍 کاتالوگ':'🛍 Catalog','shop')]]}};
 }
 export async function orderConfirmView(p, lang = 'fa') {
@@ -644,7 +651,7 @@ export function watchTargetPromptView(asset, lang = 'fa') {
 }
 export function ledgerView(ledger = [], balance = 0, lang = 'fa') {
   const fa = lang === 'fa';
-  const typeLabel = { topup: fa ? '➕ شارژ' : '➕ Top-up', purchase: fa ? '🛒 خرید' : '🛒 Purchase', refund: fa ? '↩️ بازپرداخت' : '↩️ Refund' };
+  const typeLabel = { cashback: fa ? '🎁 کش‌بک' : '🎁 Cashback', referral: fa ? '🎁 پاداش معرفی' : '🎁 Referral reward', credit: fa ? '➕ اعتبار' : '➕ Credit', topup: fa ? '➕ شارژ' : '➕ Top-up', purchase: fa ? '🛒 خرید' : '🛒 Purchase', refund: fa ? '↩️ بازپرداخت' : '↩️ Refund' };
   const lines = [fa ? '📒 گردش حساب کیف پول' : '📒 Wallet ledger', '',
     `👛 ${fa ? 'موجودی' : 'Balance'}: ${balText(balance, lang)}`, ''];
   if (!ledger.length) lines.push(fa ? 'هنوز تراکنشی ثبت نشده.' : 'No transactions yet.');
@@ -655,4 +662,68 @@ export function maintenanceView(lang = 'fa') {
   const fa = lang === 'fa';
   return { text: fa ? '🛠️ پروبات موقتاً در حال تعمیر و به‌روزرسانیه. کمی بعد برگرد.' : '🛠️ ProBot is temporarily under maintenance. Please come back shortly.',
     reply_markup: { inline_keyboard: [[{ text: t(lang).supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }]] } };
+}
+
+// ---- Round-5 views: onboarding / terms / about / favorites / tickets / renewals ----
+export function onboardingView(lang='fa', name='') {
+  const fa=lang==='fa';
+  return { text:[fa?`سلام ${name} 👋 به پروبات خوش اومدی!`:`Hi ${name} 👋 Welcome to ProBot!`,'',
+    fa?'۱) از کاتالوگ اشتراکت رو انتخاب کن.':'1) Pick a subscription in the catalog.',
+    fa?'۲) با کیف پول، استارز یا از طریق پشتیبانی پرداخت کن.':'2) Pay with wallet, Stars, or via support.',
+    fa?'۳) ما با پرداخت دلاری روی اکانت خودت فعالش می‌کنیم؛ رمزت رو هیچ‌وقت نفرست.':'3) We activate it on your account with USD payment; never send your password.',
+    fa?'🎁 با هر خرید فعال‌شده کش‌بک می‌گیری و با معرفی دوستات پاداش کیف پول.':'🎁 Activated orders earn cashback; inviting friends earns wallet rewards.'].join('\n'),
+    reply_markup:{inline_keyboard:[[cb(fa?'🛍 شروع خرید':'🛍 Start shopping','shop','success')],[cb(t(lang).menuBtn,'menu','success')]]}};
+}
+export function termsView(lang='fa') {
+  const fa=lang==='fa';
+  return { text:[fa?'📜 قوانین و شرایط':'📜 Terms','',
+    fa?'• پروبات خدمت فعال‌سازی اشتراک با پرداخت دلاری است؛ قیمت نهایی = قیمت رسمی + ۲۰٪ کارمزد، با نرخ دلار آزاد و رند به ۱۰۰ هزار تومان.':'• ProBot is a subscription activation service; final price = official price + 20% fee at the free-market USD rate, rounded to 100k Toman.',
+    fa?'• فعال‌سازی معمولاً تا ۲۴ ساعت بعد از پرداخت انجام می‌شود.':'• Activation usually completes within 24h of payment.',
+    fa?'• ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد، مبلغ کامل به کیف پول برمی‌گردد یا استارز برگشت داده می‌شود.':'• Activation guarantee: if activation is impossible, full refund to wallet or Stars back.',
+    fa?'• رمز عبور اکانتت را هرگز اینجا نفرست.':'• Never send your account password here.',
+    fa?'• کش‌بک و پاداش معرفی فقط اعتبار کیف پول داخل پروبات است و قابل برداشت نقدی نیست.':'• Cashback/referral rewards are in-bot wallet credit only, not cash-withdrawable.'].join('\n'),
+    reply_markup:{inline_keyboard:[[cb(fa?'ℹ️ درباره پروبات':'ℹ️ About','about')],[cb(t(lang).menuBtn,'menu','success')]]}};
+}
+export function aboutView(lang='fa') {
+  const fa=lang==='fa';
+  return { text:[fa?'ℹ️ درباره پروبات':'ℹ️ About ProBot','',
+    fa?'پروبات فروشگاه فعال‌سازی اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی است؛ شفافیت قیمت: قیمت رسمی دلاری + ۲۰٪ کارمزد خدمت، بدون موجودی و فروش اکانت آماده.':'ProBot activates digital subscriptions and AI tools; transparent pricing: official USD price + 20% service fee, no stock and no ready-made accounts.',
+    '',fa?`پشتیبانی: @${SUPPORT_USERNAME}`:`Support: @${SUPPORT_USERNAME}`].join('\n'),
+    reply_markup:{inline_keyboard:[[cb(fa?'📜 قوانین':'📜 Terms','terms'),{text:t(lang).supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],[cb(t(lang).menuBtn,'menu','success')]]}};
+}
+export async function favoritesView(uid, lang='fa') {
+  const fa=lang==='fa';
+  const ids=await getFavorites(uid);
+  const products=ids.map(id=>shopProduct(id)).filter(Boolean);
+  if(!products.length) return {text:fa?'❤️ هنوز علاقه‌مندی نداری. از صفحه هر محصول قلب رو بزن.':'❤️ No favorites yet. Tap the heart on any product page.',
+    reply_markup:{inline_keyboard:[[cb(fa?'🛍 کاتالوگ':'🛍 Catalog','shop','success')],[cb(t(lang).menuBtn,'menu','success')]]}};
+  return shopProductListView(fa?'❤️ علاقه‌مندی‌های من':'❤️ My favorites',products,lang,'profile','favorites');
+}
+export function ticketPromptView(lang='fa', orderId=null) {
+  const fa=lang==='fa';
+  return { text:fa?`🎫 مشکلت رو بنویس${orderId?` (سفارش ${orderId})`:''}؛ تیکت ثبت می‌شه و پشتیبانی جواب می‌ده:`:`🎫 Describe your issue${orderId?` (order ${orderId})`:''}; a ticket will be created:`,
+    reply_markup:{inline_keyboard:[[cb(fa?'❌ انصراف':'❌ Cancel','support','danger')]]}};
+}
+export function ticketsView(tickets=[], lang='fa') {
+  const fa=lang==='fa';
+  const lines=[fa?'🎫 تیکت‌های من':'🎫 My tickets',''];
+  if(!tickets.length) lines.push(fa?'هنوز تیکتی ثبت نکردی.':'No tickets yet.');
+  for(const x of tickets.slice(0,10)) lines.push(`🎫 ${x.id} · ${x.status==='open'?(fa?'🟢 باز':'🟢 Open'):(fa?'⚪ بسته':'⚪ Closed')}`,x.text.slice(0,120),...((x.replies??[]).slice(-1).map(r=>`💬 ${r.text.slice(0,200)}`)),'');
+  return {text:lines.join('\n').trim(),reply_markup:{inline_keyboard:[[cb(fa?'➕ تیکت جدید':'➕ New ticket','ticket:new','success')],[{text:t(lang).supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],[cb(t(lang).menuBtn,'menu','success')]]}};
+}
+export function renewalsView(orders=[], lang='fa') {
+  const fa=lang==='fa';
+  const due=renewalReminders(orders,30);
+  const lines=[fa?'🔁 یادآوری تمدید اشتراک‌ها':'🔁 Subscription renewals',''];
+  if(!due.length) lines.push(fa?'اشتراکی نزدیک انقضا (۳۰ روز آینده) نداری.':'No subscriptions expiring in the next 30 days.');
+  const rows=[];
+  for(const x of due){ lines.push(`⭐ ${fa?x.order.nameFa:x.order.nameEn}`,`📅 ${fa?'انقضا':'Expires'}: ${new Date(x.expiresAt).toISOString().slice(0,10)} (${x.daysLeft<=0?(fa?'منقضی شده':`expired`):fa?`${x.daysLeft} روز مانده`:`${x.daysLeft} days left`})`,'');
+    if(x.order.productId) rows.push([cb(fa?`🔁 تمدید ${x.order.nameFa}`:`🔁 Renew ${x.order.nameEn}`,`shop:order:${x.order.productId}`,'success')]); }
+  rows.push([cb(t(lang).purchases,'purchases'),cb(t(lang).menuBtn,'menu','success')]);
+  return {text:lines.join('\n').trim(),reply_markup:{inline_keyboard:rows}};
+}
+export function reviewPickView(product, lang='fa') {
+  const fa=lang==='fa';
+  return { text:fa?`⭐ به «${product.nameFa}» چند ستاره می‌دی؟ (فقط خریداران پرداخت‌کرده)`:`⭐ Rate "${product.nameEn}" (verified buyers only)`,
+    reply_markup:{inline_keyboard:[[1,2,3,4,5].map(n=>cb(`${n}⭐`,`review:${product.id}:${n}`)) ,[cb(fa?'⬅️ بازگشت':'⬅️ Back',`shop:product:${product.id}`)]]}};
 }

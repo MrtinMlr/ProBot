@@ -12,7 +12,10 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView } from '../tgcloud/lib/menu.js';
+import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, grantOrderRewards } from '../tgcloud/lib/features.js';
+import { creditWallet } from '../tgcloud/lib/wallet.js';
+import { parseStartParam } from '../tgcloud/lib/referral.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -279,6 +282,78 @@ await test('round4: extras cart/favorites error honesty', async () => {
   const fav = await toggleFavorite(73, 'claude-pro');
   assert.equal(fav.ok, false); assert.equal(fav.error, true);
   __test.failKvGet = false;
+});
+
+await test('round5: product warranty/SLA/badges/duration filled', async () => {
+  for (const p of SHOP_PRODUCTS) {
+    assert.ok(p.slaHours > 0 && p.durationMonths >= 1 && Array.isArray(p.badges));
+    assert.match(p.warrantyFa, /ضمانت فعال‌سازی/);
+    assert.ok(p.details.length >= 2);
+  }
+  assert.ok(shopProduct('chatgpt-plus').badges.includes('popular'));
+  assert.equal(shopProduct('tg-premium-12m').durationMonths, 12);
+  assert.deepEqual(parseStartParam('/start prod_claude-pro'), { referrerId: null, productId: 'claude-pro' });
+  assert.deepEqual(parseStartParam('/start ref_123'), { referrerId: 123, productId: null });
+});
+
+await test('round5: pagination, rate limit, flags, blacklist, notes, audit', async () => {
+  const pg = paginate([1,2,3,4,5,6,7], 1, 3);
+  assert.deepEqual(pg.items, [4,5,6]); assert.equal(pg.totalPages, 3); assert.equal(pg.hasNext, true);
+  assert.equal(paginate([1], 99, 5).page, 0);
+  assert.equal((await rateLimit(81, 'x', 2, 60000)).ok, true);
+  assert.equal((await rateLimit(81, 'x', 2, 60000)).ok, true);
+  assert.equal((await rateLimit(81, 'x', 2, 60000)).ok, false);
+  assert.equal(await featureOn('reviews'), true);
+  await setFeatureFlag('reviews', false);
+  assert.equal(await featureOn('reviews'), false);
+  assert.equal(await setFeatureFlag('nope', true), null);
+  await setBlacklisted(82, true, 'spam');
+  assert.equal(await isBlacklisted(82), true);
+  await setBlacklisted(82, false);
+  assert.equal(await isBlacklisted(82), false);
+  await addAdminNote(82, 'VIP customer', 1);
+  assert.equal((await listAdminNotes(82))[0].text, 'VIP customer');
+  await auditLog('test.action', 1, { uid: 82 });
+  assert.equal((await listAuditLog())[0].action, 'test.action');
+  const view = purchasesView(Array.from({length: 12}, (_, i) => ({ id: 'PB-'+i, nameFa: 'x', nameEn: 'x', priceUsd: 1, status: 'paid', createdAt: Date.now() })), 'fa', false, 1);
+  assert.match(view.text, /PB-5/); assert.doesNotMatch(view.text, /PB-0\n/);
+  assert.match(termsView('fa').text, /ضمانت فعال‌سازی/);
+});
+
+await test('round5: tickets and reviews', async () => {
+  const ticket = await createTicket({ id: 83, username: 'u' }, 'activation delayed', 'PB-1');
+  assert.ok(ticket.id.startsWith('TK-'));
+  assert.equal((await listUserTickets(83)).length, 1);
+  const replied = await updateTicket(ticket.id, { replies: [{ text: 'checking', by: 'admin', at: Date.now() }] });
+  assert.equal(replied.replies.length, 1);
+  assert.equal(await createTicket({ id: 83 }, '   '), null);
+  await addReview(83, 'claude-pro', 5);
+  const r = await addReview(84, 'claude-pro', 3);
+  assert.equal(r.count, 2); assert.equal(r.average, 4);
+  await addReview(83, 'claude-pro', 1); // same user replaces own rating
+  assert.equal((await productReviews('claude-pro')).count, 2);
+  assert.equal(await addReview(83, 'claude-pro', 9), null);
+});
+
+await test('round5: cashback + referral reward idempotent, renewal + spend chart', async () => {
+  __test.dbRows = [{ tgId: 85, referredBy: 86 }];
+  __test.store.set('wallet:85', { balance: 0, topups: [], ledger: [], locked: false });
+  __test.store.set('wallet:86', { balance: 0, topups: [], ledger: [], locked: false });
+  const order = { id: 'PB-CB1', userId: 85, status: 'paid', priceToman: 10000000, paidAt: Date.now(), activatedAt: Date.now(), nameEn: 'Claude Pro — 1 month', productId: 'claude-pro' };
+  const rewards = await grantOrderRewards(order);
+  assert.equal(rewards.cashback, 200000); // 2%
+  assert.equal(rewards.referralReward, 500000); // 5% capped
+  assert.equal((await getWallet(85)).balance, 200000);
+  assert.equal((await getWallet(86)).balance, 500000);
+  const again = await grantOrderRewards(order);
+  assert.equal((await getWallet(85)).balance, 200000, 'cashback must not double-credit');
+  assert.equal((await getWallet(86)).balance, 500000, 'referral reward must not double-credit');
+  assert.equal(await creditWallet(85, 1000, null, 'cashback'), null, 'ref required');
+  const due = renewalReminders([{ ...order, activatedAt: Date.now() - 25 * 86400000 }], 7);
+  assert.equal(due.length, 1); assert.ok(due[0].daysLeft <= 7);
+  const chart = monthlySpend([order], 6);
+  assert.equal(chart.length, 6);
+  assert.equal(chart[5].totalToman, 10000000);
 });
 
 console.log(`TESTS PASS (${passed})`);

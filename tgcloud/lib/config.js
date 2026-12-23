@@ -12,3 +12,10 @@ export const CHANNELS = [
 export const MAINTENANCE_MODE = false;
 export const MAINTENANCE_MESSAGE_FA = '🛠️ پروبات موقتاً در حال تعمیر و به‌روزرسانیه. کمی بعد برگرد.';
 export const MAINTENANCE_MESSAGE_EN = '🛠️ ProBot is temporarily under maintenance. Please come back shortly.';
+// Round-5 feature flags (admin can override via /flag or Mini App panel).
+export const FEATURE_FLAGS = { shop: true, cart: true, reviews: true, tickets: true, cashback: true, referralRewards: true, favorites: true, watchlist: true };
+// Cashback credited to wallet on activation; referral reward once per
+// referred user on their first activated order. Configurable, capped.
+export const CASHBACK_PERCENT = 2;
+export const REFERRAL_REWARD_PERCENT = 5;
+export const REFERRAL_REWARD_CAP_TOMAN = 500000;

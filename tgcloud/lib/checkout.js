@@ -2,6 +2,7 @@ import { createOrder, listOrders, updateOrder, getPromoApplied } from './orders.
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
 import { shopProduct, isProductAvailable, finalPriceUsd, roundToman } from './shop.js';
 import { loyaltyFor } from './extras.js';
+import { grantOrderRewards, auditLog } from './features.js';
 
 // Shared checkout/refund/activation logic for bot + Mini App.
 // KV has no transactions, so every multi-step money flow validates ALL
@@ -127,10 +128,14 @@ export async function activateOrder(api, userId, order) {
   if (order.status !== 'paid') return { ok: false, code: 'NOT_PAID', order };
   const updated = await updateOrder(userId, order.id, { activationStatus: 'activated', activatedAt: Date.now() });
   if (!updated || updated.activationStatus !== 'activated') return { ok: false, code: 'UPDATE_FAILED', order };
+  const rewards = await grantOrderRewards(updated).catch(() => ({ cashback: 0, referralReward: 0 }));
+  await auditLog('order.activate', userId, { orderId: order.id, cashback: rewards.cashback }).catch(() => {});
   try {
-    await api.sendMessage({ chat_id: userId, text: `✅ سفارشت فعال شد!\n🧾 ${order.id}\n🛍 ${order.nameFa}` });
+    await api.sendMessage({ chat_id: userId, text: `✅ سفارشت فعال شد!\n🧾 ${order.id}\n🛍 ${order.nameFa}${rewards.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}` });
+    if (rewards.referrerId && rewards.referralReward)
+      await api.sendMessage({ chat_id: rewards.referrerId, text: `🎁 پاداش معرفی: ${rewards.referralReward.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` });
   } catch { /* customer unreachable; activation itself succeeded */ }
-  return { ok: true, order: updated, already: false };
+  return { ok: true, order: updated, already: false, rewards };
 }
 
 // Idempotent refund with explicit refund states. The order only becomes
@@ -187,5 +192,6 @@ export async function refundOrder(api, userId, order) {
         : `↩️ مبلغ سفارشت به کیف پولت برگشت.\n🧾 ${order.id}\n🛍 ${order.nameFa}`,
     });
   } catch { /* customer unreachable; refund itself succeeded */ }
+  await auditLog('order.refund', userId, { orderId: order.id, method }).catch(() => {});
   return { ok: true, order: updated, already: false, method };
 }
