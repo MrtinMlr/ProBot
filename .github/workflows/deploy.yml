@@ -78,6 +78,31 @@ jobs:
             fi
           done
           exit $missing
+      # Order matters: stash the repo copy, fetch ONLY to sync the
+      # snapshot/revision (fetch must never decide what gets deployed),
+      # restore the repo files byte-for-byte, THEN inject secrets into
+      # the restored copy, list what will deploy, push, and verify the
+      # server snapshot matches the repo afterwards. If verification
+      # fails the workflow fails instead of claiming a green deploy.
+      - name: Stash repo deployable files
+        shell: bash
+        run: |
+          rm -rf /tmp/repo-deploy && mkdir -p /tmp/repo-deploy
+          cp -a tgcloud dist tgcloud.jsonc /tmp/repo-deploy/
+          find tgcloud dist -type f | sort > /tmp/repo-deploy-files.txt
+          echo "Repo files that will be deployed:"; cat /tmp/repo-deploy-files.txt
+      - name: Sync snapshot from Telegram Serverless
+        run: npx tgcloud fetch
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+      - name: Restore repo files after fetch
+        shell: bash
+        run: |
+          rm -rf tgcloud dist tgcloud.jsonc
+          cp -a /tmp/repo-deploy/tgcloud /tmp/repo-deploy/dist /tmp/repo-deploy/tgcloud.jsonc .
+          find tgcloud dist -type f | sort > /tmp/restored-files.txt
+          diff /tmp/repo-deploy-files.txt /tmp/restored-files.txt
+          echo "Repo files restored; fetch did not overwrite the deploy set."
       - name: Inject admin chat id and CardGozar key
         env:
           ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
@@ -95,13 +120,26 @@ jobs:
           if n1 != 1 or n2 != 1:
               sys.exit('config.js injection failed: expected exactly one ADMIN_CHAT_ID and one CARDGOZAR_API_KEY line')
           p.write_text(s)
-          print('Injected ADMIN_CHAT_ID and CARDGOZAR_API_KEY into the deploy copy of config.js')
+          print('Injected ADMIN_CHAT_ID and CARDGOZAR_API_KEY into the restored repo copy of config.js')
           PY
-      - name: Sync snapshot from Telegram Serverless
-        run: npx tgcloud fetch
+      - name: Show backend changes about to deploy
+        run: npx tgcloud status
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
       - name: Deploy
         run: npx tgcloud push
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+      - name: Verify server matches repo after deploy
+        shell: bash
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          npx tgcloud fetch
+          npx tgcloud status | tee /tmp/tgcloud-status.txt
+          if grep -q "Working directory clean" /tmp/tgcloud-status.txt; then
+            echo "Verified: server snapshot matches the repo deploy set."
+          else
+            echo "::error::Post-deploy verification failed: server snapshot differs from repo files. Backend deploy is NOT confirmed."
+            exit 1
+          fi
