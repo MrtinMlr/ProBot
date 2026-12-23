@@ -18,16 +18,39 @@ export const SHOP_CATEGORIES = [
   { id: 'netflix', icon: '🎞️', name: 'Netflix', nameFa: 'نتفلیکس' },
   { id: 'veo', icon: '📹', name: 'Veo 3', nameFa: 'ویو ۳' },
   { id: 'youtube', icon: '▶️', name: 'YouTube', nameFa: 'یوتیوب' },
-  { id: 'telegram', icon: '✈️', name: 'Telegram Premium', nameFa: 'تلگرام پریمیوم', full: true },
+  { id: 'telegram', icon: '✈️', name: 'Telegram', nameFa: 'تلگرام', full: true },
   { id: 'midjourney', icon: '🎨', name: 'Midjourney', nameFa: 'میدجورنی' },
   { id: 'canva', icon: '🖌️', name: 'Canva', nameFa: 'کانوا' },
   { id: 'perplexity', icon: '🔎', name: 'Perplexity', nameFa: 'پرپلکسیتی' },
   { id: 'cursor', icon: '💻', name: 'Cursor', nameFa: 'کرسر' },
   { id: 'applemusic', icon: '🍎', name: 'Apple Music', nameFa: 'اپل موزیک' },
-  { id: 'discord', icon: '🎮', name: 'Discord Nitro', nameFa: 'دیسکورد نیترو' },
+  { id: 'discord', icon: '🎮', name: 'Discord', nameFa: 'دیسکورد' },
   { id: 'notion', icon: '📝', name: 'Notion', nameFa: 'نوشن' },
   { id: 'grammarly', icon: '✍️', name: 'Grammarly', nameFa: 'گرامرلی' },
-  { id: 'linkedin', icon: '💼', name: 'LinkedIn Premium', nameFa: 'لینکدین پریمیوم', full: true },
+  { id: 'linkedin', icon: '💼', name: 'LinkedIn', nameFa: 'لینکدین', full: true },
+  { id: 'x', icon: '𝕏', name: 'X (Twitter)', nameFa: 'ایکس (توییتر)' },
+  { id: 'facebook', icon: '📘', name: 'Facebook', nameFa: 'فیسبوک' },
+  { id: 'tiktok', icon: '🎵', name: 'TikTok', nameFa: 'تیک‌تاک' },
+  { id: 'kick', icon: '🟢', name: 'Kick', nameFa: 'کیک' },
+  { id: 'twitch', icon: '🟣', name: 'Twitch', nameFa: 'توییچ' },
+  { id: 'tradingview', icon: '📈', name: 'TradingView', nameFa: 'تریدینگ‌ویو' },
+  { id: 'figma', icon: '🎨', name: 'Figma', nameFa: 'فیگما' },
+  { id: 'inshot', icon: '🎞️', name: 'InShot', nameFa: 'اینشات' },
+  { id: 'adobe', icon: '🅰️', name: 'Adobe', nameFa: 'ادوبی' },
+  { id: 'microsoft365', icon: '🪟', name: 'Microsoft 365', nameFa: 'مایکروسافت ۳۶۵' },
+  { id: 'googleone', icon: '☁️', name: 'Google One', nameFa: 'گوگل وان' },
+  { id: 'youtubemusic', icon: '🎧', name: 'YouTube Music', nameFa: 'یوتیوب موزیک' },
+  { id: 'soundcloud', icon: '☁️', name: 'SoundCloud', nameFa: 'ساوندکلاد' },
+  { id: 'vn-usa', icon: '🇺🇸', name: 'USA', nameFa: 'آمریکا' },
+  { id: 'vn-germany', icon: '🇩🇪', name: 'Germany', nameFa: 'آلمان' },
+  { id: 'vn-turkey', icon: '🇹🇷', name: 'Turkey', nameFa: 'ترکیه' },
+  { id: 'vn-italy', icon: '🇮🇹', name: 'Italy', nameFa: 'ایتالیا' },
+  { id: 'vn-uk', icon: '🇬🇧', name: 'United Kingdom', nameFa: 'انگلیس' },
+  { id: 'vn-france', icon: '🇫🇷', name: 'France', nameFa: 'فرانسه' },
+  { id: 'vn-netherlands', icon: '🇳🇱', name: 'Netherlands', nameFa: 'هلند' },
+  { id: 'vn-uae', icon: '🇦🇪', name: 'UAE', nameFa: 'امارات' },
+  { id: 'vn-canada', icon: '🇨🇦', name: 'Canada', nameFa: 'کانادا' },
+  { id: 'vn-spain', icon: '🇪🇸', name: 'Spain', nameFa: 'اسپانیا' },
 ];
 
 export const shopCategory = (id) => SHOP_CATEGORIES.find((c) => c.id === id) ?? null;
@@ -37,9 +60,10 @@ export const shopCategory = (id) => SHOP_CATEGORIES.find((c) => c.id === id) ?? 
 export const SHOP_GROUPS = [
   { id: 'api', icon: '🔑', name: 'API KEYS', nameFa: 'کلید API', full: true, brands: [] },
   { id: 'ai', icon: '🤖', name: 'AI', nameFa: 'هوش مصنوعی', brands: ['chatgpt','claude','gemini','grok','perplexity','cursor','midjourney','kling','suno','elevenlabs','veo'] },
-  { id: 'social', icon: '🌐', name: 'Social', nameFa: 'شبکه اجتماعی', brands: ['youtube','telegram','discord','linkedin'] },
-  { id: 'tools', icon: '🛠️', name: 'Tools', nameFa: 'ابزارها', brands: ['notion','canva','duolingo','capcut','grammarly'] },
-  { id: 'entertainment', icon: '🎬', name: 'Entertainment', nameFa: 'سرگرمی', brands: ['spotify','netflix','applemusic'] },
+  { id: 'social', icon: '🌐', name: 'Social', nameFa: 'شبکه اجتماعی', brands: ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch'] },
+  { id: 'tools', icon: '🛠️', name: 'Tools', nameFa: 'ابزارها', brands: ['notion','canva','duolingo','capcut','grammarly','tradingview','figma','inshot','adobe','microsoft365','googleone'] },
+  { id: 'virtualnumbers', icon: '📱', name: 'Virtual Numbers', nameFa: 'شماره مجازی', brands: ['vn-usa','vn-germany','vn-turkey','vn-italy','vn-uk','vn-france','vn-netherlands','vn-uae','vn-canada','vn-spain'] },
+  { id: 'entertainment', icon: '🎬', name: 'Entertainment', nameFa: 'سرگرمی', brands: ['spotify','netflix','applemusic','youtubemusic','soundcloud'] },
 ];
 export const shopGroup = (id) => SHOP_GROUPS.find((g) => g.id === id) ?? null;
 export const groupOfBrand = (brandId) => SHOP_GROUPS.find((g) => g.brands.includes(brandId)) ?? null;
@@ -262,9 +286,9 @@ export const SHOP_PRODUCTS = [
   officialPlan("youtube-student", "youtube", null, "YouTube Premium Student — 1 month", "یوتیوب پریمیوم دانشجویی — یک ماه", 8.99),
 
   // Telegram Premium gift pricing (Fragment USD / Bot API Stars) + popular beiten.me services, official USD list.
-  officialPlan("tg-premium-3m", "telegram", null, "Telegram Premium — 3 months (1000 Stars gift)", "تلگرام پریمیوم — سه ماه (هدیه ۱۰۰۰ استارز)", 11.99),
-  officialPlan("tg-premium-6m", "telegram", null, "Telegram Premium — 6 months (1500 Stars gift)", "تلگرام پریمیوم — شش ماه (هدیه ۱۵۰۰ استارز)", 15.99),
-  officialPlan("tg-premium-12m", "telegram", null, "Telegram Premium — 12 months (2500 Stars gift)", "تلگرام پریمیوم — یک سال (هدیه ۲۵۰۰ استارز)", 28.99),
+  officialPlan("tg-premium-3m", "telegram", "tg-premium", "Telegram Premium — 3 months (1000 Stars gift)", "تلگرام پریمیوم — سه ماه (هدیه ۱۰۰۰ استارز)", 11.99),
+  officialPlan("tg-premium-6m", "telegram", "tg-premium", "Telegram Premium — 6 months (1500 Stars gift)", "تلگرام پریمیوم — شش ماه (هدیه ۱۵۰۰ استارز)", 15.99),
+  officialPlan("tg-premium-12m", "telegram", "tg-premium", "Telegram Premium — 12 months (2500 Stars gift)", "تلگرام پریمیوم — یک سال (هدیه ۲۵۰۰ استارز)", 28.99),
   officialPlan("midjourney-basic", "midjourney", null, "Midjourney Basic — 1 month", "میدجورنی بیسیک — یک ماه", 10),
   officialPlan("midjourney-standard", "midjourney", null, "Midjourney Standard — 1 month", "میدجورنی استاندارد — یک ماه", 30),
   officialPlan("midjourney-pro", "midjourney", null, "Midjourney Pro — 1 month", "میدجورنی پرو — یک ماه", 60),
@@ -285,11 +309,61 @@ export const SHOP_PRODUCTS = [
   officialPlan("grammarly-pro-year", "grammarly", null, "Grammarly Pro — 1 year", "گرامرلی پرو — یک سال", 144),
   officialPlan("linkedin-career", "linkedin", null, "LinkedIn Premium Career — 1 month", "لینکدین پریمیوم کریر — یک ماه", 39.99),
   officialPlan("linkedin-business", "linkedin", null, "LinkedIn Premium Business — 1 month", "لینکدین پریمیوم بیزنس — یک ماه", 69.99),
+
+  // Social / tools / entertainment expansion (official US list approx., checked 2026-12-23)
+  officialPlan("x-plus", "x", null, "X Plus — 1 month", "ایکس پلاس — یک ماه", 8),
+  officialPlan("x-premium", "x", null, "X Premium — 1 month", "ایکس پریمیوم — یک ماه", 30),
+  officialPlan("facebook-meta-verified", "facebook", null, "Meta Verified (Facebook) — 1 month", "متا وریفاید فیسبوک — یک ماه", 14.99),
+  officialPlan("facebook-meta-verified-plus", "facebook", null, "Meta Verified Plus (Facebook) — 1 month", "متا وریفاید پلاس فیسبوک — یک ماه", 49.99),
+  officialPlan("tiktok-coins-100", "tiktok", null, "TikTok Coins — 100 coins (approx.)", "سکه تیک‌تاک — ۱۰۰ سکه (تقریبی)", 1.29),
+  officialPlan("tiktok-coins-1000", "tiktok", null, "TikTok Coins — 1000 coins (approx.)", "سکه تیک‌تاک — ۱۰۰۰ سکه (تقریبی)", 12.99),
+  officialPlan("kick-sub", "kick", null, "Kick Channel Subscription — 1 month (approx.)", "اشتراک کانال کیک — یک ماه (تقریبی)", 4.99),
+  officialPlan("twitch-turbo", "twitch", null, "Twitch Turbo — 1 month", "توییچ توربو — یک ماه", 11.99),
+  officialPlan("twitch-sub", "twitch", null, "Twitch Channel Subscription Tier 1 — 1 month", "اشتراک کانال توییچ سطح ۱ — یک ماه", 4.99),
+  officialPlan("tradingview-essential", "tradingview", null, "TradingView Essential — 1 month", "تریدینگ‌ویو اسنشال — یک ماه", 14.95),
+  officialPlan("tradingview-plus", "tradingview", null, "TradingView Plus — 1 month", "تریدینگ‌ویو پلاس — یک ماه", 29.95),
+  officialPlan("tradingview-premium", "tradingview", null, "TradingView Premium — 1 month", "تریدینگ‌ویو پریمیوم — یک ماه", 59.95),
+  officialPlan("figma-professional", "figma", null, "Figma Professional — 1 month", "فیگما پروفشنال — یک ماه", 15),
+  officialPlan("inshot-pro", "inshot", null, "InShot Pro — 1 month (approx.)", "اینشات پرو — یک ماه (تقریبی)", 4.99),
+  officialPlan("inshot-pro-year", "inshot", null, "InShot Pro — 1 year (approx.)", "اینشات پرو — یک سال (تقریبی)", 19.99),
+  officialPlan("adobe-creative-cloud", "adobe", null, "Adobe Creative Cloud — 1 month", "ادوبی کریتیو کلاد — یک ماه", 69.99),
+  officialPlan("microsoft365-personal", "microsoft365", null, "Microsoft 365 Personal — 1 month", "مایکروسافت ۳۶۵ شخصی — یک ماه", 9.99),
+  officialPlan("googleone-100gb", "googleone", null, "Google One 100 GB — 1 month", "گوگل وان ۱۰۰ گیگ — یک ماه", 1.99),
+  officialPlan("googleone-2tb", "googleone", null, "Google One 2 TB — 1 month", "گوگل وان ۲ ترا — یک ماه", 9.99),
+  officialPlan("youtubemusic-individual", "youtubemusic", null, "YouTube Music Premium Individual — 1 month", "یوتیوب موزیک پریمیوم شخصی — یک ماه", 11.99),
+  officialPlan("youtubemusic-student", "youtubemusic", null, "YouTube Music Premium Student — 1 month", "یوتیوب موزیک پریمیوم دانشجویی — یک ماه", 5.99),
+  officialPlan("soundcloud-goplus", "soundcloud", null, "SoundCloud Go+ — 1 month", "ساوندکلاد گو پلاس — یک ماه", 11.99),
+  // Telegram subcategories: Stars packages (Fragment-style amounts, ~$0.02/Star list), TON, Ads, Boost
+  ...[50,75,100,150,250,350,500,750,1000,1500,2500].map((n)=>officialPlan(`tg-stars-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars`,`استارز تلگرام — ${n} استارز`,Math.round(n*2)/100)),
+  officialPlan("tg-ton-1", "telegram", "tg-ton", "Toncoin (TON) — 1 TON (approx.)", "تون‌کوین — ۱ تون (تقریبی)", 1.6),
+  officialPlan("tg-ton-5", "telegram", "tg-ton", "Toncoin (TON) — 5 TON (approx.)", "تون‌کوین — ۵ تون (تقریبی)", 8),
+  officialPlan("tg-ton-10", "telegram", "tg-ton", "Toncoin (TON) — 10 TON (approx.)", "تون‌کوین — ۱۰ تون (تقریبی)", 16),
+  officialPlan("tg-ads-starter", "telegram", "tg-ads", "Telegram Ads — starter budget (approx.)", "تبلیغات تلگرام — بودجه شروع (تقریبی)", 20),
+  officialPlan("tg-boost-1", "telegram", "tg-boost", "Telegram Channel Boost — 1 boost (approx.)", "بوست کانال تلگرام — ۱ بوست (تقریبی)", 5),
+  officialPlan("tg-boost-4", "telegram", "tg-boost", "Telegram Channel Boost — 4 boosts (approx.)", "بوست کانال تلگرام — ۴ بوست (تقریبی)", 20),
   officialPlan("youtube-family", "youtube", null, "YouTube Premium Family — 1 month", "یوتیوب پریمیوم خانوادگی — یک ماه", 26.99),
 ];
 export const shopProducts = (category, subcategory=null) => SHOP_PRODUCTS.filter(p=>
   subcategory ? p.subcategory===subcategory : p.category===category);
-export const shopProduct = (id) => SHOP_PRODUCTS.find(p=>p.id===id) ?? null;
+export const TELEGRAM_SUBCATEGORIES = [
+  { id:'tg-stars', icon:'⭐', name:'Telegram Stars', nameFa:'خرید استارز' },
+  { id:'tg-premium', icon:'✈️', name:'Telegram Premium', nameFa:'خرید پریمیوم' },
+  { id:'tg-ton', icon:'🔵', name:'Toncoin (TON)', nameFa:'خرید تون' },
+  { id:'tg-ads', icon:'📣', name:'Telegram Ads', nameFa:'خرید تبلیغات' },
+  { id:'tg-boost', icon:'🚀', name:'Channel Boost', nameFa:'خرید بوست' },
+];
+export const telegramSubcategory = (id) => TELEGRAM_SUBCATEGORIES.find(c=>c.id===id) ?? null;
+export const STARS_CUSTOM_MIN = 50;
+export const starsCustomProduct = (amount) => {
+  const n = Math.floor(Number(amount));
+  if (!Number.isFinite(n) || n < STARS_CUSTOM_MIN || n > 10000000) return null;
+  return officialPlan(`tg-stars-custom-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars (custom)`,`استارز تلگرام — ${n} استارز (دلخواه)`,Math.round(n*2)/100);
+};
+export const shopProduct = (id) => {
+  const m = /^tg-stars-custom-(\d+)$/.exec(String(id ?? ''));
+  if (m) return starsCustomProduct(Number(m[1]));
+  return SHOP_PRODUCTS.find(p=>p.id===id) ?? null;
+};
 
 // ---- Search & popular ----
 const normText = (v) => String(v ?? '').toLowerCase()

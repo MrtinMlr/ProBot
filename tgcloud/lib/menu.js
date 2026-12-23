@@ -1,5 +1,5 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL } from './config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf } from './shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -349,7 +349,7 @@ export function settingsView(lang = 'fa') {
   };
 }
 
-const FA_CAT={aihub:'هوش مصنوعی | کلید API',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو ۳',youtube:'یوتیوب',telegram:'تلگرام پریمیوم',midjourney:'میدجورنی',canva:'کانوا',perplexity:'پرپلکسیتی',cursor:'کرسر',applemusic:'اپل موزیک',discord:'دیسکورد نیترو',notion:'نوشن',grammarly:'گرامرلی',linkedin:'لینکدین پریمیوم'};
+const FA_CAT={aihub:'هوش مصنوعی | کلید API',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو ۳',youtube:'یوتیوب',telegram:'تلگرام',midjourney:'میدجورنی',canva:'کانوا',perplexity:'پرپلکسیتی',cursor:'کرسر',applemusic:'اپل موزیک',discord:'دیسکورد',notion:'نوشن',grammarly:'گرامرلی',linkedin:'لینکدین',x:'ایکس (توییتر)',facebook:'فیسبوک',tiktok:'تیک‌تاک',kick:'کیک',twitch:'توییچ',tradingview:'تریدینگ‌ویو',figma:'فیگما',inshot:'اینشات',adobe:'ادوبی',microsoft365:'مایکروسافت ۳۶۵',googleone:'گوگل وان',youtubemusic:'یوتیوب موزیک',soundcloud:'ساوندکلاد'};
 const money=(v,d=2)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const balText=(v,lang)=>v==null?(lang==='fa'?'⚠️ موقتاً قابل خواندن نیست':'⚠️ temporarily unreadable'):`${money(v,0)} ${lang==='fa'?'تومان':'Toman'}`;
 export async function shopAiHubView(lang='fa'){
@@ -357,6 +357,20 @@ export async function shopAiHubView(lang='fa'){
  for(let i=0;i<subs.length;i+=2) rows.push(subs.slice(i,i+2).map(c=>cb(`${c.icon} API ${c.name}`,`shop:sub:${c.id}`,'primary')));
  rows.push(navRow(lang,'shop'));
  return {text:lang==='fa'?'🧩 هوش مصنوعی | کلید API\n\nیه سرویس رو انتخاب کن:':'🧩 AI HUB | API KEYS\n\nPick a service:',reply_markup:{inline_keyboard:rows}};
+}
+export function shopTelegramView(lang='fa'){
+ const fa=lang==='fa'; const rows=TELEGRAM_SUBCATEGORIES.map(c=>[cb(`${c.icon} ${fa?c.nameFa:c.name}`,`shop:tgsub:${c.id}`,'primary')]);
+ rows.push(navRow(lang,'shop:group:social'));
+ return {text:fa?'✈️ تلگرام\n\nیه بخش رو انتخاب کن:':'✈️ Telegram\n\nPick a section:',reply_markup:{inline_keyboard:rows}};
+}
+export async function shopTelegramStarsView(lang='fa'){
+ const fa=lang==='fa'; const view=await shopProductListView(fa?'⭐ خرید استارز':'⭐ Buy Stars',shopProducts('telegram','tg-stars'),lang,'shop:cat:telegram');
+ view.reply_markup.inline_keyboard.unshift([cb(fa?'✏️ تعداد دلخواه (حداقل ۵۰)':'✏️ Custom amount (min 50)','shop:stars-custom','success')]);
+ return view;
+}
+export function starsCustomPromptView(lang='fa'){
+ const fa=lang==='fa';
+ return {text:fa?'⭐ تعداد استارز دلخواه رو بفرست (حداقل ۵۰):':'⭐ Send the Stars amount (minimum 50):',reply_markup:{inline_keyboard:[navRow(lang,'shop:tgsub:tg-stars')]}};
 }
 export async function shopProductListView(title,products,lang='fa',back='shop'){
  const rate=await getUsdToman();

@@ -11,8 +11,8 @@ import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { listOrders, listOrdersResult, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
-import { shopProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
-import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, clearSearchWaiting, getWatchWaiting, clearWatchWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
+import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
+import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, clearSearchWaiting, getWatchWaiting, clearWatchWaiting, getStarsWaiting, clearStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
@@ -186,7 +186,7 @@ export default async function (payload) {
   };
 
   const action = REPLY_ACTIONS[text];
-  if (action || command.startsWith('/')) { await clearPromoWaiting(user.id); await clearTopupWaiting(user.id); await clearSearchWaiting(user.id); await clearWatchWaiting(user.id); await clearGiftWaiting(user.id); }
+  if (action || command.startsWith('/')) { await clearPromoWaiting(user.id); await clearTopupWaiting(user.id); await clearSearchWaiting(user.id); await clearWatchWaiting(user.id); await clearGiftWaiting(user.id); await clearStarsWaiting(user.id); }
   if (action === 'menu') return menu();
   if (action && views[action]) return send(await views[action]());
 
@@ -386,6 +386,13 @@ export default async function (payload) {
   }
   if (commands[command]) return send(await views[commands[command]]());
 
+  if (!command.startsWith('/') && !action && await getStarsWaiting(user.id)) {
+    const amount = Number(text.replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g,''));
+    const product = starsCustomProduct(amount);
+    if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست.':'❌ Invalid amount. Minimum is 50 Stars.' });
+    await clearStarsWaiting(user.id);
+    return send(await shopProductView(product, lang, await getBotUsername()));
+  }
   if (!command.startsWith('/') && !action && await getGiftWaiting(user.id)) {
     await clearGiftWaiting(user.id);
     const r = await redeemGiftCard(user.id, text);

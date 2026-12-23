@@ -1,7 +1,7 @@
 import { api } from 'sdk';
 import {
   t, mainMenu, navRow, profileView, inviteView, channelsView, supportView,
-  helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopProductListView, shopProductView, replyKeyboard,
+  helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
@@ -9,8 +9,8 @@ import {
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable } from '../lib/shop.js';
-import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites } from '../lib/extras.js';
+import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory } from '../lib/shop.js';
+import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites } from '../lib/extras.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
@@ -300,18 +300,26 @@ export default async function (payload) {
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
+  const tgsub=/^shop:tgsub:([a-z-]+)$/.exec(data??'');
+  if(data==='shop:stars-custom'){ await setStarsWaiting(user.id); view=starsCustomPromptView(lang); }
+  else if(tgsub && telegramSubcategory(tgsub[1])){
+    const sc=telegramSubcategory(tgsub[1]);
+    view = sc.id==='tg-stars' ? await shopTelegramStarsView(lang)
+      : await shopProductListView(`${sc.icon} ${lang==='fa'?sc.nameFa:sc.name}`,shopProducts('telegram',sc.id),lang,'shop:cat:telegram');
+  }
   const sub=/^shop:(?:refresh:)?sub:([a-z0-9]+)$/.exec(data??'');
   const prod=/^shop:(?:refresh:)?product:([a-z0-9_-]+)$/.exec(data??'');
   const grp=/^shop:group:([a-z]+)$/.exec(data??'');
-  if(grp && shopGroup(grp[1])) view=shopGroupView(shopGroup(grp[1]),lang);
-  else if(data==='shop:refresh:aihub') view=await shopAiHubView(lang);
-  else if(sub && aiSubcategory(sub[1])) view=await shopProductListView(`🧩 API ${aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub');
-  else if(prod && shopProduct(prod[1])) view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1]));
-  else {
-    const m = /^shop:(cat|notify):([a-z0-9]+)$/.exec(data ?? '');
+  if(!view && grp && shopGroup(grp[1])) view=shopGroupView(shopGroup(grp[1]),lang);
+  else if(!view && data==='shop:refresh:aihub') view=await shopAiHubView(lang);
+  else if(!view && sub && aiSubcategory(sub[1])) view=await shopProductListView(`🧩 API ${aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub');
+  else if(!view && prod && shopProduct(prod[1])) view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1]));
+  else if(!view) {
+    const m = /^shop:(cat|notify):([a-z0-9-]+)$/.exec(data ?? '');
     const category = m ? shopCategory(m[2]) : null;
     if (!category) return;
     if(category.id==='aihub' && m[1]==='cat') view=await shopAiHubView(lang);
+    else if(category.id==='telegram' && m[1]==='cat') view=shopTelegramView(lang);
     else if(m[1]==='cat' && shopProducts(category.id).length) view=await shopProductListView(`${category.icon} ${lang==='fa'?(category.nameFa??category.name):category.name}`,shopProducts(category.id),lang,groupOfBrand(category.id)?`shop:group:${groupOfBrand(category.id).id}`:'shop');
     else {
       if (m[1] === 'notify') {

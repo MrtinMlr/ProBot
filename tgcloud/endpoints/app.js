@@ -1,6 +1,6 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, isProductAvailable } from '../lib/shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, isProductAvailable, TELEGRAM_SUBCATEGORIES } from '../lib/shop.js';
 import { getUsdToman, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
@@ -98,7 +98,7 @@ export default async function (input, ctx) {
       const [prof, cart, sold] = await Promise.all([profile(user), cartState(user, rate), soldCounts()]);
       return {
         ok: true, maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags(),
-        categories: SHOP_CATEGORIES, groups: SHOP_GROUPS, subcategories: aiHubSubcategories(),
+        categories: SHOP_CATEGORIES, groups: SHOP_GROUPS, subcategories: aiHubSubcategories(), telegramSubcategories: TELEGRAM_SUBCATEGORIES,
         popular: popularProducts().map((p) => pub(p, rate, sold, prof.favorites)),
         profile: prof, cart, topupPresets: TOPUP_PRESETS,
         systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }),

@@ -128,3 +128,8 @@ export async function toggleFavorite(uid, productId) {
   const ok = await setVal(favKey(uid), list);
   return { ok, favorites: list, favorite: on };
 }
+
+const starsWaitKey=(uid)=>`stars-wait:${uid}`;
+export const setStarsWaiting=(uid)=>setVal(starsWaitKey(uid),1);
+export async function getStarsWaiting(uid){try{return await kv.get(starsWaitKey(uid));}catch{return null;}}
+export const clearStarsWaiting=(uid)=>setVal(starsWaitKey(uid),null);
