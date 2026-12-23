@@ -51,6 +51,7 @@ export const eq = (a, b) => ({ a, b });
 export const table = (name, cols) => ({ name, ...cols });
 const col = () => { const c = { primaryKey: () => c, notNull: () => c, unique: () => c, default: () => c }; return c; };
 export const integer = col; export const text = col; export const sql = () => ({});
+export class InputFile { constructor(bytes, filename, opts={}) { this.bytes=bytes; this.filename=filename; this.type=opts.type; } }
 export class EndpointError extends Error {
   constructor(message, options = {}) {
     super(message);

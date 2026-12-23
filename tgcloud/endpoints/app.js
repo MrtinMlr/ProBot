@@ -9,7 +9,7 @@ import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnown
 import { validateDiscount, checkDiscountLimits, redeemDiscount } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats } from '../lib/referral.js';
-import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate } from '../lib/features.js';
+import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
 // admin actions are re-checked server-side against ADMIN_CHAT_ID.
@@ -48,6 +48,7 @@ async function profile(user) {
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets: await listUserTickets(user.id).catch(()=>[]),
     joinedAt: joined, referrals: refs, referralStats: refStats,
     loyalty: loyaltyFor(spent), support: SUPPORT_USERNAME,
+    vip: await vipStatus(user.id, spent).catch(() => null), spin: await spinStatus(user.id).catch(() => null),
   };
 }
 
@@ -71,16 +72,16 @@ export default async function (input, ctx) {
   const action = String(input?.action ?? '');
   const isAdmin = user.id === ADMIN_CHAT_ID;
   registerKnownUser(user);
-  if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list'].includes(action))
+  if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','spin:go'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
 
   if (action.startsWith('admin:') && !isAdmin)
     throw new EndpointError('این بخش فقط برای ادمینه.', { code: 'FORBIDDEN' });
-  if (!isAdmin && await maintenanceOn() && !['bootstrap', 'rates'].includes(action))
+  if (!isAdmin && await maintenanceOn() && !['bootstrap', 'rates', 'status'].includes(action))
     throw new EndpointError('پروبات موقتاً در حال تعمیر و به‌روزرسانیه. کمی بعد برگرد.', { code: 'MAINTENANCE' });
 
   const rate = await getUsdToman().catch(() => null);
@@ -93,6 +94,7 @@ export default async function (input, ctx) {
         categories: SHOP_CATEGORIES, subcategories: AI_HUB_SUBCATEGORIES,
         popular: popularProducts().map((p) => pub(p, rate, sold, prof.favorites)),
         profile: prof, cart, topupPresets: TOPUP_PRESETS,
+        systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }),
       };
     }
     case 'catalog': {
@@ -241,6 +243,25 @@ export default async function (input, ctx) {
       if (!r) throw new EndpointError('امتیاز معتبر نیست (۱ تا ۵).');
       return { ok: true, rating: r };
     }
+    case 'status':
+      return { ok: true, systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }) };
+    case 'spin:go': {
+      const r = await spinWheel(user.id);
+      if (!r.ok && r.code !== 'ALREADY_SPUN') throw new EndpointError('گردونه موقتاً غیرفعاله یا ثبت نشد.', { code: r.code });
+      return { ok: true, already: !r.ok, percent: r.percent ?? 0, spin: await spinStatus(user.id), profile: await profile(user) };
+    }
+    case 'gift:redeem': {
+      const r = await redeemGiftCard(user.id, String(input.code ?? ''));
+      if (!r.ok) throw new EndpointError({ INVALID: 'این کد کارت هدیه معتبر نیست.', USED: 'این کارت هدیه قبلاً استفاده شده.',
+        ALREADY_YOURS: 'این کارت هدیه قبلاً به کیف پول خودت اضافه شده.', EXPIRED: 'این کارت هدیه منقضی شده.',
+        DISABLED: 'کارت هدیه موقتاً غیرفعاله.' }[r.code] ?? 'ثبت کارت هدیه انجام نشد. دوباره تلاش کن.', { code: r.code });
+      return { ok: true, amountToman: r.amountToman, balance: r.balance, profile: await profile(user) };
+    }
+    case 'invoice:get': {
+      const order = await getOrder(user.id, String(input.orderId ?? ''));
+      if (!order) throw new EndpointError('سفارش پیدا نشد.');
+      return { ok: true, filename: `probot-invoice-${order.id}.txt`, text: orderInvoiceText(order, 'fa') };
+    }
     case 'terms':
       return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا ۲۴ ساعت. رمز عبور را هرگز نفرست. کش‌بک و پاداش معرفی اعتبار داخل پروبات است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + ۲۰٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
     case 'profile':
@@ -259,7 +280,7 @@ export default async function (input, ctx) {
           revenueToman: paid.reduce((s, o) => s + (o.priceToman || 0), 0),
           revenueUsd: Math.round(paid.reduce((s, o) => s + (o.priceUsd || 0), 0) * 100) / 100,
         },
-        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30),
+        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30),
       };
     }
     case 'admin:activate':
@@ -325,6 +346,23 @@ export default async function (input, ctx) {
         try { await api.sendMessage({ chat_id: ticket.userId, text: `💬 پاسخ پشتیبانی به تیکت ${tid}:\n${text}` }); } catch {}
       }
       return { ok: true, tickets: await listTickets(30) };
+    }
+    case 'admin:giftcard': {
+      const card = await createGiftCard(Number(input.amount), { expiresDays: Number(input.days) || 90, note: String(input.note ?? ''), by: user.id });
+      if (!card) throw new EndpointError('مبلغ کارت هدیه معتبر نیست (حداقل ۱۰۰٬۰۰۰ تومان).');
+      return { ok: true, code: card.code, amountToman: card.amountToman, expiresAt: card.expiresAt, giftCards: (await listGiftCards()).slice(0, 30) };
+    }
+    case 'admin:vip': {
+      const uid = Number(input.userId);
+      const rec = await setVip(uid, Number(input.days ?? 30), user.id);
+      if (!rec) throw new EndpointError('شناسه کاربر معتبر نیست.');
+      return { ok: true, userId: uid, vip: rec.vip, expiresAt: rec.expiresAt };
+    }
+    case 'admin:export': {
+      const kind = input.kind === 'users' ? 'users' : 'orders';
+      const csv = kind === 'users' ? usersCsv(await listKnownUsers()) : ordersCsv(await listAllOrders(500));
+      await auditLog('admin.export', user.id, { kind });
+      return { ok: true, kind, filename: `probot-${kind}.csv`, csv };
     }
     case 'admin:maintenance':
       await setMaintenance(!!input.on);

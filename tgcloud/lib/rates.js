@@ -36,16 +36,34 @@ const s = (lang) => S[lang] ?? S.fa;
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 const num = (v, digits = 2) => Number(v).toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: Math.min(digits, 2) });
 
-async function getJson(url) {
-  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 12000));
-  const res = await Promise.race([fetch(url, { headers: {
-    accept: 'application/json',
-    'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
-    referer: 'https://www.tgju.org/',
-  } }), timeout]);
-  if (res && res.ok === false) throw new Error(`http ${res.status}`);
-  return res.json();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// External rate APIs: bounded retry with exponential backoff + jitter.
+// 4xx (except 429) is not retried; timeout/network/5xx/429 are.
+export async function fetchJsonWithRetry(url, { attempts = 3, baseDelayMs = 250, timeoutMs = 6000 } = {}) {
+  let last;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs));
+      const res = await Promise.race([fetch(url, { headers: {
+        accept: 'application/json',
+        'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+        referer: 'https://www.tgju.org/',
+      } }), timeout]);
+      if (res && res.ok === false) {
+        const err = new Error(`http ${res.status}`); err.status = res.status;
+        if (res.status >= 400 && res.status < 500 && res.status !== 429) throw err;
+        throw err;
+      }
+      return await res.json();
+    } catch (e) {
+      last = e;
+      if (e?.status >= 400 && e?.status < 500 && e?.status !== 429) break;
+      if (i < attempts - 1) await sleep(baseDelayMs * 2 ** i + Math.floor(Math.random() * 100));
+    }
+  }
+  throw last ?? new Error('fetch failed');
 }
+const getJson = (url) => fetchJsonWithRetry(url);
 const plausible = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 
 async function cached(key, load, force) {

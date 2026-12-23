@@ -1,10 +1,10 @@
-import { api } from 'sdk';
+import { api, InputFile } from 'sdk';
 import {
   t, mainMenu, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, compareView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, compareView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
@@ -18,7 +18,7 @@ import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
-import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, clearTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn } from '../lib/features.js';
+import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, clearTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, setGiftWaiting, getGiftWaiting, clearGiftWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
 
 export default async function (payload) {
   const chatId = payload?.chat?.id;
@@ -123,13 +123,13 @@ export default async function (payload) {
   }
   registerKnownUser(user);
   const isAdmin = user.id === ADMIN_CHAT_ID;
-  if (!isAdmin && await isBlacklisted(user.id) && !['/support','/terms','/about'].includes(command))
+  if (!isAdmin && await isBlacklisted(user.id) && !['/support','/terms','/about','/status'].includes(command))
     return send({ text: lang==='fa'?'⛔ حسابت محدود شده. برای پیگیری با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.', reply_markup: supportView(lang).reply_markup });
   if (!isAdmin && command.startsWith('/')) {
     const rl = await rateLimit(user.id, 'command', 30, 60000);
     if (!rl.ok) return send({ text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again in a few seconds.' });
   }
-  if (!isAdmin && await maintenanceOn() && !['/support','/info','/faq','/help','/channels'].includes(command) && !['support','info','help','channels'].includes(REPLY_ACTIONS[text] ?? '')) {
+  if (!isAdmin && await maintenanceOn() && !['/support','/info','/faq','/help','/channels','/status'].includes(command) && !['support','info','help','channels'].includes(REPLY_ACTIONS[text] ?? '')) {
     return send(maintenanceView(lang));
   }
   const menu = () => send({ text: t(lang).welcome(user.first_name ?? ''), reply_markup: mainMenu(lang) });
@@ -164,10 +164,14 @@ export default async function (payload) {
     favorites: () => favoritesView(user.id, lang),
     ticket: async () => ticketsView(await listUserTickets(user.id), lang),
     renewals: async () => renewalsView(await listOrders(user.id), lang),
+    spin: async () => spinView(await spinStatus(user.id), lang),
+    gift: () => giftCardView(lang),
+    vip: async () => { const orders = await listOrders(user.id); const spent = orders.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman??0),0); return vipView(await vipStatus(user.id, spent), lang); },
+    status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
   };
 
   const action = REPLY_ACTIONS[text];
-  if (action || command.startsWith('/')) { await clearPromoWaiting(user.id); await clearTopupWaiting(user.id); await clearSearchWaiting(user.id); await clearWatchWaiting(user.id); }
+  if (action || command.startsWith('/')) { await clearPromoWaiting(user.id); await clearTopupWaiting(user.id); await clearSearchWaiting(user.id); await clearWatchWaiting(user.id); await clearGiftWaiting(user.id); }
   if (action === 'menu') return menu();
   if (action && views[action]) return send(await views[action]());
 
@@ -178,14 +182,20 @@ export default async function (payload) {
     '/profile': 'profile', '/invite': 'invite', '/channels': 'channels',
     '/support': 'support', '/settings': 'settings', '/help': 'help',
     '/faq': 'faq', '/search': 'search', '/popular': 'popular', '/cart': 'cart',
-    '/compare': 'compare', '/watchlist': 'watchlist', '/ledger': 'ledger', '/terms': 'terms', '/about': 'about', '/favorites': 'favorites', '/ticket': 'ticket', '/renewals': 'renewals',
+    '/compare': 'compare', '/watchlist': 'watchlist', '/ledger': 'ledger', '/terms': 'terms', '/about': 'about', '/favorites': 'favorites', '/ticket': 'ticket', '/renewals': 'renewals', '/spin': 'spin', '/gift': 'gift', '/vip': 'vip', '/status': 'status',
   };
+  if (command === '/invoice') {
+    const id = text.split(/\s+/)[1];
+    if (!id) return send({ text: lang==='fa' ? 'استفاده: /invoice ORDER_ID' : 'Usage: /invoice ORDER_ID' });
+    const order = await getOrder(user.id, id);
+    return send(invoiceTextView(order ? orderInvoiceText(order, lang) : null, id, lang));
+  }
   if (command === '/track') {
     const id = text.split(/\s+/)[1];
     if (!id) { await setSearchWaiting(user.id); return send(trackPromptView(lang)); }
     return send(trackOrderView(await getOrder(user.id, id), lang));
   }
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags')) {
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/vipgrant' || command === '/export')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
@@ -272,6 +282,35 @@ export default async function (payload) {
       await auditLog('admin.flag', user.id, { name, on: stateRaw==='on' });
       return send({ text: `🚩 ${name} ${stateRaw==='on'?'روشن':'خاموش'} شد.` });
     }
+    if (command === '/giftcard') {
+      const [amountRaw, daysRaw, ...rest] = arg.split(/\s+/);
+      const card = await createGiftCard(Number(amountRaw), { expiresDays: Number(daysRaw) || 90, note: rest.join(' '), by: user.id });
+      if (!card) return send({ text: 'استفاده: /giftcard AMOUNT_TOMAN [DAYS] [note] (حداقل ۱۰۰٬۰۰۰)' });
+      return send({ text: `🎁 کارت هدیه ساخته شد\nکد: ${card.code}\nمبلغ: ${card.amountToman.toLocaleString('en-US')} تومان\nانقضا: ${new Date(card.expiresAt).toISOString().slice(0,10)}\nاین کد رو فقط به گیرنده بده؛ دیگه نشون داده نمی‌شه.` });
+    }
+    if (command === '/giftcards') {
+      const list = await listGiftCards();
+      return send({ text: list.length ? list.slice(0,20).map(x=>`🎁 ${x.amountToman.toLocaleString('en-US')} تومان · ${x.status}${x.redeemedBy?` · کاربر ${x.redeemedBy}`:''} · انقضا ${new Date(x.expiresAt).toISOString().slice(0,10)}`).join('\n') : 'کارت هدیه‌ای ساخته نشده.' });
+    }
+    if (command === '/vipgrant') {
+      const [uidRaw, daysRaw] = arg.split(/\s+/); const uid = Number(uidRaw);
+      const rec = await setVip(uid, Number(daysRaw ?? 30), user.id);
+      if (!rec) return send({ text: 'استفاده: /vipgrant USER_ID DAYS (۰ = لغو)' });
+      return send({ text: rec.vip ? `💎 VIP کاربر ${uid} تا ${new Date(rec.expiresAt).toISOString().slice(0,10)} فعال شد.` : `VIP کاربر ${uid} لغو شد.` });
+    }
+    if (command === '/export') {
+      const kind = arg === 'users' ? 'users' : 'orders';
+      const csv = kind === 'users' ? usersCsv(await listKnownUsers()) : ordersCsv(await listAllOrders(500));
+      const filename = `probot-${kind}.csv`;
+      try {
+        await api.sendDocument({ chat_id: chatId, caption: `📥 خروجی ${kind} (${csv.split('\r\n').length - 2} ردیف)`,
+          document: new InputFile(new TextEncoder().encode('\ufeff' + csv), filename, { type: 'text/csv' }) });
+        await auditLog('admin.export', user.id, { kind });
+        return;
+      } catch {
+        return send({ text: `📥 خروجی ${kind} آماده‌ست ولی ارسال فایل انجام نشد. از پنل مینی‌اپ دانلود کن.` });
+      }
+    }
     const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
     if (command === '/orders' || arg === 'orders') {
       const lines = ['🧾 آخرین سفارش‌ها', ''];
@@ -287,10 +326,21 @@ export default async function (payload) {
       `⏳ در انتظار پرداخت: ${all.filter((o) => o.status === 'pending_payment').length}`,
       `↩️ بازپرداخت‌شده: ${all.filter((o) => o.status === 'refunded').length}`,
       `💵 مجموع فروش پرداخت‌شده: $${paid.reduce((a, o) => a + (o.priceUsd ?? 0), 0).toFixed(2)}`,
-      '', 'دستورها: /orders · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off · /walletlock USER_ID on|off'].join('\n') });
+      '', 'دستورها: /orders · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off · /walletlock USER_ID on|off · /giftcard AMOUNT · /vipgrant USER_ID DAYS · /export orders|users'].join('\n') });
   }
   if (commands[command]) return send(await views[commands[command]]());
 
+  if (!command.startsWith('/') && !action && await getGiftWaiting(user.id)) {
+    await clearGiftWaiting(user.id);
+    const r = await redeemGiftCard(user.id, text);
+    if (!r.ok) return send({ text: { INVALID: lang==='fa'?'❌ این کد کارت هدیه معتبر نیست.':'❌ Invalid gift card code.',
+      USED: lang==='fa'?'❌ این کارت هدیه قبلاً استفاده شده.':'❌ This gift card was already used.',
+      ALREADY_YOURS: lang==='fa'?'ℹ️ این کارت هدیه قبلاً به کیف پول خودت اضافه شده.':'ℹ️ Already redeemed to your wallet.',
+      EXPIRED: lang==='fa'?'❌ این کارت هدیه منقضی شده.':'❌ This gift card has expired.',
+      DISABLED: lang==='fa'?'🛠️ کارت هدیه موقتاً غیرفعاله.':'🛠️ Gift cards are temporarily disabled.' }[r.code]
+      ?? (lang==='fa'?'❌ ثبت کارت هدیه انجام نشد. دوباره تلاش کن.':'❌ Could not redeem. Try again.'), reply_markup: mainMenu(lang) });
+    return send({ text: lang==='fa' ? `🎁 ${r.amountToman.toLocaleString('en-US')} تومان به کیف پولت اضافه شد. موجودی: ${r.balance.toLocaleString('en-US')} تومان` : `🎁 ${r.amountToman.toLocaleString('en-US')} Toman added to your wallet. Balance: ${r.balance.toLocaleString('en-US')} Toman`, reply_markup: mainMenu(lang) });
+  }
   if (!command.startsWith('/') && !action && await getTicketWaiting(user.id)) {
     const waiting = await getTicketWaiting(user.id);
     await clearTicketWaiting(user.id);

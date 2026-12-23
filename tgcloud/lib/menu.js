@@ -143,7 +143,7 @@ export function profileView(user, lang = 'fa', stats = {}) {
         [cb(s.pLanguage, 'settings'), cb(s.pTopups, 'topups')],
         [cb(s.pPromo, 'promo'), cb(s.pPreorder, 'preorder')],
         [cb(s.pInvite, 'invite'), cb(s.pApiKey, 'apikey')],
-        [cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger'), cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart')],[cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites'),cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket')],[cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals'),cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms')],
+        [cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger'), cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart')],[cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites'),cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket')],[cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals'),cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms')],[cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'),cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],[cb(lang==='fa'?'💎 VIP':'💎 VIP','vip'),cb(lang==='fa'?'🟢 وضعیت سیستم':'🟢 System status','status')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
     },
@@ -264,7 +264,7 @@ export function infoView(lang = 'fa') {
       inline_keyboard: [
         [cb(s.channels, 'channels'), cb(s.help, 'help')],
         [cb(s.settings, 'settings'), cb(s.support, 'support')],
-        [cb(lang==='fa'?'❓ پرسش‌های متداول':'❓ FAQ', 'faq', 'primary')],[cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms'),cb(lang==='fa'?'ℹ️ درباره پروبات':'ℹ️ About','about')],
+        [cb(lang==='fa'?'❓ پرسش‌های متداول':'❓ FAQ', 'faq', 'primary')],[cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms'),cb(lang==='fa'?'ℹ️ درباره پروبات':'ℹ️ About','about')],[cb(lang==='fa'?'🟢 وضعیت سیستم':'🟢 System status','status','primary')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
     },
@@ -651,7 +651,7 @@ export function watchTargetPromptView(asset, lang = 'fa') {
 }
 export function ledgerView(ledger = [], balance = 0, lang = 'fa') {
   const fa = lang === 'fa';
-  const typeLabel = { cashback: fa ? '🎁 کش‌بک' : '🎁 Cashback', referral: fa ? '🎁 پاداش معرفی' : '🎁 Referral reward', credit: fa ? '➕ اعتبار' : '➕ Credit', topup: fa ? '➕ شارژ' : '➕ Top-up', purchase: fa ? '🛒 خرید' : '🛒 Purchase', refund: fa ? '↩️ بازپرداخت' : '↩️ Refund' };
+  const typeLabel = { gift: fa ? '🎁 کارت هدیه' : '🎁 Gift card', cashback: fa ? '🎁 کش‌بک' : '🎁 Cashback', referral: fa ? '🎁 پاداش معرفی' : '🎁 Referral reward', credit: fa ? '➕ اعتبار' : '➕ Credit', topup: fa ? '➕ شارژ' : '➕ Top-up', purchase: fa ? '🛒 خرید' : '🛒 Purchase', refund: fa ? '↩️ بازپرداخت' : '↩️ Refund' };
   const lines = [fa ? '📒 گردش حساب کیف پول' : '📒 Wallet ledger', '',
     `👛 ${fa ? 'موجودی' : 'Balance'}: ${balText(balance, lang)}`, ''];
   if (!ledger.length) lines.push(fa ? 'هنوز تراکنشی ثبت نشده.' : 'No transactions yet.');
@@ -726,4 +726,54 @@ export function reviewPickView(product, lang='fa') {
   const fa=lang==='fa';
   return { text:fa?`⭐ به «${product.nameFa}» چند ستاره می‌دی؟ (فقط خریداران پرداخت‌کرده)`:`⭐ Rate "${product.nameEn}" (verified buyers only)`,
     reply_markup:{inline_keyboard:[[1,2,3,4,5].map(n=>cb(`${n}⭐`,`review:${product.id}:${n}`)) ,[cb(fa?'⬅️ بازگشت':'⬅️ Back',`shop:product:${product.id}`)]]}};
+}
+
+export function spinView(status = {}, lang = 'fa') {
+  const fa = lang === 'fa';
+  const lines = [fa ? '🎡 گردونه شانس روزانه' : '🎡 Daily spin wheel', '',
+    status.spunToday
+      ? (status.percent > 0
+        ? (fa ? `امروز چرخوندی و ${status.percent}٪ تخفیف گرفتی؛ روی خرید بعدی خودکار اعمال می‌شه (با بقیه تخفیف‌ها جمع نمی‌شه، بهترینش حساب می‌شه).` : `You spun today and won ${status.percent}% off; it applies automatically to your next purchase (best discount wins, no stacking).`)
+        : (fa ? 'امروز چرخوندی ولی تخفیفی نیومد. فردا دوباره شانس داری.' : 'You spun today with no discount. Try again tomorrow.'))
+      : (fa ? 'هر روز یه چرخش رایگان داری؛ تا ۱۵٪ تخفیف روی خرید بعدی.' : 'One free spin every day; up to 15% off your next purchase.')];
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: [
+    ...(status.spunToday ? [] : [[cb(fa ? '🎡 بچرخون' : '🎡 Spin', 'spin:go', 'success')]]),
+    [cb(fa ? '🛍 کاتالوگ' : '🛍 Catalog', 'shop'), cb(t(lang).menuBtn, 'menu', 'success')],
+  ] } };
+}
+export function giftCardView(lang = 'fa') {
+  const fa = lang === 'fa';
+  return { text: [fa ? '🎁 کارت هدیه پروبات' : '🎁 ProBot gift card', '',
+    fa ? 'اگه کد کارت هدیه داری، روی دکمه زیر بزن و کد رو بفرست؛ مبلغش به کیف پولت اضافه می‌شه. هر کد فقط یک‌بار قابل استفاده‌ست.' : 'If you have a gift card code, tap below and send it; the amount is added to your wallet. Each code works once.'].join('\n'),
+    reply_markup: { inline_keyboard: [[cb(fa ? '🎁 وارد کردن کد' : '🎁 Enter code', 'gift:redeem', 'success')], [cb(t(lang).profile, 'profile'), cb(t(lang).menuBtn, 'menu', 'success')]] } };
+}
+export function giftPromptView(lang = 'fa') {
+  const fa = lang === 'fa';
+  return { text: fa ? '🎁 کد کارت هدیه رو بفرست:' : '🎁 Send your gift card code:',
+    reply_markup: { inline_keyboard: [[cb(fa ? '❌ انصراف' : '❌ Cancel', 'gift', 'danger')]] } };
+}
+export function vipView(status = {}, lang = 'fa') {
+  const fa = lang === 'fa';
+  const lines = [fa ? '💎 VIP پروبات' : '💎 ProBot VIP', '',
+    status.vip
+      ? (fa ? `VIP تو فعاله${status.expiresAt ? ` تا ${new Date(status.expiresAt).toISOString().slice(0, 10)}` : ''}؛ ${status.discountPercent}٪ تخفیف خودکار و اولویت فعال‌سازی داری.` : `Your VIP is active${status.expiresAt ? ` until ${new Date(status.expiresAt).toISOString().slice(0, 10)}` : ''}; ${status.discountPercent}% automatic discount and priority activation.`)
+      : (fa ? 'VIP یعنی تخفیف خودکار روی خریدها و اولویت در فعال‌سازی. با رسیدن به سطح الماس وفاداری (۵۰ میلیون تومان خرید) خودکار فعال می‌شه؛ برای فعال‌سازی دستی با پشتیبانی در تماس باش.' : 'VIP means an automatic discount and priority activation. It activates automatically at Diamond loyalty (50M Toman spent); contact support for manual activation.')];
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: [
+    [{ text: t(lang).supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
+    [cb(t(lang).profile, 'profile'), cb(t(lang).menuBtn, 'menu', 'success')],
+  ] } };
+}
+export function systemStatusView(status = {}, lang = 'fa') {
+  const fa = lang === 'fa';
+  const lines = [fa ? '🟢 وضعیت سیستم پروبات' : '🟢 ProBot system status', ''];
+  for (const svc of status.services ?? [])
+    lines.push(`${svc.ok ? '🟢' : '🔴'} ${fa ? svc.fa : svc.en}: ${svc.ok ? (fa ? 'فعال' : 'Operational') : (fa ? 'مختل / غیرفعال' : 'Down / disabled')}`);
+  if (status.usdToman) lines.push('', `${fa ? 'نرخ دلار آزاد' : 'Free-market USD'}: ${money(status.usdToman, 0)} ${fa ? 'تومان' : 'Toman'}`);
+  lines.push(`${fa ? 'بررسی' : 'Checked'}: ${new Date(status.checkedAt ?? Date.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[cb(fa ? '🔄 بررسی دوباره' : '🔄 Recheck', 'status')], [cb(t(lang).menuBtn, 'menu', 'success')]] } };
+}
+export function invoiceTextView(text, orderId, lang = 'fa') {
+  const fa = lang === 'fa';
+  return { text: text ?? (fa ? 'فاکتور پیدا نشد.' : 'Invoice not found.'),
+    reply_markup: { inline_keyboard: [[cb(fa ? '🧾 خریدهای من' : '🧾 My purchases', 'purchases'), cb(t(lang).menuBtn, 'menu', 'success')]] } };
 }

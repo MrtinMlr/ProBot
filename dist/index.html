@@ -494,6 +494,11 @@ function viewHome(){
   <div class="row"><button class="ghost" onclick="go('shop')">${icon('bag')} فروشگاه</button>
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button>
   <button class="ghost" onclick="go('profile')">${icon('wallet')} افزایش اعتبار</button></div></div>
+  ${S.systemStatus?`<div class="card" style="margin-top:12px"><div class="kv"><span>وضعیت سیستم</span><span class="badge ${S.systemStatus.ok?'ok':'wait'}">${S.systemStatus.ok?'همه سرویس‌ها فعالن':'برخی سرویس‌ها مختلن'}</span></div>
+  ${(S.systemStatus.services||[]).map(x=>`<div class="kv"><span>${x.ok?'🟢':'🔴'} ${esc(x.fa)}</span><b>${x.ok?'فعال':'مختل'}</b></div>`).join('')}</div>`:''}
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎡 گردونه روزانه</h3>
+  <p class="muted">${p.spin?.spunToday?(p.spin.percent?`امروز ${fmt(p.spin.percent)}٪ تخفیف گرفتی؛ روی خرید بعدی خودکار اعمال می‌شه.`:'امروز چرخوندی؛ فردا دوباره شانس داری.'):'هر روز یه چرخش رایگان، تا ۱۵٪ تخفیف روی خرید بعدی.'}</p>
+  ${p.spin?.spunToday?'':'<div class="row"><button class="act" onclick="spinGo()">🎡 بچرخون</button></div>'}</div>
   <h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
   <h3 class="sec"><span class="sec-ic">${icon('flame')}</span>محبوب‌ها</h3>
   <div class="grid">${S.popular.slice(0,4).map(productCard).join('')}</div>
@@ -583,6 +588,7 @@ function orderCard(o,admin=false){
   ${o.discount?`<div class="kv"><span>تخفیف اعمال‌شده</span><b>${fmt(o.discount)}٪</b></div>`:''}
   <div class="kv"><span>وضعیت</span><span class="badge ${st[1]}">${st[0]}</span></div>
   ${o.refundStatus&&o.refundStatus!=='succeeded'?`<div class="kv"><span>بازپرداخت</span><span class="badge wait">${o.refundStatus==='failed'?'ناموفق — قابل تلاش دوباره':'در حال انجام'}</span></div>`:''}
+  ${admin?'':`<div class="row"><button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button></div>`}
   ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
   <div class="row"><button class="act" onclick="adminConfirm('activate','${o.id}')">فعال‌سازی</button>
   <button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>`:''}
@@ -630,6 +636,11 @@ function viewProfile(){
   <div class="progress"><i style="width:${pct}%"></i></div></div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">📊 خرج ماهانه</h3>${barChart((p.spendChart||[]).map(x=>({label:x.month.slice(5),value:x.totalToman})))}</div>
   ${(p.renewals||[]).length?`<div class="card" style="margin-top:12px"><h3 style="margin-top:0">🔁 نزدیک انقضا</h3>${p.renewals.map(x=>`<div class="kv"><span>${esc(x.nameFa)}</span><b>${x.daysLeft<=0?'منقضی شده':fmt(x.daysLeft)+' روز مانده'}</b></div>`).join('')}</div>`:''}
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">💎 VIP</h3>
+  <p class="muted">${p.vip?.vip?`VIP فعاله${p.vip.expiresAt?' تا '+new Date(p.vip.expiresAt).toLocaleDateString('fa-IR'):''}؛ ${fmt(p.vip.discountPercent)}٪ تخفیف خودکار و اولویت فعال‌سازی.`:'با سطح الماس وفاداری (۵۰ میلیون تومان خرید) خودکار فعال می‌شه؛ تخفیف خودکار و اولویت فعال‌سازی.'}</p></div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎁 کارت هدیه</h3>
+  <div class="row"><input id="giftCode" placeholder="کد کارت هدیه" autocomplete="off"><button class="act" onclick="redeemGift()">ثبت کد</button></div>
+  <p class="muted">مبلغ کارت به کیف پولت اضافه می‌شه؛ هر کد فقط یک‌بار.</p></div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎫 تیکت پشتیبانی</h3>
   ${(p.tickets||[]).slice(0,5).map(x=>`<div class="kv"><span>${esc(x.id)} · ${x.status==='open'?'باز':'بسته'}</span><b>${esc(x.text.slice(0,60))}</b></div>${(x.replies||[]).slice(-1).map(r=>`<p class="muted">💬 ${esc(r.text)}</p>`).join('')}`).join('')||'<p class="muted">تیکتی نداری.</p>'}
   <textarea id="ticketText" rows="2" placeholder="مشکلت رو بنویس…"></textarea>
@@ -659,6 +670,12 @@ function viewAdmin(){
   <div class="row"><input id="admUid" inputmode="numeric" placeholder="شناسه کاربر"><input id="admNote" placeholder="یادداشت / دلیل"></div>
   <div class="row"><button class="ghost" onclick="adminNote()">ثبت یادداشت</button><button class="danger" onclick="adminBlacklist(true)">لیست سیاه</button><button class="ghost" onclick="adminBlacklist(false)">خروج از لیست</button></div>
   ${(adminData.blacklist||[]).map(x=>`<div class="kv"><span>${x.userId}</span><b>${esc(x.reason||'')}</b></div>`).join('')}</div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎁 کارت هدیه / 💎 VIP / 📥 خروجی</h3>
+  <div class="row"><input id="giftAmt" inputmode="numeric" placeholder="مبلغ کارت هدیه (تومان)"><button class="act" onclick="adminGift()">ساخت کارت</button></div>
+  <p class="muted" id="giftOut"></p>
+  ${(adminData.giftCards||[]).slice(0,5).map(x=>`<div class="kv"><span>🎁 ${fmt(x.amountToman)} تومان</span><b>${esc(x.status)}</b></div>`).join('')}
+  <div class="row"><input id="vipUid" inputmode="numeric" placeholder="شناسه کاربر VIP"><input id="vipDays" inputmode="numeric" placeholder="روز (۰=لغو)"><button class="ghost" onclick="adminVip()">ثبت VIP</button></div>
+  <div class="row"><button class="ghost" onclick="adminExport('orders')">📥 CSV سفارش‌ها</button><button class="ghost" onclick="adminExport('users')">📥 CSV کاربران</button></div></div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🧾 لاگ اقدامات</h3>
   ${(adminData.audit||[]).slice(0,15).map(x=>`<div class="kv"><span>${esc(x.action)}</span><b>${new Date(x.at).toLocaleString('fa-IR')}</b></div>`).join('')||'<p class="muted">لاگی نیست.</p>'}</div>
   <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>آخرین سفارش‌ها</h3>
@@ -722,6 +739,32 @@ async function doTicketReply(id){ await guard(async()=>{
 async function adminTicketClose(id){ await guard(async()=>{
   const r=await call('admin:ticket-close',{ticketId:id}); adminData.tickets=r.tickets;
   toast('تیکت بسته شد'); render(); }); }
+function downloadText(filename,text,type='text/plain;charset=utf-8'){
+  const blob=new Blob(['\ufeff'+text],{type}); const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function downloadInvoice(id){ await guard(async()=>{
+  const r=await call('invoice:get',{orderId:id}); downloadText(r.filename,r.text); toast('فاکتور دانلود شد 🧾'); }); }
+async function spinGo(){ await guard(async()=>{
+  const r=await call('spin:go'); S.profile=r.profile;
+  toast(r.already?'امروز قبلاً چرخوندی 🎡':(r.percent?`🎡 ${fmt(r.percent)}٪ تخفیف بردی!`:'🎡 این بار تخفیفی نیومد')); render(); }); }
+async function redeemGift(){ await guard(async()=>{
+  const code=$('#giftCode').value.trim(); if(!code) return toast('کد کارت هدیه رو وارد کن.');
+  const r=await call('gift:redeem',{code}); S.profile=r.profile;
+  toast(`🎁 ${fmt(r.amountToman)} تومان به کیف پولت اضافه شد`); render(); }); }
+async function adminGift(){ await guard(async()=>{
+  const amount=Number($('#giftAmt').value.replace(/[^0-9]/g,''));
+  const r=await call('admin:giftcard',{amount});
+  const el=$('#giftOut'); if(el) el.textContent=`کد کارت هدیه: ${r.code} (${fmt(r.amountToman)} تومان) — فقط همین یک‌بار نشون داده می‌شه.`;
+  adminData.giftCards=r.giftCards; toast('کارت هدیه ساخته شد 🎁'); }); }
+async function adminVip(){ await guard(async()=>{
+  const uid=Number($('#vipUid').value), days=Number($('#vipDays').value||30);
+  const r=await call('admin:vip',{userId:uid,days});
+  toast(r.vip?'VIP فعال شد 💎':'VIP لغو شد'); }); }
+async function adminExport(kind){ await guard(async()=>{
+  const r=await call('admin:export',{kind}); downloadText(r.filename,r.csv,'text/csv;charset=utf-8');
+  toast('خروجی CSV دانلود شد 📥'); }); }
 function render(){
   if(!S) return;
   const views={home:viewHome,shop:viewShop,cart:viewCart,services:viewServices,profile:viewProfile,admin:viewAdmin};

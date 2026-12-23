@@ -22,11 +22,17 @@ export function parseReferrer(text) {
 // Register the user on first sight; attribute the referral only then.
 // Returns true when this start newly recorded a referral.
 export async function recordStart(user, referrerId) {
-  if (!user?.id) return false;
+  if (!user?.id || user.is_bot) return false;
   try {
     const existing = await db.select().from(users).where(eq(users.tgId, user.id)).get();
-    if (existing) return false;
-    const validReferrer = referrerId && referrerId !== user.id ? referrerId : null;
+    if (existing && Number(existing.tgId) === Number(user.id)) return false;
+    // Anti-fraud: self-referral and invented referrer ids never attribute.
+    // The referrer must already be a known user of the bot.
+    let validReferrer = null;
+    if (referrerId && Number.isSafeInteger(referrerId) && referrerId > 0 && referrerId !== user.id) {
+      const ref = await db.select().from(users).where(eq(users.tgId, referrerId)).get();
+      if (ref && Number(ref.tgId) === Number(referrerId)) validReferrer = referrerId;
+    }
     await db.insert(users).values({
       tgId: user.id,
       username: user.username ?? null,

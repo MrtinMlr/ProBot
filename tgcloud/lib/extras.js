@@ -120,6 +120,7 @@ export const LOYALTY_LEVELS = [
   { id: 'bronze', fa: 'برنزی 🥉', en: 'Bronze 🥉', minSpent: 0, bonusPercent: 0 },
   { id: 'silver', fa: 'نقره‌ای 🥈', en: 'Silver 🥈', minSpent: 5000000, bonusPercent: 2 },
   { id: 'gold', fa: 'طلایی 🥇', en: 'Gold 🥇', minSpent: 20000000, bonusPercent: 5 },
+  { id: 'diamond', fa: 'الماس VIP 💎', en: 'Diamond VIP 💎', minSpent: 50000000, bonusPercent: 8 },
 ];
 export function loyaltyFor(spentToman = 0) {
   let cur = LOYALTY_LEVELS[0], next = null;

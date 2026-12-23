@@ -66,7 +66,7 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
       listPriceUsd: product.priceUsd, available: product.available === true, durationMonths: product.durationMonths ?? null, slaHours: product.slaHours ?? null, badges: product.badges ?? [],
     },
     serviceMargin: SERVICE_MARGIN, durationMonths: product.durationMonths ?? null,
-    usdTomanRate: usdTomanRate ?? null,
+    usdTomanRate: usdTomanRate ?? null, priceLockedAt: now, rateLocked: usdTomanRate != null,
     priceUsd,
     priceToman: usdTomanRate ? roundToman(priceUsd * usdTomanRate) : null,
     paymentMethod: opts.paymentMethod ?? null,
@@ -102,7 +102,7 @@ export async function updateOrder(userId, orderId, patch) {
   const i = orders.findIndex((o) => o.id === orderId);
   if (i < 0) return null;
   if (patch.status && !(ORDER_TRANSITIONS[orders[i].status] ?? []).includes(patch.status)) return orders[i];
-  const { priceUsd, priceToman, productId, userId: _u, ...safe } = patch;
+  const { priceUsd, priceToman, productId, userId: _u, usdTomanRate, productSnapshot, serviceMargin, discount, priceLockedAt, rateLocked, ...safe } = patch; // price-lock snapshot is immutable
   orders[i] = { ...orders[i], ...safe };
   await kv.set(key(userId), orders.slice(0, MAX_ORDERS));
   await indexOrder(orders[i]);

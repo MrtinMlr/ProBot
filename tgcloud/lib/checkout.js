@@ -2,25 +2,30 @@ import { createOrder, listOrders, updateOrder, getPromoApplied } from './orders.
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
 import { shopProduct, isProductAvailable, finalPriceUsd, roundToman } from './shop.js';
 import { loyaltyFor } from './extras.js';
-import { grantOrderRewards, auditLog } from './features.js';
+import { grantOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent } from './features.js';
 
 // Shared checkout/refund/activation logic for bot + Mini App.
 // KV has no transactions, so every multi-step money flow validates ALL
 // inputs first, moves money exactly once, and compensates (refund/cancel)
 // if a later step fails. Success is only reported after the money moved.
 
-export async function loyaltyDiscountPercent(userId) {
+export async function spentToman(userId) {
   const orders = await listOrders(userId);
-  const spent = orders.filter((o) => o.status === 'paid')
+  return orders.filter((o) => o.status === 'paid')
     .reduce((s, o) => s + (o.priceToman || 0), 0);
-  return loyaltyFor(spent).bonusPercent;
 }
-// Promo and loyalty do not stack; the better one wins.
+export async function loyaltyDiscountPercent(userId) {
+  return loyaltyFor(await spentToman(userId)).bonusPercent;
+}
+// Promo / loyalty / daily spin / VIP never stack; the best one wins.
 export async function effectiveDiscount(userId, productId) {
-  const [promo, loyalty] = await Promise.all([
-    getPromoApplied(userId, productId), loyaltyDiscountPercent(userId),
+  const spent = await spentToman(userId);
+  const [promo, spin, vip] = await Promise.all([
+    getPromoApplied(userId, productId),
+    spinDiscountPercent(userId).catch(() => 0),
+    vipDiscountPercent(userId, spent).catch(() => 0),
   ]);
-  return Math.max(promo, loyalty);
+  return Math.max(promo, loyaltyFor(spent).bonusPercent, spin, vip);
 }
 const priceWithDiscount = (product, discount) =>
   Math.round(finalPriceUsd(product) * (1 - discount / 100) * 100) / 100;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { __test } from './sdk-stub.mjs';
-import { rateCategoryView } from '../tgcloud/lib/rates.js';
+import { rateCategoryView, fetchJsonWithRetry } from '../tgcloud/lib/rates.js';
 import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS } from '../tgcloud/lib/shop.js';
 import {
   getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
@@ -13,9 +13,10 @@ import { addToCart, getCartResult, toggleFavorite } from '../tgcloud/lib/extras.
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
 import { statusLabel, trackOrderView, purchasesView, termsView } from '../tgcloud/lib/menu.js';
-import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, grantOrderRewards } from '../tgcloud/lib/features.js';
+import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, grantOrderRewards, createGiftCard, redeemGiftCard, listGiftCards, spinWheel, spinStatus, spinPrize, setVip, vipStatus, systemStatus, orderInvoiceText, ordersCsv, usersCsv, referralFraudCheck } from '../tgcloud/lib/features.js';
 import { creditWallet } from '../tgcloud/lib/wallet.js';
-import { parseStartParam } from '../tgcloud/lib/referral.js';
+import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
+import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -354,6 +355,90 @@ await test('round5: cashback + referral reward idempotent, renewal + spend chart
   const chart = monthlySpend([order], 6);
   assert.equal(chart.length, 6);
   assert.equal(chart[5].totalToman, 10000000);
+});
+
+
+await test('round6: gift card create/redeem once, hashed storage, expiry', async () => {
+  __test.store.set('wallet:91', { balance: 0, topups: [], ledger: [], locked: false });
+  const card = await createGiftCard(500000, { by: 1 });
+  assert.ok(card.code.startsWith('GIFT-'));
+  assert.equal(await createGiftCard(1000), null, 'below minimum rejected');
+  const r = await redeemGiftCard(91, card.code.toLowerCase());
+  assert.equal(r.ok, true); assert.equal(r.balance, 500000);
+  assert.equal((await redeemGiftCard(91, card.code)).code, 'ALREADY_YOURS');
+  assert.equal((await redeemGiftCard(92, card.code)).code, 'USED');
+  assert.equal((await getWallet(91)).balance, 500000, 'no double credit');
+  assert.equal((await redeemGiftCard(91, 'GIFT-XXXX-XXXX-XXXX')).code, 'INVALID');
+  const list = await listGiftCards();
+  assert.equal(list[0].status, 'redeemed');
+  assert.ok(!JSON.stringify(list).includes(card.code), 'admin list must not expose redeemable code');
+});
+
+await test('round6: daily spin once, discount in effectiveDiscount, VIP', async () => {
+  assert.equal(spinPrize(0), 0); assert.equal(spinPrize(0.99), 15);
+  const first = await spinWheel(93, 0.99);
+  assert.equal(first.ok, true); assert.equal(first.percent, 15);
+  const second = await spinWheel(93, 0.99);
+  assert.equal(second.ok, false); assert.equal(second.code, 'ALREADY_SPUN');
+  assert.equal((await spinStatus(93)).percent, 15);
+  assert.equal(await effectiveDiscount(93, 'claude-pro'), 15);
+  await setPromoApplied(93, 'claude-pro', 10);
+  assert.equal(await effectiveDiscount(93, 'claude-pro'), 15, 'best wins, no stacking');
+  const vip = await setVip(94, 30, 1);
+  assert.equal(vip.vip, true);
+  assert.equal((await vipStatus(94)).discountPercent, 5);
+  assert.equal(await effectiveDiscount(94, 'claude-pro'), 5);
+  await setVip(94, 0, 1);
+  assert.equal((await vipStatus(94)).vip, false);
+  assert.equal((await vipStatus(95, 50000000)).earned, true, 'diamond earns VIP');
+});
+
+await test('round6: system status, invoice text, CSV export guards', async () => {
+  const st = systemStatus({ maintenance: false, usdToman: 289500, flags: { shop: true, tickets: true } });
+  assert.equal(st.ok, true);
+  assert.equal(systemStatus({ maintenance: true, usdToman: null, flags: {} }).ok, false);
+  const order = await createOrder({ id: 96 }, shopProduct('claude-pro'), 289500, { paymentMethod: 'wallet' });
+  assert.equal(order.rateLocked, true); assert.ok(order.priceLockedAt);
+  const tampered = await updateOrder(96, order.id, { usdTomanRate: 1, discount: 90 });
+  assert.equal(tampered.usdTomanRate, 289500, 'price lock snapshot immutable');
+  assert.equal(tampered.discount, 0);
+  const inv = orderInvoiceText(order, 'fa');
+  assert.match(inv, /فاکتور پروبات/); assert.match(inv, /289,500/); assert.match(inv, new RegExp(order.id));
+  const csv = ordersCsv([{ id: 'PB-1', userId: 1, username: '=cmd', nameEn: 'a,"b"', priceUsd: 24, status: 'paid', createdAt: Date.now() }]);
+  assert.match(csv, /order_id,user_id/);
+  assert.match(csv, /'=cmd/, 'formula injection guard');
+  assert.match(csv, /"a,""b""/);
+  assert.match(usersCsv([{ id: 2, username: 'u', firstSeen: Date.now() }]), /user_id,username/);
+});
+
+await test('round6: referral fraud guards + recordStart attribution', async () => {
+  const base = { order: { userId: 97, status: 'paid', priceToman: 10000000 }, referrerId: 98 };
+  assert.equal(referralFraudCheck(base).ok, true);
+  assert.equal(referralFraudCheck({ ...base, referrerId: 97 }).reason, 'self_or_missing');
+  assert.equal(referralFraudCheck({ ...base, order: { ...base.order, priceToman: 1000 } }).reason, 'below_min_order');
+  assert.equal(referralFraudCheck({ ...base, accountAgeMs: 1000 }).reason, 'account_too_new');
+  assert.equal(referralFraudCheck({ ...base, rewardsToday: 99 }).reason, 'daily_cap');
+  assert.equal(referralFraudCheck({ ...base, referrerBlacklisted: true }).reason, 'blacklisted');
+  // Invented referrer id (not a known user) must not attribute.
+  __test.dbRows = [];
+  assert.equal(await recordStart({ id: 97 }, 424242), false);
+  assert.equal(await recordStart({ id: 97, is_bot: true }, 98), false);
+  assert.equal(await recordStart({ id: 97 }, 97), false);
+});
+
+await test('round6: external fetch retry with backoff, no retry on 4xx', async () => {
+  let calls = 0;
+  __test.fetchHandler = async () => { calls++; if (calls < 3) throw new Error('network'); return jsonResponse({ ok: 1 }); };
+  assert.deepEqual(await fetchJsonWithRetry('https://example.test/x', { baseDelayMs: 1 }), { ok: 1 });
+  assert.equal(calls, 3);
+  calls = 0;
+  __test.fetchHandler = async () => { calls++; return { ok: false, status: 404, json: async () => ({}) }; };
+  await assert.rejects(() => fetchJsonWithRetry('https://example.test/x', { baseDelayMs: 1 }), /http 404/);
+  assert.equal(calls, 1, '4xx must not retry');
+  calls = 0;
+  __test.fetchHandler = async () => { calls++; return { ok: false, status: 503, json: async () => ({}) }; };
+  await assert.rejects(() => fetchJsonWithRetry('https://example.test/x', { baseDelayMs: 1 }), /http 503/);
+  assert.equal(calls, 3, '5xx retries bounded');
 });
 
 console.log(`TESTS PASS (${passed})`);

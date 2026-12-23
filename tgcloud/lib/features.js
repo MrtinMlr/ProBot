@@ -1,7 +1,7 @@
 import { kv } from 'sdk';
-import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_REWARD_PERCENT, REFERRAL_REWARD_CAP_TOMAN } from './config.js';
-import { creditWallet, randomId } from './wallet.js';
-import { getReferrer } from './referral.js';
+import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_REWARD_PERCENT, REFERRAL_REWARD_CAP_TOMAN, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN_ACCOUNT_AGE_MS, REFERRAL_DAILY_REWARD_CAP, GIFT_CARD_MIN_TOMAN, GIFT_CARD_MAX_TOMAN, SPIN_PRIZES, VIP_DISCOUNT_PERCENT } from './config.js';
+import { creditWallet, randomId, getWallet, tehranDayStart } from './wallet.js';
+import { getReferrer, joinDate } from './referral.js';
 
 // Round-5 audit features. Everything here is kv-backed and fail-soft for
 // display paths; money credits go through creditWallet (idempotent by ref).
@@ -141,10 +141,21 @@ export async function grantOrderRewards(order) {
   if (flags.referralRewards && REFERRAL_REWARD_PERCENT > 0) {
     const referrerId = await getReferrer(order.userId).catch(() => null);
     if (referrerId && referrerId !== order.userId) {
-      const amount = Math.min(REFERRAL_REWARD_CAP_TOMAN, Math.floor(order.priceToman * REFERRAL_REWARD_PERCENT / 100));
-      // One reward per referred user (first activated order wins by ref).
-      if (amount > 0 && await creditWallet(referrerId, amount, `referral:${order.userId}`, 'referral') != null) {
-        out.referralReward = amount; out.referrerId = referrerId;
+      const [joined, refWallet, refBlack, userBlack] = await Promise.all([
+        joinDate(order.userId).catch(() => null), getWallet(referrerId).catch(() => null),
+        isBlacklisted(referrerId), isBlacklisted(order.userId),
+      ]);
+      const rewardsToday = (refWallet?.ledger ?? []).filter((x) => x.type === 'referral' && x.at >= tehranDayStart()).length;
+      const check = referralFraudCheck({ order, referrerId,
+        accountAgeMs: joined ? Date.now() - joined : null, rewardsToday,
+        referrerBlacklisted: refBlack, referredBlacklisted: userBlack });
+      if (!check.ok) out.referralBlocked = check.reason;
+      else {
+        const amount = Math.min(REFERRAL_REWARD_CAP_TOMAN, Math.floor(order.priceToman * REFERRAL_REWARD_PERCENT / 100));
+        // One reward per referred user (first activated order wins by ref).
+        if (amount > 0 && await creditWallet(referrerId, amount, `referral:${order.userId}`, 'referral') != null) {
+          out.referralReward = amount; out.referrerId = referrerId;
+        }
       }
     }
   }
@@ -175,3 +186,187 @@ export function dailyRevenue(orders = [], days = 14) {
   }
   return out;
 }
+
+// ---- Gift cards (admin-issued wallet credit codes) ----
+// Codes are stored by a non-reversible-ish key hash so a kv dump / admin
+// list never exposes a redeemable code; only the creation response shows it.
+const giftHash = (code) => {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (const c of String(code)) { h1 = Math.imul(h1 ^ c.charCodeAt(0), 0x01000193) >>> 0; h2 = Math.imul(h2 + c.charCodeAt(0), 0x85ebca6b) >>> 0; }
+  return `${h1.toString(36)}${h2.toString(36)}`;
+};
+export const normalizeGiftCode = (code) => String(code ?? '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40);
+export async function createGiftCard(amountToman, { expiresDays = 90, note = '', by = null } = {}) {
+  const amount = Number(amountToman);
+  if (!Number.isInteger(amount) || amount < GIFT_CARD_MIN_TOMAN || amount > GIFT_CARD_MAX_TOMAN) return null;
+  if (!await featureOn('giftCards')) return null;
+  const raw = randomId('GIFT').replace(/[^A-Z0-9]/gi, '').slice(-12).toUpperCase();
+  const code = `GIFT-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+  const card = { amountToman: amount, note: String(note).slice(0, 200), createdBy: by,
+    createdAt: Date.now(), expiresAt: Date.now() + Math.max(1, Number(expiresDays) || 90) * 86400000,
+    status: 'active', redeemedBy: null, redeemedAt: null };
+  if (!await set(`gift:${giftHash(code)}`, card)) return null;
+  const index = await getArr('admin:gift-cards');
+  index.unshift({ id: giftHash(code), amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt, note: card.note });
+  await set('admin:gift-cards', index.slice(0, 500));
+  await auditLog('gift.create', by, { amountToman: amount }).catch(() => {});
+  return { code, ...card };
+}
+export async function redeemGiftCard(uid, codeInput) {
+  if (!uid || !await featureOn('giftCards')) return { ok: false, code: 'DISABLED' };
+  const code = normalizeGiftCode(codeInput);
+  if (!code) return { ok: false, code: 'INVALID' };
+  const key = `gift:${giftHash(code)}`;
+  let card;
+  try { card = await kv.get(key); } catch { return { ok: false, code: 'ERROR' }; }
+  if (!card) return { ok: false, code: 'INVALID' };
+  if (card.status === 'redeemed') return { ok: false, code: card.redeemedBy === uid ? 'ALREADY_YOURS' : 'USED' };
+  if (card.status !== 'active') return { ok: false, code: 'DISABLED' };
+  if (card.expiresAt && Date.now() > card.expiresAt) return { ok: false, code: 'EXPIRED' };
+  if (await isBlacklisted(uid)) return { ok: false, code: 'BLACKLISTED' };
+  // Claim first, then credit (idempotent by ref). If credit fails, release
+  // the claim so the legitimate holder can retry; never report fake success.
+  const claimed = { ...card, status: 'redeemed', redeemedBy: uid, redeemedAt: Date.now() };
+  if (!await set(key, claimed)) return { ok: false, code: 'ERROR' };
+  const balance = await creditWallet(uid, card.amountToman, `gift:${giftHash(code)}`, 'gift');
+  if (balance == null) { await set(key, card); return { ok: false, code: 'ERROR' }; }
+  const index = await getArr('admin:gift-cards');
+  const i = index.findIndex((x) => x.id === giftHash(code));
+  if (i >= 0) { index[i] = { ...index[i], status: 'redeemed', redeemedBy: uid, redeemedAt: claimed.redeemedAt }; await set('admin:gift-cards', index); }
+  await auditLog('gift.redeem', uid, { amountToman: card.amountToman }).catch(() => {});
+  return { ok: true, amountToman: card.amountToman, balance };
+}
+export const listGiftCards = () => getArr('admin:gift-cards');
+
+// ---- Daily spin wheel (discount, one per Tehran day) ----
+export const tehranDayKey = (now = Date.now()) =>
+  new Date(now + 3.5 * 3600000).toISOString().slice(0, 10);
+export function spinPrize(roll = null) {
+  const total = SPIN_PRIZES.reduce((s, p) => s + p.weight, 0);
+  let r = roll == null ? (() => { try { return crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296; } catch { return Math.random(); } })() : roll;
+  r = Math.min(0.999999, Math.max(0, Number(r) || 0)) * total;
+  for (const p of SPIN_PRIZES) { if (r < p.weight) return p.percent; r -= p.weight; }
+  return 0;
+}
+export async function spinStatus(uid) {
+  const rec = await get(`spin:${uid}`, null);
+  const today = tehranDayKey();
+  const active = rec && rec.expiresAt > Date.now() ? rec.percent : 0;
+  return { spunToday: rec?.day === today, percent: active, day: rec?.day ?? null, expiresAt: rec?.expiresAt ?? null };
+}
+export async function spinWheel(uid, roll = null) {
+  if (!uid || !await featureOn('spinWheel')) return { ok: false, code: 'DISABLED' };
+  const today = tehranDayKey();
+  const existing = await get(`spin:${uid}`, null);
+  if (existing?.day === today) return { ok: false, code: 'ALREADY_SPUN', percent: existing.percent, expiresAt: existing.expiresAt };
+  const percent = spinPrize(roll);
+  // Valid through the end of tomorrow (Tehran) so a late-night spin is usable.
+  const expiresAt = Date.now() + 36 * 3600000;
+  if (!await set(`spin:${uid}`, { day: today, percent, at: Date.now(), expiresAt }))
+    return { ok: false, code: 'ERROR' };
+  return { ok: true, percent, expiresAt };
+}
+export async function spinDiscountPercent(uid) {
+  if (!uid || !await featureOn('spinWheel')) return 0;
+  const rec = await get(`spin:${uid}`, null);
+  return rec && rec.expiresAt > Date.now() ? Math.min(90, Math.max(0, Number(rec.percent) || 0)) : 0;
+}
+
+// ---- VIP (admin-granted, time-boxed) ----
+export async function setVip(uid, days = 30, by = null) {
+  if (!Number.isInteger(Number(uid)) || Number(uid) <= 0) return null;
+  const d = Number(days);
+  const rec = d > 0 ? { vip: true, grantedBy: by, grantedAt: Date.now(), expiresAt: Date.now() + d * 86400000 }
+    : { vip: false, grantedBy: by, grantedAt: Date.now(), expiresAt: null };
+  if (!await set(`vip:${uid}`, rec)) return null;
+  await auditLog(d > 0 ? 'vip.grant' : 'vip.revoke', by, { uid: Number(uid), days: d }).catch(() => {});
+  return rec;
+}
+export async function vipStatus(uid, spentToman = 0) {
+  const rec = uid ? await get(`vip:${uid}`, null) : null;
+  const granted = !!(rec?.vip && (!rec.expiresAt || rec.expiresAt > Date.now()));
+  const earned = spentToman >= 50000000; // diamond loyalty level
+  const active = granted || earned;
+  return { vip: active && await featureOn('vip'), granted, earned, expiresAt: granted ? rec.expiresAt : null,
+    discountPercent: active ? VIP_DISCOUNT_PERCENT : 0 };
+}
+export async function vipDiscountPercent(uid, spentToman = 0) {
+  return (await vipStatus(uid, spentToman)).discountPercent;
+}
+
+// ---- System status (honest, derived from real signals) ----
+export function systemStatus({ maintenance = false, usdToman = null, flags = {}, now = Date.now() } = {}) {
+  const services = [
+    { id: 'shop', fa: 'فروشگاه و سفارش', en: 'Shop & orders', ok: !maintenance && flags.shop !== false },
+    { id: 'rates', fa: 'نرخ دلار', en: 'USD rate', ok: Number(usdToman) > 0 },
+    { id: 'wallet', fa: 'کیف پول', en: 'Wallet', ok: !maintenance },
+    { id: 'tickets', fa: 'پشتیبانی و تیکت', en: 'Support tickets', ok: flags.tickets !== false },
+    { id: 'miniapp', fa: 'مینی‌اپ', en: 'Mini App', ok: true },
+  ];
+  return { ok: services.every((s) => s.ok), maintenance, usdToman: usdToman ?? null, checkedAt: now, services };
+}
+
+// ---- Downloadable invoice text (order snapshot = price lock proof) ----
+export function orderInvoiceText(order, lang = 'fa') {
+  if (!order) return null;
+  const fa = lang === 'fa';
+  const snap = order.productSnapshot ?? {};
+  const lines = [
+    fa ? 'فاکتور پروبات' : 'ProBot invoice', '━━━━━━━━━━━━━━━',
+    `${fa ? 'شماره سفارش' : 'Order ID'}: ${order.id}`,
+    `${fa ? 'محصول' : 'Product'}: ${fa ? order.nameFa : order.nameEn}`,
+    `${fa ? 'قیمت رسمی' : 'Official price'}: $${snap.listPriceUsd ?? '—'}`,
+    `${fa ? 'کارمزد خدمت' : 'Service margin'}: ${Math.round((order.serviceMargin ?? 0.2) * 100)}%`,
+    ...(order.discount ? [`${fa ? 'تخفیف' : 'Discount'}: ${order.discount}%`] : []),
+    `${fa ? 'مبلغ نهایی' : 'Final amount'}: $${order.priceUsd}${order.priceToman ? ` · ${Number(order.priceToman).toLocaleString('en-US')} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+    ...(order.usdTomanRate ? [`${fa ? 'نرخ دلار قفل‌شده' : 'Locked USD rate'}: ${Number(order.usdTomanRate).toLocaleString('en-US')} ${fa ? 'تومان' : 'Toman'}`] : []),
+    `${fa ? 'روش پرداخت' : 'Payment method'}: ${order.paymentMethod ?? '—'}`,
+    `${fa ? 'وضعیت پرداخت' : 'Payment status'}: ${order.status}`,
+    `${fa ? 'وضعیت فعال‌سازی' : 'Activation status'}: ${order.activationStatus ?? 'not_started'}`,
+    `${fa ? 'تاریخ ثبت' : 'Created'}: ${new Date(order.createdAt).toISOString()}`,
+    ...(order.paidAt ? [`${fa ? 'تاریخ پرداخت' : 'Paid'}: ${new Date(order.paidAt).toISOString()}`] : []),
+    '', fa ? 'قیمت و نرخ این سفارش هنگام ثبت قفل شده و با تغییر نرخ بازار عوض نمی‌شود.' : 'Price and rate were locked when this order was created.',
+    fa ? 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد.' : 'Activation guarantee: full refund if activation is impossible.',
+  ];
+  return lines.join('\n');
+}
+
+// ---- CSV export (admin) with spreadsheet formula-injection guard ----
+const csvCell = (v) => {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+export function toCsv(rows = [], columns = []) {
+  const head = columns.map((c) => csvCell(c.label ?? c.key)).join(',');
+  const body = rows.map((r) => columns.map((c) => csvCell(typeof c.value === 'function' ? c.value(r) : r[c.key])).join(','));
+  return [head, ...body].join('\r\n') + '\r\n';
+}
+export const ordersCsv = (orders = []) => toCsv(orders, [
+  { key: 'id', label: 'order_id' }, { key: 'userId', label: 'user_id' }, { key: 'username' },
+  { key: 'productId', label: 'product_id' }, { key: 'nameEn', label: 'product' },
+  { key: 'priceUsd', label: 'price_usd' }, { key: 'priceToman', label: 'price_toman' },
+  { key: 'status' }, { key: 'activationStatus', label: 'activation_status' },
+  { key: 'paymentMethod', label: 'payment_method' },
+  { label: 'created_at', value: (o) => o.createdAt ? new Date(o.createdAt).toISOString() : '' },
+  { label: 'paid_at', value: (o) => o.paidAt ? new Date(o.paidAt).toISOString() : '' },
+]);
+export const usersCsv = (users = []) => toCsv(users, [
+  { key: 'id', label: 'user_id' }, { key: 'username' },
+  { label: 'first_seen', value: (u) => u.firstSeen ? new Date(u.firstSeen).toISOString() : '' },
+  { label: 'last_seen', value: (u) => u.lastSeen ? new Date(u.lastSeen).toISOString() : '' },
+]);
+
+// ---- Referral anti-fraud (pure check, used before any reward credit) ----
+export function referralFraudCheck({ order, referrerId, accountAgeMs = null, rewardsToday = 0, referrerBlacklisted = false, referredBlacklisted = false } = {}) {
+  if (!order || !referrerId || referrerId === order.userId) return { ok: false, reason: 'self_or_missing' };
+  if (order.status !== 'paid') return { ok: false, reason: 'not_paid' };
+  if ((order.priceToman ?? 0) < REFERRAL_MIN_ORDER_TOMAN) return { ok: false, reason: 'below_min_order' };
+  if (accountAgeMs != null && accountAgeMs < REFERRAL_MIN_ACCOUNT_AGE_MS) return { ok: false, reason: 'account_too_new' };
+  if (rewardsToday >= REFERRAL_DAILY_REWARD_CAP) return { ok: false, reason: 'daily_cap' };
+  if (referrerBlacklisted || referredBlacklisted) return { ok: false, reason: 'blacklisted' };
+  return { ok: true };
+}
+export const setGiftWaiting = (uid) => set(`gift-wait:${uid}`, 1);
+export const getGiftWaiting = (uid) => get(`gift-wait:${uid}`);
+export const clearGiftWaiting = (uid) => set(`gift-wait:${uid}`, null);

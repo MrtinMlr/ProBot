@@ -4,14 +4,14 @@ import {
   helpView, settingsView, shopView, shopCategoryView, shopAiHubView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, popularView, trackOrderView, faqView, cartView, compareView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView,
+  searchPromptView, popularView, trackOrderView, faqView, cartView, compareView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getCompare, toggleCompare, clearCompare, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites } from '../lib/extras.js';
-import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets } from '../lib/features.js';
+import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, vipStatus, systemStatus, featureFlags, orderInvoiceText } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
@@ -19,6 +19,7 @@ import { checkoutWallet, checkoutSupport, effectiveDiscount } from '../lib/check
 import { getUsdToman } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, clearTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 
+const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
   const [w, orders, jd, fs] = await Promise.all([getWallet(user.id), listOrders(user.id), joinDate(user.id), firstSeen(user)]);
   const paid = orders.filter((o) => o.status === 'paid');
@@ -44,7 +45,7 @@ export default async function (payload) {
   const user = payload.from ?? {};
   let lang = await getLang(user);
   registerKnownUser(user);
-  if (user.id !== ADMIN_CHAT_ID && await isBlacklisted(user.id) && !['support','terms','about','menu'].includes(data)) {
+  if (user.id !== ADMIN_CHAT_ID && await isBlacklisted(user.id) && !['support','terms','about','menu','status'].includes(data)) {
     try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
@@ -52,7 +53,7 @@ export default async function (payload) {
     const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
     if (!rl.ok) { try { await api.editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
   }
-  if (user.id !== ADMIN_CHAT_ID && await maintenanceOn() && !['support','info','faq','help','channels','menu','lang:toggle'].includes(data) && !data.startsWith('faq:')) {
+  if (user.id !== ADMIN_CHAT_ID && await maintenanceOn() && !['support','info','faq','help','channels','menu','lang:toggle','status'].includes(data) && !data.startsWith('faq:')) {
     try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...maintenanceView(lang) }); } catch {}
     return;
   }
@@ -90,6 +91,11 @@ export default async function (payload) {
     ticket: async () => ticketsView(await listUserTickets(user.id), lang),
     'ticket:new': async () => { await setTicketWaiting(user.id); return ticketPromptView(lang); },
     renewals: async () => renewalsView(await listOrders(user.id), lang),
+    spin: async () => spinView(await spinStatus(user.id), lang),
+    gift: () => giftCardView(lang),
+    'gift:redeem': async () => { await setGiftWaiting(user.id); return giftPromptView(lang); },
+    vip: async () => { const orders = await listOrders(user.id); const spent = orders.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman??0),0); return vipView(await vipStatus(user.id, spent), lang); },
+    status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
     noop: () => ({ text: '…', reply_markup: mainMenu(lang) }),
   };
   if (user.id !== ADMIN_CHAT_ID && ((data==='shop' && !await featureOn('shop')) || (data==='cart' && !await featureOn('cart')))) {
@@ -109,6 +115,22 @@ export default async function (payload) {
     return;
   }
   let view=null;
+  if (data === 'spin:go') {
+    const r = await spinWheel(user.id);
+    view = r.ok
+      ? { text: r.percent > 0 ? (lang==='fa' ? `🎡 ${r.percent}٪ تخفیف بردی! روی خرید بعدی خودکار اعمال می‌شه.` : `🎡 You won ${r.percent}% off! It applies automatically to your next purchase.`) : (lang==='fa' ? '🎡 این بار تخفیفی نیومد. فردا دوباره بچرخون.' : '🎡 No discount this time. Spin again tomorrow.'),
+          reply_markup: { inline_keyboard: [[cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop','success')],[cb(t(lang).menuBtn,'menu','success')]] } }
+      : spinView(await spinStatus(user.id), lang);
+    try{await api.editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{}
+    return;
+  }
+  const invoiceM=/^invoice:([A-Za-z0-9-]+)$/.exec(data);
+  if (invoiceM) {
+    const order = await getOrder(user.id, invoiceM[1]);
+    view = invoiceTextView(order ? orderInvoiceText(order, lang) : null, invoiceM[1], lang);
+    try{await api.editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{}
+    return;
+  }
   const purchasesPage=/^purchases:(\d+)$/.exec(data);
   const favToggle=/^fav:toggle:([a-z0-9_-]+)$/.exec(data);
   const reviewPick=/^review:pick:([a-z0-9_-]+)$/.exec(data);
