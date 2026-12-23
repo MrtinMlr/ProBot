@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { finalPriceUsd, roundToman } from './shop.js';
+import { finalPriceUsd, roundToman, isProductAvailable, SERVICE_MARGIN } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 export { isExpired };
 
@@ -22,7 +22,22 @@ async function loadOrdersStrict(userId) {
   return v;
 }
 
+// Canonical lifecycle mapping. Payment status and activation status stay
+// separate in storage; this derived status is what users/admins should see.
+export const ORDER_FULFILLMENT_STATUSES = ['pending_payment', 'processing', 'fulfilled', 'failed', 'cancelled', 'expired', 'refunded'];
+export function orderFulfillmentStatus(order) {
+  if (!order) return null;
+  if (order.status === 'paid') {
+    if (order.activationStatus === 'activated') return 'fulfilled';
+    if (order.activationStatus === 'failed') return 'failed';
+    return 'processing';
+  }
+  return ORDER_FULFILLMENT_STATUSES.includes(order.status) ? order.status : 'pending_payment';
+}
+export const withFulfillmentStatus = (order) => order ? { ...order, fulfillmentStatus: orderFulfillmentStatus(order) } : order;
+
 export async function createOrder(user, product, usdTomanRate, opts={}) {
+  if (!isProductAvailable(product)) return null;
   let orders; try { orders = await loadOrdersStrict(user.id); } catch { return null; }
   const now = Date.now();
   // Double-tap guard: same product still pending within a minute = same order.
@@ -37,6 +52,15 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     productId: product.id,
     nameFa: product.nameFa,
     nameEn: product.nameEn,
+    // Immutable purchase snapshot: later catalog/rate changes never rewrite
+    // what this customer actually bought or the price they agreed to.
+    productSnapshot: {
+      id: product.id, category: product.category, subcategory: product.subcategory ?? null,
+      nameFa: product.nameFa, nameEn: product.nameEn,
+      listPriceUsd: product.priceUsd, available: product.available === true,
+    },
+    serviceMargin: SERVICE_MARGIN,
+    usdTomanRate: usdTomanRate ?? null,
     priceUsd,
     priceToman: usdTomanRate ? roundToman(priceUsd * usdTomanRate) : null,
     paymentMethod: opts.paymentMethod ?? null,
@@ -86,7 +110,7 @@ export async function indexOrder(order) {
     const list = Array.isArray(v) ? v : [];
     const summary = { id: order.id, userId: order.userId, username: order.username ?? null,
       nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman,
-      status: order.status, activationStatus: order.activationStatus ?? null,
+      status: order.status, activationStatus: order.activationStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
       paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null };
     const i = list.findIndex((o) => o.id === order.id);
     if (i >= 0) list[i] = summary; else list.unshift(summary);

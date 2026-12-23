@@ -7,6 +7,23 @@ const MAX_LEDGER = 200;
 export const TOPUP_PRESETS = [500000, 1000000, 2000000, 5000000];
 export const TOPUP_MIN = 100000;
 export const TOPUP_MAX = 100000000;
+// Daily financial guardrails (Tehran calendar day). Pending top-ups count
+// toward the top-up cap so repeated unpaid requests cannot bypass it.
+export const DAILY_TOPUP_LIMIT_TOMAN = 20000000;
+export const DAILY_DEBIT_LIMIT_TOMAN = 20000000;
+const TEHRAN_OFFSET_MS = 3.5 * 60 * 60 * 1000;
+export const tehranDayStart = (now = Date.now()) =>
+  Math.floor((now + TEHRAN_OFFSET_MS) / 86400000) * 86400000 - TEHRAN_OFFSET_MS;
+export function dailyWalletUsage(wallet, now = Date.now()) {
+  const start = tehranDayStart(now);
+  const topupToman = (wallet?.topups ?? [])
+    .filter((x) => x.createdAt >= start && ['pending_payment', 'paid'].includes(x.status))
+    .reduce((sum, x) => sum + (Number(x.amountToman) || 0), 0);
+  const debitToman = (wallet?.ledger ?? [])
+    .filter((x) => x.at >= start && x.type === 'purchase')
+    .reduce((sum, x) => sum + Math.abs(Number(x.amountToman) || 0), 0);
+  return { topupToman, debitToman, dayStart: start };
+}
 
 export const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 export const isExpired = (x) => x?.status === 'pending_payment' && Date.now() - (x.createdAt ?? 0) > PENDING_TTL_MS;
@@ -21,11 +38,11 @@ export function randomId(prefix) {
 export async function getWallet(uid) {
   try {
     const v = await kv.get(key(uid));
-    if (v == null) return { balance: 0, topups: [], ledger: [] };
+    if (v == null) return { balance: 0, topups: [], ledger: [], locked: false };
     if (typeof v === 'object' && Number.isFinite(Number(v.balance)) && Array.isArray(v.topups))
-      return { balance: Number(v.balance), topups: v.topups, ledger: Array.isArray(v.ledger) ? v.ledger : [] };
-    return { balance: 0, topups: [], ledger: [], error: true };
-  } catch { return { balance: 0, topups: [], ledger: [], error: true }; }
+      return { balance: Number(v.balance), topups: v.topups, ledger: Array.isArray(v.ledger) ? v.ledger : [], locked: v.locked === true };
+    return { balance: 0, topups: [], ledger: [], locked: false, error: true };
+  } catch { return { balance: 0, topups: [], ledger: [], locked: false, error: true }; }
 }
 // Global charge-id registry: one Telegram charge can credit exactly one record.
 export async function claimChargeId(chargeId, ref) {
@@ -66,7 +83,8 @@ export function parseAmount(text) {
 export async function createTopup(user, amountToman, usdTomanRate, stars) {
   if (!Number.isInteger(amountToman) || amountToman < TOPUP_MIN || amountToman > TOPUP_MAX) return null;
   const w = await getWallet(user.id);
-  if (w.error) return null;
+  if (w.error || w.locked) return null;
+  if (dailyWalletUsage(w).topupToman + amountToman > DAILY_TOPUP_LIMIT_TOMAN) return null;
   const now = Date.now();
   const dup = w.topups.find((x) => x.amountToman === amountToman && (x.status === 'pending_payment' || x.status === 'paid') && now - x.createdAt < 60000);
   if (dup) return dup;
@@ -118,7 +136,8 @@ export async function creditTopup(uid, id, patch = {}) {
 export async function debitWallet(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid);
-  if (w.error || w.balance < amountToman) return null;
+  if (w.error || w.locked || w.balance < amountToman) return null;
+  if (dailyWalletUsage(w).debitToman + amountToman > DAILY_DEBIT_LIMIT_TOMAN) return null;
   w.balance -= amountToman;
   addLedger(w, 'purchase', -amountToman, ref);
   await saveWallet(uid, w);
@@ -140,3 +159,18 @@ const waitKey = (uid) => `topup-wait:${uid}`;
 export async function setTopupWaiting(uid) { try { await kv.set(waitKey(uid), 1, { ttl: 600 }); } catch { try { await kv.set(waitKey(uid), 1); } catch {} } }
 export async function getTopupWaiting(uid) { try { return await kv.get(waitKey(uid)); } catch { return null; } }
 export async function clearTopupWaiting(uid) { try { await kv.set(waitKey(uid), null); } catch {} }
+
+// Admin wallet lock: blocks new top-ups and wallet spending. Refunds and
+// crediting an already-paid Stars top-up remain possible so paid money is
+// never trapped by the lock.
+export async function setWalletLocked(uid, locked) {
+  const w = await getWallet(uid);
+  if (w.error) return null;
+  w.locked = locked === true;
+  try { await saveWallet(uid, w); } catch { return null; }
+  return w;
+}
+export const isWalletLocked = async (uid) => {
+  const w = await getWallet(uid);
+  return w.error ? null : w.locked === true;
+};

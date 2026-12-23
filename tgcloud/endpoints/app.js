@@ -1,9 +1,9 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman } from '../lib/shop.js';
+import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, isProductAvailable } from '../lib/shop.js';
 import { getUsdToman, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { listOrders, createOrder, getOrder, updateOrder, listAllOrders } from '../lib/orders.js';
-import { getWallet, createTopup, debitWallet, refundWallet, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX } from '../lib/wallet.js';
+import { listOrders, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus } from '../lib/orders.js';
+import { getWallet, createTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX } from '../lib/wallet.js';
 import { getCart, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor } from '../lib/extras.js';
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats } from '../lib/referral.js';
@@ -15,12 +15,12 @@ const pub = (p, rate) => ({
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
   priceUsd: finalPriceUsd(p), listUsd: p.priceUsd,
   priceToman: rate ? roundToman(finalPriceUsd(p) * rate) : null,
-  stars: starsForUsd(finalPriceUsd(p)), sold: p.sold ?? 0,
+  stars: starsForUsd(finalPriceUsd(p)), sold: p.sold ?? 0, available: isProductAvailable(p),
 });
 const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman,
-  status: o.status, activationStatus: o.activationStatus ?? 'not_started',
+  status: o.status, activationStatus: o.activationStatus ?? 'not_started', fulfillmentStatus: orderFulfillmentStatus(o),
   paymentMethod: o.paymentMethod ?? null, createdAt: o.createdAt, paidAt: o.paidAt ?? null,
 });
 
@@ -34,7 +34,7 @@ async function profile(user) {
   return {
     user: { id: user.id, username: user.username ?? null, firstName: user.first_name ?? null },
     isAdmin: user.id === ADMIN_CHAT_ID,
-    balance: wallet.balance, ledger: (wallet.ledger ?? []).slice(0, 50),
+    balance: wallet.balance, walletLocked: wallet.locked === true, ledger: (wallet.ledger ?? []).slice(0, 50),
     topups: (wallet.topups ?? []).slice(0, 20),
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent,
     joinedAt: joined, referrals: refs, referralStats: refStats,
@@ -97,7 +97,7 @@ export default async function (input, ctx) {
       return { ok: true, category: cat, text: view.text };
     }
     case 'cart:add': {
-      if (!shopProduct(String(input.productId ?? ''))) throw new EndpointError('محصول پیدا نشد.');
+      if (!isProductAvailable(shopProduct(String(input.productId ?? '')))) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const r = await addToCart(user.id, String(input.productId));
       return { ok: true, full: !!r.full, cart: await cartState(user, rate) };
     }
@@ -135,7 +135,7 @@ export default async function (input, ctx) {
     }
     case 'order:create': {
       const p = shopProduct(String(input.productId ?? ''));
-      if (!p) throw new EndpointError('محصول پیدا نشد.');
+      if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const method = ['wallet', 'stars', 'card', 'usdt', 'ton', 'trx'].includes(input.method) ? input.method : 'card';
       if (method === 'wallet' && !rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
       const order = await createOrder(user, p, rate, { paymentMethod: method });
@@ -229,6 +229,13 @@ export default async function (input, ctx) {
         await refundWallet(uid, order.priceToman, orderId);
       try { await api.sendMessage({ chat_id: uid, text: `↩️ سفارشت بازپرداخت شد.\n🧾 ${orderId}\n🛍 ${order.nameFa}` }); } catch { /* customer unreachable */ }
       return { ok: true, order: orderPub(updated), starsRefunded };
+    }
+    case 'admin:wallet-lock': {
+      const uid = Number(input.userId);
+      if (!Number.isInteger(uid) || uid <= 0) throw new EndpointError('شناسه کاربر معتبر نیست.');
+      const wallet = await setWalletLocked(uid, !!input.locked);
+      if (!wallet) throw new EndpointError('تغییر وضعیت قفل کیف پول انجام نشد.');
+      return { ok: true, userId: uid, walletLocked: wallet.locked === true };
     }
     case 'admin:maintenance':
       await setMaintenance(!!input.on);

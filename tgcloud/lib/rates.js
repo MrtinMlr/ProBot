@@ -52,7 +52,7 @@ async function cached(key, load, force) {
     } catch { /* kv unavailable */ }
   }
   let data;
-  try { data = await load(); } catch (e) {
+  try { data = await load(force); } catch (e) {
     try { const hit = await kv.get(`rates:v2:${key}`); if (hit?.data) return { ...hit.data, _stale: true, _at: hit.at }; } catch { /* no stale */ }
     throw e;
   }
@@ -100,16 +100,16 @@ const tgju = (force) => cached('tgju', loadTgju, force);
 
 const LOADERS = {
   // ارز: USD base from open.er-api.com (attribution required by its terms).
-  currency: async () => {
-    try { return { free: await tgju(false) }; } catch { /* fallback below */ }
+  currency: async (force = false) => {
+    try { return { free: await tgju(force) }; } catch { /* fallback below */ }
     const j = await getJson('https://open.er-api.com/v6/latest/USD');
     const r = j?.rates ?? {};
     if (!plausible(r.EUR, 0.1, 10) || !plausible(r.IRR, 1000, 10000000)) throw new Error('implausible rates');
     return { rates: r, date: j.time_last_update_utc ?? null };
   },
   // طلا: spot per troy ounce from gold-api.com, plus IRR for toman grams.
-  gold: async () => {
-    try { const f = await tgju(false); if (f.gram18) return { free: f }; } catch { /* fallback below */ }
+  gold: async (force = false) => {
+    try { const f = await tgju(force); if (f.gram18) return { free: f }; } catch { /* fallback below */ }
     const [xau, xag, xpt] = await Promise.all([
       getJson('https://api.gold-api.com/price/XAU'),
       getJson('https://api.gold-api.com/price/XAG').catch(() => null),
@@ -117,7 +117,7 @@ const LOADERS = {
     ]);
     if (!plausible(xau?.price, 100, 100000)) throw new Error('implausible gold price');
     let irr = null;
-    try { irr = (await cached('currency', LOADERS.currency, false))?.rates?.IRR ?? null; } catch { /* optional */ }
+    try { irr = (await cached('currency', LOADERS.currency, force))?.rates?.IRR ?? null; } catch { /* optional */ }
     return { xau: xau.price, xag: xag?.price ?? null, xpt: xpt?.price ?? null, irr, date: xau.updatedAt ?? null };
   },
   // کریپتو: CoinGecko simple price with 24h change.

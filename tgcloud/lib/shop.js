@@ -81,13 +81,17 @@ export async function isNotified(categoryId, userId) {
   try { return (await kv.get(notifyKey(categoryId, userId))) === 1; } catch { return false; }
 }
 
-// Toggles the notify subscription; returns the new state.
+// Toggle honestly: callers must not claim success when KV read/write fails.
+// Returns { ok, notified, error? }; on failure `notified` is the last known
+// state (or null when even the current state could not be read).
 export async function toggleNotify(categoryId, userId) {
-  const next = !(await isNotified(categoryId, userId));
-  try {
-    await kv.set(notifyKey(categoryId, userId), next ? 1 : 0);
-  } catch { /* kv unavailable (local stub) */ }
-  return next;
+  let current;
+  try { current = (await kv.get(notifyKey(categoryId, userId))) === 1; }
+  catch { return { ok: false, notified: null, error: true }; }
+  const next = !current;
+  try { await kv.set(notifyKey(categoryId, userId), next ? 1 : 0); }
+  catch { return { ok: false, notified: current, error: true }; }
+  return { ok: true, notified: next };
 }
 
 export const AI_HUB_SUBCATEGORIES = [
@@ -105,7 +109,7 @@ export const aiSubcategory = (id) => AI_HUB_SUBCATEGORIES.find(c=>c.id===id) ?? 
 // Official US list prices checked 2026-12-23 (see report). Reference only:
 // Activation service (we pay in USD for the client). Toman = USD x live rate.
 const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => ({
-  id, category, ...(subcategory ? { subcategory } : {}), nameEn, nameFa, priceUsd, sold: 0,
+  id, category, ...(subcategory ? { subcategory } : {}), nameEn, nameFa, priceUsd, sold: 0, available: true,
   descriptionEn: 'Subscription activation service: you pay us, and we activate this official plan for you with USD payment. Final price includes our 20% service fee on top of the official US list price.',
   descriptionFa: 'خدمت فعال‌سازی اشتراک: شما به ما پرداخت می‌کنید و ما این پلن رسمی را با پرداخت دلاری برایتان فعال می‌کنیم. قیمت نهایی شامل ۲۰٪ کارمزد خدمت ما روی قیمت رسمی لیست آمریکاست.',
   warrantyEn: 'Not applicable yet', warrantyFa: 'فعلاً ندارد',
@@ -201,3 +205,9 @@ export function searchProducts(query, limit = 20) {
 }
 export const POPULAR_PRODUCT_IDS = ['chatgpt-plus','claude-pro','tg-premium-12m','gemini','google-ai-pro','spotify-individual','netflix-standard','youtube-individual','midjourney-basic','canva-pro','perplexity-pro','cursor-plus','discord-nitro','grok-plus','capcut-pro'];
 export const popularProducts = () => POPULAR_PRODUCT_IDS.map((id) => shopProduct(id)).filter(Boolean);
+
+// Availability is explicit per product. Anything not marked available is
+// display-only and must be rejected by every order/cart entry point.
+export const isProductAvailable = (product) => product?.available === true;
+export const categoryHasAvailableProducts = (category, subcategory = null) =>
+  shopProducts(category, subcategory).some(isProductAvailable);

@@ -9,7 +9,7 @@ import {
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts } from '../lib/shop.js';
+import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getCompare, toggleCompare, clearCompare, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
@@ -98,7 +98,7 @@ export default async function (payload) {
   const watchRemove=/^watch:remove:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
   if (faqM) view=faqView(lang, Number(faqM[1]));
   else if (trackM) view=trackOrderView(await getOrder(user.id, trackM[1]), lang);
-  else if (cartAdd && shopProduct(cartAdd[1])) { await addToCart(user.id, cartAdd[1]); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
+  else if (cartAdd && isProductAvailable(shopProduct(cartAdd[1]))) { await addToCart(user.id, cartAdd[1]); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
   else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
   else if (data==='cart:clear') { await clearCart(user.id); view=await cartView([], lang, await getBalance(user.id)); }
   else if (data==='cart:checkout:wallet' || data==='cart:checkout:support') {
@@ -196,7 +196,7 @@ export default async function (payload) {
     return;
   }
   const pay=/^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
-  if(pay && shopProduct(pay[2])){
+  if(pay && isProductAvailable(shopProduct(pay[2]))){
     let order=await createOrder(user,shopProduct(pay[2]),await getUsdToman(),{paymentMethod:pay[1],discount:await getPromoApplied(user.id,pay[2])});
     if(!order) return;
     if(pay[1]==='wallet' && order.status==='pending_payment' && order.priceToman){
@@ -209,7 +209,7 @@ export default async function (payload) {
     return;
   }
   const promo=/^shop:promo:([a-z0-9_-]+)$/.exec(data??'');
-  if(promo && shopProduct(promo[1])){
+  if(promo && isProductAvailable(shopProduct(promo[1]))){
     await setPromoWaiting(user.id,promo[1]);
     view=promoPromptView(shopProduct(promo[1]),lang);
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
@@ -234,8 +234,12 @@ export default async function (payload) {
     if(category.id==='aihub' && m[1]==='cat') view=await shopAiHubView(lang);
     else if(m[1]==='cat' && shopProducts(category.id).length) view=await shopProductListView(`${category.icon} ${category.name}`,shopProducts(category.id),lang,'shop',`shop:refresh:cat:${category.id}`);
     else {
-      const notified = m[1] === 'notify' ? await toggleNotify(category.id, user.id) : await isNotified(category.id, user.id);
-      view=shopCategoryView(category, lang, notified);
+      if (m[1] === 'notify') {
+        const result = await toggleNotify(category.id, user.id);
+        view = shopCategoryView(category, lang, result.notified === true, !result.ok);
+      } else {
+        view = shopCategoryView(category, lang, await isNotified(category.id, user.id));
+      }
     }
   }
   try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}

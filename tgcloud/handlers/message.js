@@ -15,7 +15,7 @@ import { getCart, getCompare, getWatchlist, addWatch, evaluateWatchlist, getSear
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
 
 export default async function (payload) {
@@ -158,8 +158,19 @@ export default async function (payload) {
     if (!id) { await setSearchWaiting(user.id); return send(trackPromptView(lang)); }
     return send(trackOrderView(await getOrder(user.id, id), lang));
   }
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/maintenance')) {
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/maintenance' || command === '/walletlock')) {
     const arg = text.slice(command.length).trim();
+    if (command === '/walletlock') {
+      const [uidRaw, stateRaw] = arg.split(/\s+/);
+      const uid = Number(uidRaw);
+      const locked = /^(on|lock|1|true|قفل)$/i.test(stateRaw ?? '');
+      const unlocked = /^(off|unlock|0|false|باز)$/i.test(stateRaw ?? '');
+      if (!Number.isInteger(uid) || uid <= 0 || (!locked && !unlocked))
+        return send({ text: 'استفاده: /walletlock USER_ID on|off' });
+      const wallet = await setWalletLocked(uid, locked);
+      if (!wallet) return send({ text: '❌ تغییر وضعیت قفل کیف پول انجام نشد.' });
+      return send({ text: locked ? `🔒 کیف پول کاربر ${uid} قفل شد.` : `🔓 قفل کیف پول کاربر ${uid} باز شد.` });
+    }
     if (command === '/maintenance') {
       const on = /^(on|1|true|روشن)$/i.test(arg);
       await setMaintenance(on);
@@ -212,7 +223,7 @@ export default async function (payload) {
       `⏳ در انتظار پرداخت: ${all.filter((o) => o.status === 'pending_payment').length}`,
       `↩️ بازپرداخت‌شده: ${all.filter((o) => o.status === 'refunded').length}`,
       `💵 مجموع فروش پرداخت‌شده: $${paid.reduce((a, o) => a + (o.priceUsd ?? 0), 0).toFixed(2)}`,
-      '', 'دستورها: /orders · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off'].join('\n') });
+      '', 'دستورها: /orders · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off · /walletlock USER_ID on|off'].join('\n') });
   }
   if (commands[command]) return send(await views[commands[command]]());
 

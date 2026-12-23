@@ -1,5 +1,6 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL } from './config.js';
-import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, shopProducts, finalPriceUsd, roundToman } from './shop.js';
+import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, shopProducts, finalPriceUsd, roundToman, isProductAvailable } from './shop.js';
+import { orderFulfillmentStatus } from './orders.js';
 import { getUsdToman } from './rates.js';
 import { loyaltyFor } from './extras.js';
 
@@ -29,7 +30,7 @@ export const STRINGS = {
     orderBtn: '🛒 ثبت سفارش', orderConfirmBtn: '✅ تأیید سفارش', orderCancelBtn: '❌ انصراف',
     orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل ۲۰٪ کارمزد خدمت ماست.',
     orderCreatedTitle: '✅ سفارش ثبت شد', orderId: 'شماره سفارش', orderStatus: 'وضعیت',
-    statusPending: '⏳ در انتظار پرداخت', statusPaid: '✅ پرداخت‌شده', statusCancelled: '❌ لغوشده', statusRefunded: '↩️ بازپرداخت‌شده', statusExpired: '⌛ منقضی‌شده',
+    statusPending: '⏳ در انتظار پرداخت', statusPaid: '✅ پرداخت‌شده', statusCancelled: '❌ لغوشده', statusRefunded: '↩️ بازپرداخت‌شده', statusExpired: '⌛ منقضی‌شده', statusProcessing: '⚙️ در حال انجام', statusFulfilled: '✅ انجام‌شده', statusFailed: '❌ ناموفق',
     orderPayNote: (id) => `برای پرداخت، شماره سفارش ${id} رو به پشتیبانی @${SUPPORT_USERNAME} بفرست.\nرمز عبور یا اطلاعات ورود اکانتت رو اینجا نفرست.`,
     orderConfirmNote: 'با تأیید، سفارش با وضعیت «در انتظار پرداخت» ثبت می‌شه و برای پرداخت به پشتیبانی راهنمایی می‌شی.',
     topupsTitle: '💳 شارژها', topupsEmpty: 'هنوز شارژی ثبت نشده.',
@@ -72,7 +73,7 @@ export const STRINGS = {
     orderBtn: '🛒 Place order', orderConfirmBtn: '✅ Confirm order', orderCancelBtn: '❌ Cancel',
     orderConfirmTitle: '🛒 Confirm order', feeNote: 'Final price includes our 20% service fee.',
     orderCreatedTitle: '✅ Order placed', orderId: 'Order ID', orderStatus: 'Status',
-    statusPending: '⏳ Pending payment', statusPaid: '✅ Paid', statusCancelled: '❌ Cancelled', statusRefunded: '↩️ Refunded', statusExpired: '⌛ Expired',
+    statusPending: '⏳ Pending payment', statusPaid: '✅ Paid', statusCancelled: '❌ Cancelled', statusRefunded: '↩️ Refunded', statusExpired: '⌛ Expired', statusProcessing: '⚙️ Processing', statusFulfilled: '✅ Fulfilled', statusFailed: '❌ Failed',
     orderPayNote: (id) => `To pay, send order ID ${id} to support @${SUPPORT_USERNAME}.\nDo not send your account password or login details here.`,
     orderConfirmNote: 'Confirming creates the order as pending payment and points you to support for payment.',
     topupsTitle: '💳 Top-ups', topupsEmpty: 'No top-ups yet.',
@@ -232,7 +233,7 @@ export function purchasesView(orders = [], lang = 'fa') {
   for (const o of orders) {
     lines.push(`🧾 ${o.id}`, `⭐ ${fa ? o.nameFa : o.nameEn}`,
       `⭐ ${fa ? 'قیمت' : 'Price'}: $${money(o.priceUsd)}${o.priceToman ? ` · ${money(roundToman(o.priceToman), 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
-      `⭐ ${s.orderStatus}: ${o.status === 'pending_payment' ? s.statusPending : o.status === 'paid' ? s.statusPaid : o.status === 'cancelled' ? s.statusCancelled : o.status}`, '');
+      `⭐ ${s.orderStatus}: ${statusLabel(orderFulfillmentStatus(o), lang)}`, '');
   }
   const rows = orders.slice(0, 10).map((o) => [cb(`🔎 ${o.id}`, `track:${o.id}`, 'primary')]);
   rows.push([cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]);
@@ -315,7 +316,7 @@ export async function shopAiHubView(lang='fa'){
 }
 export async function shopProductListView(title,products,lang='fa',back='shop',refresh='shop:refresh'){
  const rate=await getUsdToman();
- const rows=products.map(p=>[cb(`${lang==='fa'?p.nameFa:p.nameEn}: ${rate?`${money(roundToman(finalPriceUsd(p)*rate),0)} ${lang==='fa'?'تومان':'Toman'}`:`$${money(finalPriceUsd(p))}`}`,`shop:product:${p.id}`,'success')]);
+ const rows=products.map(p=>[cb(`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?(rate?`${money(roundToman(finalPriceUsd(p)*rate),0)} ${lang==='fa'?'تومان':'Toman'}`:`$${money(finalPriceUsd(p))}`):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
  if(!products.length) rows.push([cb(lang==='fa'?'هنوز محصولی ثبت نشده':'No products yet','shop:noop')]);
  rows.push([cb(t(lang).shopRefresh,refresh)]);
  rows.push([cb(lang==='fa'?'⬅️ بازگشت':'⬅️ Back',back),cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop')]);
@@ -323,9 +324,10 @@ export async function shopProductListView(title,products,lang='fa',back='shop',r
 }
 export async function shopProductView(p,lang='fa'){
  const fa=lang==='fa', rate=await getUsdToman();
- const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: $${money(finalPriceUsd(p))}${rate?` · ${money(roundToman(finalPriceUsd(p)*rate),0)} ${fa?'تومان':'Toman'}`:''}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you'}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${p.sold??0}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
+ const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: $${money(finalPriceUsd(p))}${rate?` · ${money(roundToman(finalPriceUsd(p)*rate),0)} ${fa?'تومان':'Toman'}`:''}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you'}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${p.sold??0}`,`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
  for(const d of p.details??[]) lines.push('',`⭐ ${fa?d.labelFa:d.labelEn}: ${fa?d.valueFa:d.valueEn}`);
- return {text:lines.join('\n'),reply_markup:{inline_keyboard:[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)],[cb(t(lang).shopRefresh,`shop:refresh:product:${p.id}`)],[cb(fa?'⬅️ بازگشت':'⬅️ Back',p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`),cb(fa?'🛍 کاتالوگ':'🛍 Catalog','shop')]]}};
+ const actionRows=isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)]]:[[cb(fa?'⚖️ مقایسه':'⚖️ Compare',`compare:toggle:${p.id}`)]];
+ return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,[cb(t(lang).shopRefresh,`shop:refresh:product:${p.id}`)],[cb(fa?'⬅️ بازگشت':'⬅️ Back',p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`),cb(fa?'🛍 کاتالوگ':'🛍 Catalog','shop')]]}};
 }
 export async function orderConfirmView(p, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang), rate = await getUsdToman(), price = finalPriceUsd(p);
@@ -370,7 +372,7 @@ export function shopView(lang = 'fa') {
   return { text: [s.shopTitle, '', s.shopBody].join('\n'), reply_markup: { inline_keyboard: rows } };
 }
 
-export function shopCategoryView(category, lang = 'fa', notified = false) {
+export function shopCategoryView(category, lang = 'fa', notified = false, notifyError = false) {
   const s = t(lang);
   const rows = [
     [cb(notified ? s.shopNotifyOff : s.shopNotify, `shop:notify:${category.id}`, notified ? 'danger' : 'success')],
@@ -378,6 +380,7 @@ export function shopCategoryView(category, lang = 'fa', notified = false) {
   ];
   const lines = [`${category.icon} ${category.name}`, '', s.shopComingSoon];
   if (notified) lines.push('', s.shopNotified);
+  if (notifyError) lines.push('', lang === 'fa' ? '⚠️ ثبت اعلان انجام نشد. دوباره تلاش کن.' : '⚠️ Could not save the notification setting. Try again.');
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: rows } };
 }
 
@@ -431,7 +434,9 @@ export const starsForUsd = (usd) => Math.max(1, Math.ceil(usd / STAR_USD));
 export const starsApprox = starsForUsd;
 const durationOf = (p, fa) => /1 year/i.test(p.nameEn) ? (fa?'یک سال':'1 year') : (fa?'یک ماه':'1 month');
 export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
-  const fa=lang==='fa', rate=await getUsdToman();
+  const fa=lang==='fa';
+  if (!isProductAvailable(p)) return {text:fa?'❌ این محصول فعلاً ناموجود و قابل سفارش نیست.':'❌ This product is currently unavailable.',reply_markup:{inline_keyboard:[[cb(fa?'⬅️ بازگشت':'⬅️ Back',`shop:product:${p.id}`),cb(t(lang).menuBtn,'menu','success')]]}};
+  const rate=await getUsdToman();
   const usd=Math.round(finalPriceUsd(p)*(1-discount/100)*100)/100;
   const toman=rate?roundToman(usd*rate):null;
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
@@ -511,7 +516,8 @@ export function starsStatusView(order, lang='fa'){
 // ---- Batch: search / popular / tracking / FAQ / cart / compare / watchlist / ledger / admin ----
 export const statusLabel = (status, lang = 'fa') => {
   const s = t(lang);
-  return { pending_payment: s.statusPending, paid: s.statusPaid, cancelled: s.statusCancelled,
+  return { pending_payment: s.statusPending, paid: s.statusPaid, processing: s.statusProcessing,
+    fulfilled: s.statusFulfilled, failed: s.statusFailed, cancelled: s.statusCancelled,
     refunded: s.statusRefunded, expired: s.statusExpired }[status] ?? status;
 };
 export const activationLabel = (status, lang = 'fa') => {
@@ -542,7 +548,7 @@ export function trackOrderView(order, lang = 'fa') {
     `🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa ? order.nameFa : order.nameEn}`,
     `💵 ${fa ? 'مبلغ' : 'Amount'}: $${money(order.priceUsd)}${order.priceToman ? ` · ${money(roundToman(order.priceToman), 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
-    `⭐ ${s.orderStatus}: ${statusLabel(order.status, lang)}`,
+    `⭐ ${s.orderStatus}: ${statusLabel(orderFulfillmentStatus(order), lang)}`,
     `🚀 ${fa ? 'وضعیت فعال‌سازی' : 'Activation'}: ${activationLabel(order.activationStatus, lang)}`,
     ...(order.paymentMethod ? [`💳 ${fa ? 'روش پرداخت' : 'Payment method'}: ${order.paymentMethod}`] : []),
     `📅 ${fa ? 'تاریخ ثبت' : 'Created'}: ${new Date(order.createdAt).toISOString().slice(0, 10)}`,

@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "status": "tgcloud status",
-    "run:message": "tgcloud run handlers/message"
+    "run:message": "tgcloud run handlers/message",
+    "test": "node --import ./tests/register.mjs tests/run.mjs",
+    "lint": "node tests/lint.mjs"
   },
   "devDependencies": {
     "@tgcloud/cli": "^0.3.0"
