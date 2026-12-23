@@ -16,8 +16,11 @@ export const tehranDayStart = (now = Date.now()) =>
   Math.floor((now + TEHRAN_OFFSET_MS) / 86400000) * 86400000 - TEHRAN_OFFSET_MS;
 export function dailyWalletUsage(wallet, now = Date.now()) {
   const start = tehranDayStart(now);
+  // Expired pending top-ups no longer count: an abandoned request must
+  // not lock the user out of topping up for the rest of the day.
   const topupToman = (wallet?.topups ?? [])
-    .filter((x) => x.createdAt >= start && ['pending_payment', 'paid'].includes(x.status))
+    .filter((x) => x.createdAt >= start && (x.status === 'paid'
+      || (x.status === 'pending_payment' && now - (x.createdAt ?? 0) <= PENDING_TTL_MS)))
     .reduce((sum, x) => sum + (Number(x.amountToman) || 0), 0);
   const debitToman = (wallet?.ledger ?? [])
     .filter((x) => x.at >= start && x.type === 'purchase')
@@ -87,7 +90,9 @@ export async function createTopup(user, amountToman, usdTomanRate, stars) {
   if (w.error || w.locked) return null;
   if (dailyWalletUsage(w).topupToman + amountToman > DAILY_TOPUP_LIMIT_TOMAN) return null;
   const now = Date.now();
-  const dup = w.topups.find((x) => x.amountToman === amountToman && (x.status === 'pending_payment' || x.status === 'paid') && now - x.createdAt < 60000);
+  // Persist expiry of stale pending top-ups so they stop counting/displaying as pending.
+  for (const x of w.topups) if (isExpired(x)) { x.status = 'expired'; x.expiredAt = now; }
+  const dup = w.topups.find((x) => x.amountToman === amountToman && x.status === 'pending_payment' && now - x.createdAt < 60000);
   if (dup) return dup;
   const topup = {
     id: randomId('TU'),

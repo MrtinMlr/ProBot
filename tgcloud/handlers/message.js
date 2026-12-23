@@ -10,8 +10,8 @@ import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate } from '../lib/referral.js';
 import { listOrders, listOrdersResult, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
-import { activateOrder, refundOrder } from '../lib/checkout.js';
-import { shopProduct, validateDiscount, checkDiscountLimits, redeemDiscount, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
+import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
+import { shopProduct, validateDiscount, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
 import { getCart, getCompare, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, clearSearchWaiting, getWatchWaiting, clearWatchWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
@@ -82,23 +82,37 @@ export default async function (payload) {
       try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ پرداخت تکراری سفارش\n🧾 ${order.id}\n🛍 ${order.nameFa}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بازپرداخت دستی استارز.` }); } catch {}
       return send({ text: fa ? '⚠️ این سفارش قبلاً پرداخت شده و پرداخت دوم ثبت نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This order was already paid; the second payment was not recorded. Contact support for a Stars refund.', reply_markup: mainMenu(lang) });
     }
-    const validOrder = order && payment.currency === 'XTR' && payment.total_amount === starsForUsd(order.priceUsd)
+    const expectedStars = order ? (order.stars ?? starsForUsd(order.priceUsd)) : null;
+    const validOrder = order && payment.currency === 'XTR' && payment.total_amount === expectedStars
       && (order.status === 'pending_payment' || order.status === 'paid') && !isExpired(order)
       && await claimChargeId(payment.telegram_payment_charge_id, order.id);
-    if (order && !validOrder) {
+    if (!order) {
+      // Money arrived for an order we cannot find (e.g. aged out of the
+      // capped history): never claim success; alert admin for manual refund.
+      const fa = lang === 'fa';
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز بدون سفارش پیدا‌شده\n🧾 payload: ${orderId ?? '—'}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}${user.username ? ' @' + user.username : ''}\n🔖 charge: ${payment.telegram_payment_charge_id ?? '—'}\nنیازمند بررسی و بازپرداخت دستی استارز.` }); } catch {}
+      return send({ text: fa ? '⚠️ پرداخت استارز دریافت شد ولی سفارشت پیدا نشد و چیزی ثبت نشد. ادمین خبردار شد؛ برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but your order was not found and nothing was recorded. Admin was alerted; contact support for a refund.', reply_markup: mainMenu(lang) });
+    }
+    if (!validOrder) {
       const fa = lang === 'fa';
       return send({ text: fa ? '❌ پرداخت با فاکتور مطابقت نداشت و سفارش پرداخت‌شده ثبت نشد. با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; the order was not marked paid. Contact support.', reply_markup: mainMenu(lang) });
     }
     if (validOrder) {
       const wasPaid = order.status === 'paid';
+      const beforeId = order.id;
       order = await updateOrder(user.id, order.id, {
         status: 'paid', paidAt: Date.now(), paymentMethod: 'stars',
         stars: payment.total_amount,
         telegramPaymentChargeId: payment.telegram_payment_charge_id ?? null,
         providerPaymentChargeId: payment.provider_payment_charge_id ?? null,
       });
+      if (!order || order.status !== 'paid') {
+        const fa = lang === 'fa';
+        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز ثبت نشد\n🧾 ${beforeId}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بررسی دستی.` }); } catch {}
+        return send({ text: fa ? '⚠️ پرداخت استارز دریافت شد ولی ثبت سفارش انجام نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but the order could not be recorded. Admin was alerted; contact support.', reply_markup: mainMenu(lang) });
+      }
       // Admin notification: successful Stars payment only, once per order.
-      if (order && !wasPaid) {
+      if (!wasPaid) {
         try {
           await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
             '⭐ پرداخت موفق استارز',
@@ -152,7 +166,9 @@ export default async function (payload) {
     faq: () => faqView(lang),
     search: async () => { await setSearchWaiting(user.id); return searchPromptView(lang); },
     popular: () => popularView(popularProducts(), lang),
-    cart: async () => cartView((await getCart(user.id)).map((id) => shopProduct(id)).filter(Boolean), lang, await getBalance(user.id)),
+    cart: async () => { const items = (await getCart(user.id)).map((id) => shopProduct(id)).filter(Boolean);
+      const discounts = []; for (const p of items) discounts.push(await effectiveDiscount(user.id, p.id));
+      return cartView(items, lang, await getBalance(user.id), discounts); },
     compare: async () => compareView((await getCompare(user.id)).map((id) => shopProduct(id)).filter(Boolean), lang),
     watchlist: async () => watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang),
     ledger: async () => { const w = await getWallet(user.id); return ledgerView(w.ledger ?? [], w.balance, lang); },
@@ -193,9 +209,12 @@ export default async function (payload) {
   if (command === '/track') {
     const id = text.split(/\s+/)[1];
     if (!id) { await setSearchWaiting(user.id); return send(trackPromptView(lang)); }
-    return send(trackOrderView(await getOrder(user.id, id), lang));
+    return send(trackOrderView(await getOrder(user.id, id.toUpperCase()), lang));
   }
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/vipgrant' || command === '/export')) {
+  // Direct order-id tracking: sending PB-... anytime shows the order.
+  if (/^PB-[A-Za-z0-9-]+$/i.test(text))
+    return send(trackOrderView(await getOrder(user.id, text.toUpperCase()), lang));
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/vipgrant' || command === '/export')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
@@ -221,6 +240,44 @@ export default async function (payload) {
         try { await api.sendMessage({ chat_id: u.id, text: arg }); sent++; } catch { failed++; }
       }
       return send({ text: `📣 پیام همگانی فرستاده شد: ${sent} موفق، ${failed} ناموفق (از ${Math.min(users.length, 500)} کاربر شناخته‌شده).` });
+    }
+    if (command === '/paid') {
+      // Manual payment confirmation (card / USDT / TON / TRX) for orders
+      // and top-ups: /paid ORDER_ID [USER_ID] or /paid TU-... [USER_ID].
+      const [targetId, uidRaw] = arg.split(/\s+/);
+      if (!targetId) return send({ text: 'استفاده: /paid ORDER_ID [USER_ID] یا /paid TU-ID [USER_ID]' });
+      if (/^TU-/i.test(targetId)) {
+        let uid = Number(uidRaw) || null;
+        let topup = uid ? await getTopup(uid, targetId.toUpperCase()) : null;
+        if (!topup && !uid) {
+          for (const u of (await listKnownUsers()).slice(0, 500)) {
+            topup = await getTopup(u.id, targetId.toUpperCase());
+            if (topup) { uid = u.id; break; }
+          }
+        }
+        if (!topup || !uid) return send({ text: 'شارژ پیدا نشد. شناسه کاربر رو هم بده: /paid TU-ID USER_ID' });
+        if (topup.status === 'paid') return send({ text: `ℹ️ شارژ ${topup.id} قبلاً پرداخت‌شده بود؛ دوباره شارژ نشد.` });
+        if (topup.status !== 'pending_payment') return send({ text: `❌ شارژ ${topup.id} وضعیت ${topup.status} داره و قابل تأیید نیست.` });
+        const r = await creditTopup(uid, topup.id, { paymentMethod: topup.paymentMethod ?? 'manual' });
+        if (!r.topup || r.topup.status !== 'paid') return send({ text: '❌ ثبت شارژ انجام نشد.' });
+        await auditLog('topup.paid.manual', user.id, { topupId: topup.id, uid }).catch(() => {});
+        try { await api.sendMessage({ chat_id: uid, text: `✅ پرداختت تأیید شد و کیف پولت شارژ شد.\n🧾 ${topup.id}\n💵 ${topup.amountToman.toLocaleString('en-US')} تومان\n👛 موجودی: ${r.balance.toLocaleString('en-US')} تومان` }); } catch {}
+        return send({ text: `✅ شارژ ${topup.id} تأیید و کیف پول کاربر ${uid} شارژ شد.` });
+      }
+      const all = await listAllOrders(500);
+      const summary = all.find((o) => o.id === targetId.toUpperCase());
+      const uid = Number(uidRaw) || summary?.userId;
+      if (!uid) return send({ text: 'سفارش پیدا نشد. شناسه کاربر رو هم بده: /paid ORDER_ID USER_ID' });
+      const order = await getOrder(uid, targetId.toUpperCase());
+      if (!order) return send({ text: 'سفارش پیدا نشد.' });
+      if (order.status === 'paid') return send({ text: `ℹ️ سفارش ${order.id} قبلاً پرداخت‌شده بود.` });
+      if (order.status !== 'pending_payment') return send({ text: `❌ سفارش ${order.id} وضعیت ${order.status} داره و قابل تأیید نیست.` });
+      if (order.paymentMethod === 'stars') return send({ text: '❌ سفارش استارزی فقط با پرداخت خودکار استارز تأیید می‌شه، نه دستی.' });
+      const updated = await updateOrder(uid, order.id, { status: 'paid', paidAt: Date.now(), paymentMethod: order.paymentMethod ?? 'manual' });
+      if (!updated || updated.status !== 'paid') return send({ text: '❌ ثبت پرداخت انجام نشد.' });
+      await auditLog('order.paid.manual', user.id, { orderId: order.id, uid, method: updated.paymentMethod }).catch(() => {});
+      try { await api.sendMessage({ chat_id: uid, text: `✅ پرداختت تأیید شد و سفارشت ثبت شد. فعال‌سازی شروع می‌شود.\n🧾 ${order.id}\n🛍 ${order.nameFa}` }); } catch {}
+      return send({ text: `✅ پرداخت سفارش ${order.id} تأیید شد. برای فعال‌سازی: /activate ${order.id}` });
     }
     if (command === '/refund' || command === '/activate') {
       const [orderId, uidRaw] = arg.split(/\s+/);
@@ -326,7 +383,7 @@ export default async function (payload) {
       `⏳ در انتظار پرداخت: ${all.filter((o) => o.status === 'pending_payment').length}`,
       `↩️ بازپرداخت‌شده: ${all.filter((o) => o.status === 'refunded').length}`,
       `💵 مجموع فروش پرداخت‌شده: $${paid.reduce((a, o) => a + (o.priceUsd ?? 0), 0).toFixed(2)}`,
-      '', 'دستورها: /orders · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off · /walletlock USER_ID on|off · /giftcard AMOUNT · /vipgrant USER_ID DAYS · /export orders|users'].join('\n') });
+      '', 'دستورها: /orders · /paid ORDER_ID · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off · /walletlock USER_ID on|off · /giftcard AMOUNT · /vipgrant USER_ID DAYS · /export orders|users'].join('\n') });
   }
   if (commands[command]) return send(await views[commands[command]]());
 
@@ -392,8 +449,8 @@ export default async function (payload) {
         return send(await invoiceView(product, lang, 0, await getBalance(user.id)));
       }
       const pct = check.percent;
-      await redeemDiscount(text, user.id);
-      await setPromoApplied(user.id, promoProductId, pct);
+      // Quota is NOT consumed here; only when the order is actually paid.
+      await setPromoApplied(user.id, promoProductId, pct, text);
       await send({ text: lang==='fa' ? `✅ کد تخفیف ${pct}٪ اعمال شد.` : `✅ ${pct}% discount applied.` });
       return send(await invoiceView(shopProduct(promoProductId), lang, pct, await getBalance(user.id)));
     }

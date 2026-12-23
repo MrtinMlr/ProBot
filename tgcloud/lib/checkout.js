@@ -1,4 +1,5 @@
-import { createOrder, listOrders, updateOrder, getPromoApplied } from './orders.js';
+import { createOrder, listOrders, updateOrder, getPromoAppliedRecord } from './orders.js';
+import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
 import { shopProduct, isProductAvailable, finalPriceUsd, roundToman } from './shop.js';
 import { loyaltyFor } from './extras.js';
@@ -18,14 +19,54 @@ export async function loyaltyDiscountPercent(userId) {
   return loyaltyFor(await spentToman(userId)).bonusPercent;
 }
 // Promo / loyalty / daily spin / VIP never stack; the best one wins.
-export async function effectiveDiscount(userId, productId) {
+// The promo code is attached only when the promo itself wins, so its
+// quota is consumed on payment only for a discount actually given.
+export async function effectiveDiscountInfo(userId, productId) {
   const spent = await spentToman(userId);
   const [promo, spin, vip] = await Promise.all([
-    getPromoApplied(userId, productId),
+    getPromoAppliedRecord(userId, productId),
     spinDiscountPercent(userId).catch(() => 0),
     vipDiscountPercent(userId, spent).catch(() => 0),
   ]);
-  return Math.max(promo, loyaltyFor(spent).bonusPercent, spin, vip);
+  const percent = Math.max(promo.percent, loyaltyFor(spent).bonusPercent, spin, vip);
+  return { percent, code: promo.code && promo.percent >= percent && percent > 0 ? promo.code : null };
+}
+export async function effectiveDiscount(userId, productId) {
+  return (await effectiveDiscountInfo(userId, productId)).percent;
+}
+
+// Admin must see every manual-payment order/top-up waiting for /paid;
+// Stars and wallet payments notify through their own success paths.
+export async function notifyPendingOrder(api, order, user = {}) {
+  if (!order || order.status !== 'pending_payment') return;
+  if (Date.now() - (order.createdAt ?? 0) > 10000) return; // duplicate-tap return, already notified
+  try {
+    await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
+      '🧾 سفارش جدید در انتظار پرداخت دستی', '',
+      `🧾 شماره سفارش: ${order.id}`,
+      `🛍 محصول: ${order.nameFa}`,
+      `💵 مبلغ: $${order.priceUsd}${order.priceToman ? ` · ${order.priceToman.toLocaleString('en-US')} تومان` : ''}`,
+      `💳 روش پرداخت: ${order.paymentMethod ?? '—'}`,
+      `👤 مشتری: ${user.username ? '@' + user.username : (order.username ? '@' + order.username : (user.first_name ?? '—'))}`,
+      `🆔 شناسه مشتری: ${order.userId}`,
+      '', `بعد از دریافت پول: /paid ${order.id}`,
+    ].join('\n') });
+  } catch { /* admin unreachable must not break checkout */ }
+}
+export async function notifyPendingTopup(api, topup, user = {}) {
+  if (!topup || topup.status !== 'pending_payment') return;
+  if (Date.now() - (topup.createdAt ?? 0) > 10000) return;
+  try {
+    await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
+      '👛 شارژ جدید در انتظار پرداخت دستی', '',
+      `🧾 شماره شارژ: ${topup.id}`,
+      `💵 مبلغ شارژ: ${topup.amountToman.toLocaleString('en-US')} تومان`,
+      `💳 روش پرداخت: ${topup.paymentMethod ?? '—'}`,
+      `👤 مشتری: ${user.username ? '@' + user.username : (topup.username ? '@' + topup.username : (user.first_name ?? '—'))}`,
+      `🆔 شناسه مشتری: ${topup.userId}`,
+      '', `بعد از دریافت پول: /paid ${topup.id}`,
+    ].join('\n') });
+  } catch { /* admin unreachable must not break checkout */ }
 }
 const priceWithDiscount = (product, discount) =>
   Math.round(finalPriceUsd(product) * (1 - discount / 100) * 100) / 100;
@@ -55,9 +96,9 @@ export async function checkoutWallet(user, productIds, rate) {
   // checkout must honour an applied discount code exactly like Stars/card.
   const lines = [];
   for (const p of products) {
-    const discount = await effectiveDiscount(user.id, p.id);
+    const { percent: discount, code } = await effectiveDiscountInfo(user.id, p.id);
     const usd = priceWithDiscount(p, discount);
-    lines.push({ product: p, usd, toman: roundToman(usd * rate), discount });
+    lines.push({ product: p, usd, toman: roundToman(usd * rate), discount, code });
   }
   const discount = Math.max(...lines.map((l) => l.discount));
   const totalToman = lines.reduce((s, l) => s + l.toman, 0);
@@ -74,7 +115,7 @@ export async function checkoutWallet(user, productIds, rate) {
   const created = [];
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
-      paymentMethod: 'wallet', discount: lines[i].discount, allowDuplicate: true,
+      paymentMethod: 'wallet', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true,
       checkoutId, checkoutIndex: i,
     });
     if (!order || order.status !== 'pending_payment' || order.priceToman !== lines[i].toman) {
@@ -115,10 +156,10 @@ export async function checkoutSupport(user, productIds, rate) {
   const created = [];
   let discount = 0;
   for (let i = 0; i < products.length; i++) {
-    const lineDiscount = await effectiveDiscount(user.id, products[i].id);
+    const { percent: lineDiscount, code } = await effectiveDiscountInfo(user.id, products[i].id);
     discount = Math.max(discount, lineDiscount);
     const order = await createOrder(user, products[i], rate, {
-      paymentMethod: 'card', discount: lineDiscount, allowDuplicate: true, checkoutId, checkoutIndex: i,
+      paymentMethod: 'card', discount: lineDiscount, discountCode: code, allowDuplicate: true, checkoutId, checkoutIndex: i,
     });
     if (!order) { await cancelOrders(user.id, created); return { ok: false, code: 'ORDER_FAILED', orders: [] }; }
     created.push(order);

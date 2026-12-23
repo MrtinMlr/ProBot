@@ -66,11 +66,17 @@ export async function checkDiscountLimits(code, userId) {
   } catch { return { ok: false, reason: 'error' }; }
   return { ok: true };
 }
-// Consume one use (called when a code is successfully applied).
-export async function redeemDiscount(code, userId) {
+// Consume one use. Called ONLY when an order is actually paid (never when
+// the code is merely applied), idempotent by payment ref (order id) so a
+// retried payment confirmation cannot burn quota twice.
+export async function redeemDiscount(code, userId, ref = null) {
+  if (!code) return false;
   try {
+    const claimKey = ref ? `discount-redeemed:${ref}` : null;
+    if (claimKey && await kv.get(claimKey)) return true;
     await kv.set(usesKey(code), Number(await kv.get(usesKey(code)) || 0) + 1);
     await kv.set(userUsesKey(code, userId), Number(await kv.get(userUsesKey(code, userId)) || 0) + 1);
+    if (claimKey) await kv.set(claimKey, String(code).trim().toUpperCase());
     return true;
   } catch { return false; }
 }
@@ -101,6 +107,10 @@ export const AI_HUB_SUBCATEGORIES = [
   { id:'qwen', icon:'🟣', name:'Qwen' }, { id:'grok', icon:'𝕏', name:'Grok' },
 ];
 export const aiSubcategory = (id) => AI_HUB_SUBCATEGORIES.find(c=>c.id===id) ?? null;
+// Only subcategories that actually have products are shown (no empty
+// Codex/DeepSeek/Kimi/GLM/Qwen buttons until real plans exist).
+export const aiHubSubcategories = () => AI_HUB_SUBCATEGORIES.filter(c =>
+  SHOP_PRODUCTS.some(p => p.subcategory === c.id));
 
 // Martin fills his own catalog here. Fields:
 // { id, category, subcategory?, nameFa, nameEn, priceUsd, sold,

@@ -1,5 +1,5 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL } from './config.js';
-import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, shopProducts, finalPriceUsd, roundToman, isProductAvailable } from './shop.js';
+import { SHOP_CATEGORIES, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -244,13 +244,17 @@ export function purchasesView(allOrders = [], lang = 'fa', error = false, page =
   rows.push([cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]);
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
 }
-export function topupsView(topups = [], lang = 'fa', balance = 0) {
+export function topupsView(allTopups = [], lang = 'fa', balance = 0, page = 0) {
   const s = t(lang), fa = lang === 'fa';
+  const pg = paginate(allTopups, page, 5); const topups = pg.items;
   const lines = [s.topupsTitle, '', `👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${balText(balance, lang)}`, ''];
-  if (!topups.length) lines.push(s.topupsEmpty);
+  if (!allTopups.length) lines.push(s.topupsEmpty);
   for (const x of topups) lines.push(`🧾 ${x.id}`, `💵 ${money(x.amountToman, 0)} ${fa ? 'تومان' : 'Toman'}${x.stars ? ` · ${x.stars} ⭐` : ''}`,
-    `⭐ ${s.orderStatus}: ${x.status === 'paid' ? s.statusPaid : x.status === 'cancelled' ? s.statusCancelled : s.statusPending}`, '');
-  return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: [[cb(s.addFunds, 'addfunds', 'success')], [cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]] } };
+    `⭐ ${s.orderStatus}: ${x.status === 'paid' ? s.statusPaid : x.status === 'cancelled' ? s.statusCancelled : x.status === 'expired' ? s.statusExpired : s.statusPending}`, '');
+  const rows = [[cb(s.addFunds, 'addfunds', 'success')]];
+  if (pg.totalPages > 1) rows.push([...(pg.hasPrev ? [cb(fa?'⬅️ قبلی':'⬅️ Prev', `topups:${pg.page-1}`)] : []), cb(`${pg.page+1}/${pg.totalPages}`, 'noop'), ...(pg.hasNext ? [cb(fa?'بعدی ➡️':'Next ➡️', `topups:${pg.page+1}`)] : [])]);
+  rows.push([cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]);
+  return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
 }
 export const promoView = (lang = 'fa') => simpleView(t(lang).promoTitle, t(lang).promoBody, lang);
 export const preorderView = (lang = 'fa') => simpleView(t(lang).preorderTitle, t(lang).preorderEmpty, lang);
@@ -314,8 +318,8 @@ const FA_CAT={aihub:'هوش مصنوعی | کلید API',chatgpt:'چت‌جی‌
 const money=(v,d=2)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const balText=(v,lang)=>v==null?(lang==='fa'?'⚠️ موقتاً قابل خواندن نیست':'⚠️ temporarily unreadable'):`${money(v,0)} ${lang==='fa'?'تومان':'Toman'}`;
 export async function shopAiHubView(lang='fa'){
- const rows=[[cb(lang==='fa'?'☯️ API کلاد و کدکس':'☯️ API CLAUDE & CODEX','shop:sub:claude','primary')]];
- for(let i=0;i<AI_HUB_SUBCATEGORIES.length;i+=2) rows.push(AI_HUB_SUBCATEGORIES.slice(i,i+2).map(c=>cb(`${c.icon} API ${c.name}`,`shop:sub:${c.id}`,'primary')));
+ const subs=aiHubSubcategories(); const rows=[];
+ for(let i=0;i<subs.length;i+=2) rows.push(subs.slice(i,i+2).map(c=>cb(`${c.icon} API ${c.name}`,`shop:sub:${c.id}`,'primary')));
  rows.push([cb(t(lang).shopRefresh,'shop:refresh:aihub')]);
  rows.push([cb(lang==='fa'?'⬅️ بازگشت':'⬅️ Back','shop'),cb(lang==='fa'?'🛍 کاتالوگ':'🛍 Catalog','shop')]);
  return {text:lang==='fa'?'🧩 هوش مصنوعی | کلید API\n\nیه سرویس رو انتخاب کن:':'🧩 AI HUB | API KEYS\n\nPick a service:',reply_markup:{inline_keyboard:rows}};
@@ -441,7 +445,8 @@ export const PAYMENT_METHODS = [
 export const STAR_USD = 0.013;
 export const starsForUsd = (usd) => Math.max(1, Math.ceil(usd / STAR_USD));
 export const starsApprox = starsForUsd;
-const durationOf = (p, fa) => /1 year/i.test(p.nameEn) ? (fa?'یک سال':'1 year') : (fa?'یک ماه':'1 month');
+const durationOf = (p, fa) => { const m = p.durationMonths ?? durationMonthsOf(p.nameEn ?? '');
+  return m >= 12 ? (fa?'یک سال':'1 year') : m === 6 ? (fa?'شش ماه':'6 months') : m === 3 ? (fa?'سه ماه':'3 months') : (fa?'یک ماه':'1 month'); };
 export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const fa=lang==='fa';
   if (!isProductAvailable(p)) return {text:fa?'❌ این محصول فعلاً ناموجود و قابل سفارش نیست.':'❌ This product is currently unavailable.',reply_markup:{inline_keyboard:[[cb(fa?'⬅️ بازگشت':'⬅️ Back',`shop:product:${p.id}`),cb(t(lang).menuBtn,'menu','success')]]}};
@@ -495,7 +500,7 @@ export function paymentInstructionsView(order, method, lang='fa'){
 
 // ---- Telegram Stars invoice screen (like the reference bot) ----
 export function starsInvoiceView(order, lang='fa'){
-  const fa=lang==='fa', stars=starsForUsd(order.priceUsd);
+  const fa=lang==='fa', stars=order.stars ?? starsForUsd(order.priceUsd);
   const text=[fa?'🧾 فاکتور پرداخت با استارز تلگرام (Telegram Stars)':'🧾 Telegram Stars payment invoice',
     '━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن':'Plan'}: ${fa?order.nameFa:order.nameEn}`,
@@ -601,14 +606,17 @@ export function faqView(lang = 'fa', index = null) {
       [{ text: t(lang).supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
       [cb(t(lang).menuBtn, 'menu', 'success')]] } };
 }
-export async function cartView(items, lang = 'fa', balance = 0) {
+export async function cartView(items, lang = 'fa', balance = 0, discounts = []) {
   const fa = lang === 'fa', rate = await getUsdToman();
   if (!items.length) return { text: fa ? '🛒 سبد خریدت خالیه.' : '🛒 Your cart is empty.',
     reply_markup: { inline_keyboard: [[cb(fa ? '🛍 کاتالوگ' : '🛍 Catalog', 'shop', 'success')], [cb(t(lang).menuBtn, 'menu', 'success')]] } };
-  const totalUsd = Math.round(items.reduce((a, p) => a + finalPriceUsd(p), 0) * 100) / 100;
-  const totalToman = rate ? roundToman(totalUsd * rate) : null;
+  // Totals must match checkout exactly: per-item effective discount
+  // (promo/loyalty/spin/VIP) and per-item Toman rounding.
+  const lineUsd = items.map((p, i) => Math.round(finalPriceUsd(p) * (1 - (discounts[i] ?? 0) / 100) * 100) / 100);
+  const totalUsd = Math.round(lineUsd.reduce((a, v) => a + v, 0) * 100) / 100;
+  const totalToman = rate ? lineUsd.reduce((a, v) => a + roundToman(v * rate), 0) : null;
   const lines = [fa ? '🛒 سبد خرید' : '🛒 Cart', ''];
-  items.forEach((p, i) => lines.push(`${i + 1}. ${fa ? p.nameFa : p.nameEn} — $${money(finalPriceUsd(p))}`));
+  items.forEach((p, i) => lines.push(`${i + 1}. ${fa ? p.nameFa : p.nameEn} — $${money(lineUsd[i])}${discounts[i] ? ` (${fa ? 'تخفیف' : 'discount'} ${discounts[i]}٪)` : ''}`));
   lines.push('', `💵 ${fa ? 'مجموع' : 'Total'}: $${money(totalUsd)}${totalToman ? ` · ${money(totalToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
     `👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${balText(balance, lang)}`);
   const rows = items.map((p, i) => [cb(`🗑️ ${i + 1}. ${fa ? p.nameFa : p.nameEn}`, `cart:remove:${i}`, 'danger')]);

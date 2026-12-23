@@ -15,7 +15,7 @@ import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listU
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
-import { checkoutWallet, checkoutSupport, effectiveDiscount } from '../lib/checkout.js';
+import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
 import { getUsdToman } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, clearTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 
@@ -28,6 +28,12 @@ async function profileStats(user) {
     spent: paid.reduce((a, o) => a + (o.priceToman ?? 0), 0) };
 }
 const cartItems = async (uid) => (await getCart(uid)).map((id) => shopProduct(id)).filter(Boolean);
+const cartViewFor = async (user, lang) => {
+  const items = await cartItems(user.id);
+  const discounts = [];
+  for (const p of items) discounts.push(await effectiveDiscount(user.id, p.id));
+  return cartView(items, lang, await getBalance(user.id), discounts);
+};
 async function makeTopup(user, amount) {
   const rate = await getUsdToman();
   const stars = rate ? starsForUsd(amount / rate) : null;
@@ -79,7 +85,7 @@ export default async function (payload) {
     help: () => helpView(lang),
     settings: () => settingsView(lang),
     faq: () => faqView(lang),
-    cart: async () => cartView(await cartItems(user.id), lang, await getBalance(user.id)),
+    cart: async () => cartViewFor(user, lang),
     compare: async () => compareView((await getCompare(user.id)).map((id) => shopProduct(id)).filter(Boolean), lang),
     watchlist: async () => watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang),
     ledger: async () => { const w = await getWallet(user.id); return ledgerView(w.ledger ?? [], w.balance, lang); },
@@ -132,6 +138,7 @@ export default async function (payload) {
     return;
   }
   const purchasesPage=/^purchases:(\d+)$/.exec(data);
+  const topupsPage=/^topups:(\d+)$/.exec(data);
   const favToggle=/^fav:toggle:([a-z0-9_-]+)$/.exec(data);
   const reviewPick=/^review:pick:([a-z0-9_-]+)$/.exec(data);
   const reviewRate=/^review:([a-z0-9_-]+):([1-5])$/.exec(data);
@@ -143,6 +150,7 @@ export default async function (payload) {
   const watchAdd=/^watch:add:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
   const watchRemove=/^watch:remove:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
   if (purchasesPage) { const r=await listOrdersResult(user.id); view=purchasesView(r.orders, lang, r.error, Number(purchasesPage[1])); }
+  else if (topupsPage) { const w=await getWallet(user.id); view=topupsView(w.topups, lang, w.balance, Number(topupsPage[1])); }
   else if (favToggle && shopProduct(favToggle[1])) {
     if (!await featureOn('favorites')) view={text:lang==='fa'?'❤️ علاقه‌مندی‌ها موقتاً غیرفعاله.':'❤️ Favorites are temporarily disabled.',reply_markup:mainMenu(lang)};
     else { const r=await toggleFavorite(user.id, favToggle[1]);
@@ -160,8 +168,8 @@ export default async function (payload) {
   else if (trackM) view=trackOrderView(await getOrder(user.id, trackM[1]), lang);
   else if (cartAdd && isProductAvailable(shopProduct(cartAdd[1]))) { const r=await addToCart(user.id, cartAdd[1]);
     view = r.error ? { text: lang==='fa'?'❌ سبد خرید موقتاً قابل ذخیره نیست. دوباره تلاش کن.':'❌ Cart could not be saved. Try again.', reply_markup:{inline_keyboard:[[cb(t(lang).menuBtn,'menu','success')]]} }
-      : await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
-  else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
+      : await cartViewFor(user, lang); }
+  else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartViewFor(user, lang); }
   else if (data==='cart:clear') { await clearCart(user.id); view=await cartView([], lang, await getBalance(user.id)); }
   else if (data==='cart:checkout:wallet' || data==='cart:checkout:support') {
     const ids=await getCart(user.id); const rate=await getUsdToman();
@@ -179,6 +187,7 @@ export default async function (payload) {
           ?? (lang==='fa'?'❌ خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Checkout failed and nothing was charged. Try again.');
         view={ text:msg, reply_markup:{inline_keyboard:[[cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart','cart','primary')],[cb(t(lang).menuBtn,'menu','success')]]} };
       } else {
+        if (data==='cart:checkout:support') for (const o of r.orders) await notifyPendingOrder(api, o, user);
         await clearCart(user.id);
         view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}`),'',
           data.endsWith('wallet')?(lang==='fa'?'از کیف پول پرداخت شد و فعال‌سازی شروع می‌شود.':'Paid from wallet; activation will start.'):(lang==='fa'?'شماره سفارش‌ها رو به پشتیبانی بفرست تا پرداخت رو تکمیل کنی.':'Send the order IDs to support to complete payment.')].join('\n'),
@@ -227,8 +236,10 @@ export default async function (payload) {
     let topup=await getTopup(user.id,tuPay[2]);
     if(!topup) return;
     if(topup.status!=='pending_payment' || isExpired(topup)) return;
+    const firstManualChoice = !topup.paymentMethod;
     topup=await updateTopup(user.id,topup.id,{paymentMethod:tuPay[1]});
     if(!topup) return;
+    if(tuPay[1]!=='stars' && firstManualChoice) await notifyPendingTopup(api, topup, user);
     view=tuPay[1]==='stars' ? topupStarsView(topup,lang) : topupInstructionsView(topup,tuPay[1],lang);
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
@@ -238,8 +249,8 @@ export default async function (payload) {
   if(starsAct){
     const order=await getOrder(user.id,starsAct[2]);
     if(starsAct[1]==='pay' && order && order.status==='pending_payment' && !isExpired(order)){
-      const stars=starsForUsd(order.priceUsd);
-      await updateOrder(user.id,order.id,{stars});
+      const stars=order.stars ?? starsForUsd(order.priceUsd);
+      if (!order.stars) await updateOrder(user.id,order.id,{stars});
       await api.sendInvoice({
         chat_id: chatId,
         title: lang==='fa' ? 'پرداخت با استارز تلگرام' : 'Telegram Stars payment',
@@ -270,8 +281,10 @@ export default async function (payload) {
         try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return; }
       order=r.orders[0];
     } else {
-      order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:await effectiveDiscount(user.id,pay[2])});
+      const info=await effectiveDiscountInfo(user.id,pay[2]);
+      order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code});
       if(!order) return;
+      if(pay[1]!=='stars') await notifyPendingOrder(api, order, user);
     }
     view=pay[1]==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,pay[1],lang);
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}

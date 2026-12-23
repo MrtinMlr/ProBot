@@ -1,12 +1,12 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, AI_HUB_SUBCATEGORIES, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, isProductAvailable } from '../lib/shop.js';
+import { SHOP_CATEGORIES, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, isProductAvailable } from '../lib/shop.js';
 import { getUsdToman, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied } from '../lib/orders.js';
-import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount } from '../lib/checkout.js';
+import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
 import { getWallet, createTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX } from '../lib/wallet.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
-import { validateDiscount, checkDiscountLimits, redeemDiscount } from '../lib/shop.js';
+import { validateDiscount, checkDiscountLimits } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats } from '../lib/referral.js';
 import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
@@ -18,7 +18,7 @@ const pub = (p, rate, sold = {}, favorites = []) => ({
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
   priceUsd: finalPriceUsd(p), listUsd: p.priceUsd,
   priceToman: rate ? roundToman(finalPriceUsd(p) * rate) : null,
-  stars: starsForUsd(finalPriceUsd(p)), sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: /1 year/i.test(p.nameEn) ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
+  stars: starsForUsd(finalPriceUsd(p)), sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
 });
 const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, productId: o.productId ?? null,
@@ -54,10 +54,17 @@ async function profile(user) {
 
 async function cartState(user, rate) {
   const { items: ids, error: cartError } = await getCartResult(user.id);
-  const items = ids.map((id, index) => {
-    const p = shopProduct(id);
-    return p ? { index, ...pub(p, rate) } : null;
-  }).filter(Boolean);
+  const items = [];
+  for (let index = 0; index < ids.length; index++) {
+    const p = shopProduct(ids[index]);
+    if (!p) continue;
+    // Per-item effective discount + per-item rounding, matching checkout.
+    const discount = await effectiveDiscount(user.id, p.id);
+    const priceUsd = Math.round(finalPriceUsd(p) * (1 - discount / 100) * 100) / 100;
+    items.push({ index, ...pub(p, rate), discount, priceUsd,
+      priceToman: rate ? roundToman(priceUsd * rate) : null,
+      stars: starsForUsd(priceUsd) });
+  }
   return {
     error: cartError, items,
     totalUsd: Math.round(items.reduce((s, i) => s + i.priceUsd, 0) * 100) / 100,
@@ -91,7 +98,7 @@ export default async function (input, ctx) {
       const [prof, cart, sold] = await Promise.all([profile(user), cartState(user, rate), soldCounts()]);
       return {
         ok: true, maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags(),
-        categories: SHOP_CATEGORIES, subcategories: AI_HUB_SUBCATEGORIES,
+        categories: SHOP_CATEGORIES, subcategories: aiHubSubcategories(),
         popular: popularProducts().map((p) => pub(p, rate, sold, prof.favorites)),
         profile: prof, cart, topupPresets: TOPUP_PRESETS,
         systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }),
@@ -108,7 +115,7 @@ export default async function (input, ctx) {
       else if (input.category) list = shopProducts(String(input.category));
       else list = popularProducts();
       if (input.duration === 'month' || input.duration === 'year')
-        list = list.filter((p) => (/1 year/i.test(p.nameEn) ? 'year' : 'month') === input.duration);
+        list = list.filter((p) => ((p.durationMonths ?? 1) >= 12 ? 'year' : 'month') === input.duration);
       const maxUsd = Number(input.maxUsd);
       if (Number.isFinite(maxUsd) && maxUsd > 0) list = list.filter((p) => finalPriceUsd(p) <= maxUsd);
       if (input.sort === 'priceAsc') list = [...list].sort((a, b) => finalPriceUsd(a) - finalPriceUsd(b));
@@ -173,7 +180,8 @@ export default async function (input, ctx) {
           perUser: 'قبلاً از این کد استفاده کردی.', min: `این کد برای خریدهای بالای $${check.minUsd} است.` }[reason]
           ?? 'این کد تخفیف معتبر نیست.', { code: 'PROMO_INVALID' });
       }
-      if (!await redeemDiscount(code, user.id) || !await setPromoApplied(user.id, p.id, check.percent))
+      // Quota consumed only on actual payment, not on apply.
+      if (!await setPromoApplied(user.id, p.id, check.percent, code))
         throw new EndpointError('ثبت کد تخفیف انجام نشد. دوباره تلاش کن.', { code: 'PROMO_ERROR' });
       const discount = await effectiveDiscount(user.id, p.id);
       return { ok: true, percent: check.percent, discount,
@@ -189,11 +197,13 @@ export default async function (input, ctx) {
         if (!r.ok) throw new EndpointError(r.code === 'INSUFFICIENT' ? 'موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.' : 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.', { code: r.code });
         return { ok: true, order: orderPub(r.orders[0]), profile: await profile(user) };
       }
-      const order = await createOrder(user, p, rate, { paymentMethod: method, discount: await effectiveDiscount(user.id, p.id) });
+      const info = await effectiveDiscountInfo(user.id, p.id);
+      const order = await createOrder(user, p, rate, { paymentMethod: method, discount: info.percent, discountCode: info.code });
       if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
+      if (method !== 'stars') await notifyPendingOrder(api, order, user);
       if (method === 'stars' && order.status === 'pending_payment') {
-        const stars = starsForUsd(order.priceUsd);
-        await updateOrder(user.id, order.id, { stars });
+        const stars = order.stars ?? starsForUsd(order.priceUsd);
+        if (!order.stars) await updateOrder(user.id, order.id, { stars });
         const invoiceLink = await api.createInvoiceLink({
           title: 'پرداخت با استارز تلگرام',
           description: `${order.nameFa} · ${order.id}`,
@@ -221,6 +231,7 @@ export default async function (input, ctx) {
         });
         return { ok: true, topup, invoiceLink };
       }
+      await notifyPendingTopup(api, topup, user);
       return { ok: true, topup, support: SUPPORT_USERNAME };
     }
     case 'ticket:create': {

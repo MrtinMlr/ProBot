@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { finalPriceUsd, roundToman, isProductAvailable, SERVICE_MARGIN } from './shop.js';
+import { finalPriceUsd, roundToman, isProductAvailable, SERVICE_MARGIN, redeemDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 export { isExpired };
 
@@ -46,8 +46,9 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
   if (!isProductAvailable(product)) return null;
   let orders; try { orders = await loadOrdersStrict(user.id); } catch { return null; }
   const now = Date.now();
-  // Double-tap guard: same product still pending within a minute = same order.
-  const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && (o.status === 'pending_payment' || o.status === 'paid') && now - o.createdAt < 60000);
+  // Double-tap guard: same product still PENDING within a minute = same
+  // order. A recently PAID order must never block buying the product again.
+  const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && o.status === 'pending_payment' && !isExpired(o) && now - o.createdAt < 60000);
   if (dup) return dup;
   const discount = Math.min(90, Math.max(0, Number(opts.discount) || 0));
   const priceUsd = Math.round(finalPriceUsd(product) * (1 - discount/100) * 100) / 100;
@@ -70,6 +71,8 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     priceUsd,
     priceToman: usdTomanRate ? roundToman(priceUsd * usdTomanRate) : null,
     paymentMethod: opts.paymentMethod ?? null,
+    discountCode: opts.discountCode ?? null,
+    stars: opts.stars ?? null,
     checkoutId: opts.checkoutId ?? null, checkoutIndex: opts.checkoutIndex ?? null,
     discount,
     status: 'pending_payment', activationStatus: 'not_started',
@@ -78,6 +81,10 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
   orders.unshift(order);
   await kv.set(key(user.id), orders.slice(0, MAX_ORDERS));
   await indexOrder(order);
+  // The applied promo now lives on this order; clear the applied state so
+  // the same code cannot discount a second pending order. Quota itself is
+  // only consumed when the order is paid (see updateOrder).
+  if (order.discountCode) await clearPromoApplied(user.id, product.id);
   return order;
 }
 
@@ -88,8 +95,10 @@ export async function getPromoWaiting(uid){try{return await kv.get(promoKey(uid)
 export async function clearPromoWaiting(uid){try{await kv.set(promoKey(uid),null);}catch{}}
 // Applied discount lives server-side; callback data must never carry the percent.
 const promoAppliedKey=(uid,pid)=>`promo-applied:${uid}:${pid}`;
-export async function setPromoApplied(uid,pid,pct){try{await kv.set(promoAppliedKey(uid,pid),pct,{ttl:1800});return true;}catch{try{await kv.set(promoAppliedKey(uid,pid),pct);return true;}catch{return false;}}}
-export async function getPromoApplied(uid,pid){try{const v=await kv.get(promoAppliedKey(uid,pid));return Math.min(90,Math.max(0,Number(v)||0));}catch{return 0;}}
+export async function setPromoApplied(uid,pid,pct,code=null){const v={percent:Math.min(90,Math.max(0,Number(pct)||0)),code:code?String(code).trim().toUpperCase():null};try{await kv.set(promoAppliedKey(uid,pid),v,{ttl:1800});return true;}catch{try{await kv.set(promoAppliedKey(uid,pid),v);return true;}catch{return false;}}}
+export async function getPromoAppliedRecord(uid,pid){try{const v=await kv.get(promoAppliedKey(uid,pid));if(v&&typeof v==='object')return{percent:Math.min(90,Math.max(0,Number(v.percent)||0)),code:v.code??null};return{percent:Math.min(90,Math.max(0,Number(v)||0)),code:null};}catch{return{percent:0,code:null};}}
+export async function getPromoApplied(uid,pid){return (await getPromoAppliedRecord(uid,pid)).percent;}
+export async function clearPromoApplied(uid,pid){try{await kv.set(promoAppliedKey(uid,pid),null);}catch{}}
 
 export async function getOrder(userId, orderId) {
   const orders = await listOrders(userId);
@@ -102,10 +111,16 @@ export async function updateOrder(userId, orderId, patch) {
   const i = orders.findIndex((o) => o.id === orderId);
   if (i < 0) return null;
   if (patch.status && !(ORDER_TRANSITIONS[orders[i].status] ?? []).includes(patch.status)) return orders[i];
-  const { priceUsd, priceToman, productId, userId: _u, usdTomanRate, productSnapshot, serviceMargin, discount, priceLockedAt, rateLocked, ...safe } = patch; // price-lock snapshot is immutable
+  const wasPending = orders[i].status === 'pending_payment';
+  const { priceUsd, priceToman, productId, userId: _u, usdTomanRate, productSnapshot, serviceMargin, discount, discountCode, priceLockedAt, rateLocked, ...safe } = patch; // price-lock snapshot is immutable
+  // Stars amount is locked once the invoice exists; never rewrite it.
+  if (orders[i].stars && safe.stars && safe.stars !== orders[i].stars) delete safe.stars;
   orders[i] = { ...orders[i], ...safe };
   await kv.set(key(userId), orders.slice(0, MAX_ORDERS));
   await indexOrder(orders[i]);
+  // Discount quota is consumed exactly here: first transition to paid.
+  if (wasPending && orders[i].status === 'paid' && orders[i].discountCode)
+    await redeemDiscount(orders[i].discountCode, userId, orders[i].id);
   return orders[i];
 }
 

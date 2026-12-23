@@ -1,22 +1,72 @@
 # ProBot
 
-A Telegram bot built on Telegram Serverless (`tgcloud`).
+A Telegram shop bot built on Telegram Serverless (`tgcloud`): subscription
+activation plans sold with a transparent service fee, a wallet, Telegram
+Stars payments, live rates, and a Mini App with an admin panel.
 
-Features:
-- Persian / English user menu with colored buttons
-- Shop catalog with subscription activation plans, prices in USD and Toman
-- Order flow with Telegram Stars payment
-- Live currency, gold, crypto and forex rates
-- Profile, referral link, channels and support
+## Features
 
-## Run
+- Persian / English menu with colored buttons and a persistent reply keyboard
+- Catalog of official subscription plans (USD list price + 20% service fee,
+  Toman at the free-market rate, rounded to the nearest 100,000)
+- Payments: Telegram Stars (automatic), wallet balance, and manual
+  card-to-card / USDT / TON / TRX confirmed by admin with `/paid`
+- Wallet with top-ups, ledger, daily limits, cashback, gift cards, VIP,
+  loyalty tiers, referral rewards, daily spin discount, promo codes
+  (quota consumed only when an order is actually paid)
+- Cart, favorites, compare, search, popular products, order tracking
+  (send the `PB-...` order ID anytime), support tickets, reviews
+- Live currency (free-market), gold, crypto and forex rates with fallbacks
+- Mini App (`dist/index.html` + `tgcloud/endpoints/app.js`): shop, cart,
+  wallet, orders, My Services, rates, profile, and an admin panel visible
+  only to the admin chat
+- Admin commands: `/admin`, `/orders`, `/paid ORDER_ID`, `/activate`,
+  `/refund`, `/broadcast`, `/maintenance on|off`, `/walletlock`,
+  `/blacklist`, `/note`, `/audit`, `/tickets`, `/flag`, `/giftcard`,
+  `/vipgrant`, `/export orders|users`
+
+## Layout
+
+- `tgcloud/handlers/` — one file per Telegram update type
+  (`message`, `callback_query`, `pre_checkout_query`)
+- `tgcloud/lib/` — shared logic used by both the bot and the Mini App
+  (menu, shop, orders, wallet, checkout, rates, features, extras)
+- `tgcloud/endpoints/app.js` — Mini App RPC endpoint (identity only from
+  verified initData; admin actions re-checked server-side)
+- `tgcloud/schema.js` — serverless SQL schema (referrals)
+- `dist/` — Mini App static frontend (single file, deployed by tgcloud)
+- `tests/` — automated tests with an in-memory SDK stub (no network)
+
+## Develop
 
 ```bash
 npm install
-npx tgcloud login
-npx tgcloud push
-npx tgcloud migrate --safe
+npm test        # automated tests
+npm run lint    # syntax check for all source files
 ```
 
-Code lives in `tgcloud/` (handlers, lib, schema). Credentials are kept in
-`.tgcloud/` and are never committed.
+## Deploy
+
+```bash
+npx tgcloud login   # CLI token from BotFather; kept in .tgcloud/, never committed
+npx tgcloud push
+npx tgcloud migrate --safe
+npx tgcloud webhook sync
+```
+
+GitHub Actions (`.github/workflows/`) runs tests/lint on every push and
+deploys `main` to Telegram Serverless. It needs two repository secrets:
+`TGCLOUD_TOKEN` (the tgcloud CLI token) and `ADMIN_CHAT_ID` (the admin's
+numeric Telegram ID, injected into `tgcloud/lib/config.js` at deploy time).
+
+## Configuration
+
+`tgcloud/lib/config.js` holds the Mini App URL, support username, admin
+chat ID, maintenance toggle, feature flags, and reward percentages.
+Discount codes are defined in `tgcloud/lib/shop.js` (`DISCOUNT_CODES`).
+No bot token or CLI token ever lives in this repository.
+
+## License
+
+All rights reserved — see [LICENSE](LICENSE). This code is public for
+reference only; reuse requires prior written permission.

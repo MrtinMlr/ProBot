@@ -24,7 +24,7 @@ export default async function (payload) {
   const order = payload?.invoice_payload ? await getOrder(user.id, payload.invoice_payload) : null;
   if (!order) return fail('سفارش پیدا نشد. دوباره از فروشگاه سفارش بده.', 'Order not found. Please order again from the shop.');
   if (order.status !== 'pending_payment' || isExpired(order)) return fail('این سفارش دیگر قابل پرداخت نیست.', 'This order is no longer payable.');
-  if (payload.currency !== 'XTR' || payload.total_amount !== starsForUsd(order.priceUsd)) {
+  if (payload.currency !== 'XTR' || payload.total_amount !== (order.stars ?? starsForUsd(order.priceUsd))) {
     return fail('مبلغ پرداخت با فاکتور یکی نیست.', 'Payment amount does not match the invoice.');
   }
   return api.answerPreCheckoutQuery({ pre_checkout_query_id: payload.id, ok: true });

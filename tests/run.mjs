@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { __test } from './sdk-stub.mjs';
 import { rateCategoryView, fetchJsonWithRetry } from '../tgcloud/lib/rates.js';
-import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS } from '../tgcloud/lib/shop.js';
+import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf } from '../tgcloud/lib/shop.js';
 import {
   getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
   claimChargeId, getBalance,
@@ -12,7 +12,11 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView } from '../tgcloud/lib/menu.js';
+import messageHandler from '../tgcloud/handlers/message.js';
+import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
+import { ADMIN_CHAT_ID } from '../tgcloud/lib/config.js';
+import { dailyWalletUsage } from '../tgcloud/lib/wallet.js';
 import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, grantOrderRewards, createGiftCard, redeemGiftCard, listGiftCards, spinWheel, spinStatus, spinPrize, setVip, vipStatus, systemStatus, orderInvoiceText, ordersCsv, usersCsv, referralFraudCheck } from '../tgcloud/lib/features.js';
 import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
@@ -440,5 +444,123 @@ await test('round6: external fetch retry with backoff, no retry on 4xx', async (
   await assert.rejects(() => fetchJsonWithRetry('https://example.test/x', { baseDelayMs: 1 }), /http 503/);
   assert.equal(calls, 3, '5xx retries bounded');
 });
+
+
+await test('round7: duplicate guard only pending, paid never blocks rebuy', async () => {
+  const user = { id: 101 };
+  const o1 = await createOrder(user, shopProduct('claude-pro'), 100000, { paymentMethod: 'card' });
+  const dup = await createOrder(user, shopProduct('claude-pro'), 100000, { paymentMethod: 'card' });
+  assert.equal(dup.id, o1.id, 'pending double-tap returns same order');
+  await updateOrder(101, o1.id, { status: 'paid', paidAt: Date.now() });
+  const o2 = await createOrder(user, shopProduct('claude-pro'), 100000, { paymentMethod: 'card' });
+  assert.notEqual(o2.id, o1.id, 'recently paid order must not block buying again');
+  assert.equal(o2.status, 'pending_payment');
+});
+
+await test('round7: discount quota consumed only on payment, once', async () => {
+  __test.store.set('wallet:102', { balance: 10000000, topups: [], ledger: [], locked: false });
+  await setPromoApplied(102, 'claude-pro', 10, 'TEST10');
+  assert.equal(__test.store.get('discount-uses:TEST10') ?? 0, 0, 'apply must not consume quota');
+  const r = await checkoutWallet({ id: 102 }, ['claude-pro'], 100000);
+  assert.equal(r.ok, true);
+  assert.equal(r.orders[0].discountCode, 'TEST10');
+  assert.equal(__test.store.get('discount-uses:TEST10'), 1, 'payment consumes exactly once');
+  await updateOrder(102, r.orders[0].id, { status: 'paid', paidAt: Date.now() });
+  assert.equal(__test.store.get('discount-uses:TEST10'), 1, 'retry must not consume again');
+});
+
+await test('round7: cart totals include discounts, topups paginate, duration + AI hub', async () => {
+  const view = await cartView([shopProduct('claude-pro')], 'fa', 10000000, [10]);
+  assert.match(view.text, /\$21\.60/);
+  assert.match(view.text, /تخفیف 10/);
+  const topups = Array.from({ length: 12 }, (_, i) => ({ id: 'TU-' + i, amountToman: 100000, status: 'paid', createdAt: Date.now() }));
+  const page1 = topupsView(topups, 'fa', 0, 1);
+  assert.match(page1.text, /TU-5/); assert.doesNotMatch(page1.text, /TU-0\n/);
+  assert.ok(JSON.stringify(page1.reply_markup).includes('topups:2'));
+  assert.equal(durationMonthsOf('Telegram Premium — 3 months'), 3);
+  assert.equal(durationMonthsOf('Telegram Premium — 6 months'), 6);
+  assert.equal(durationMonthsOf('Telegram Premium — 12 months'), 12);
+  const inv = await invoiceView(shopProduct('tg-premium-3m'), 'fa', 0, 0);
+  assert.match(inv.text, /سه ماه/);
+  const subs = aiHubSubcategories().map((c) => c.id);
+  assert.deepEqual(subs.sort(), ['claude', 'gemini', 'grok'], 'no empty AI hub subcategories');
+  const hub = await shopAiHubView('fa');
+  const hubJson = JSON.stringify(hub.reply_markup);
+  assert.equal(hubJson.split('shop:sub:claude').length - 1, 1, 'claude button not duplicated');
+  assert.ok(!hubJson.includes('shop:sub:codex'));
+});
+
+await test('round7: expired pending topup does not count toward daily cap', async () => {
+  const now = Date.now();
+  const wallet = { topups: [
+    { id: 'TU-OLD', amountToman: 20000000, status: 'pending_payment', createdAt: now - 25 * 3600000 },
+    { id: 'TU-NEW', amountToman: 1000000, status: 'pending_payment', createdAt: now },
+  ], ledger: [] };
+  // Same Tehran day assumption may not hold for TU-OLD; cap logic must at
+  // minimum exclude it by expiry when it is in today's window.
+  const usage = dailyWalletUsage(wallet, now);
+  assert.ok(usage.topupToman <= 1000000, `expired pending counted: ${usage.topupToman}`);
+  const user = { id: 103 };
+  __test.store.set('wallet:103', { balance: 0, locked: false, ledger: [], topups: [
+    { id: 'TU-STALE', userId: 103, amountToman: 20000000, status: 'pending_payment', createdAt: now - 1000, expiresAt: now },
+  ] });
+  // Force stale-but-today pending to be expired by backdating beyond TTL
+  // within the same call path: createTopup persists expiry.
+  const w = __test.store.get('wallet:103');
+  w.topups[0].createdAt = now - 25 * 3600000;
+  __test.store.set('wallet:103', w);
+  const created = await createTopup(user, 500000, 100000, 10);
+  assert.ok(created, 'expired pending must not block new top-up');
+  assert.equal((await getWallet(103)).topups.find((x) => x.id === 'TU-STALE').status, 'expired');
+});
+
+await test('round7: missing-order Stars payment alerts admin, never success', async () => {
+  await messageHandler({
+    chat: { id: 104, type: 'private' }, from: { id: 104, username: 'buyer' },
+    successful_payment: { invoice_payload: 'PB-GONE', currency: 'XTR', total_amount: 100, telegram_payment_charge_id: 'ch-gone' },
+  });
+  const sends = __test.apiCalls.filter((c) => c.name === 'sendMessage');
+  const admin = sends.find((c) => c.payload.chat_id === ADMIN_CHAT_ID);
+  assert.ok(admin, 'admin alerted');
+  assert.match(admin.payload.text, /بدون سفارش/);
+  const customer = sends.find((c) => c.payload.chat_id === 104);
+  assert.doesNotMatch(customer.payload.text, /با موفقیت انجام شد/);
+  assert.match(customer.payload.text, /پیدا نشد/);
+});
+
+await test('round7: pre-checkout uses locked order.stars', async () => {
+  const o = await createOrder({ id: 105 }, shopProduct('claude-pro'), 100000, { paymentMethod: 'stars', stars: 999 });
+  await preCheckoutHandler({ id: 'q1', from: { id: 105 }, invoice_payload: o.id, currency: 'XTR', total_amount: 999 });
+  let ans = __test.apiCalls.filter((c) => c.name === 'answerPreCheckoutQuery').at(-1);
+  assert.equal(ans.payload.ok, true, 'locked stars amount accepted');
+  await preCheckoutHandler({ id: 'q2', from: { id: 105 }, invoice_payload: o.id, currency: 'XTR', total_amount: 1847 });
+  ans = __test.apiCalls.filter((c) => c.name === 'answerPreCheckoutQuery').at(-1);
+  assert.equal(ans.payload.ok, false, 'recomputed amount rejected when locked differs');
+});
+
+await test('round7: admin /paid confirms manual order + topup, direct PB tracking', async () => {
+  const o = await createOrder({ id: 106, username: 'cust' }, shopProduct('claude-pro'), 100000, { paymentMethod: 'card' });
+  await messageHandler({ chat: { id: ADMIN_CHAT_ID, type: 'private' }, from: { id: ADMIN_CHAT_ID }, text: `/paid ${o.id}` });
+  const { listOrders } = await import('../tgcloud/lib/orders.js');
+  assert.equal((await listOrders(106)).find((x) => x.id === o.id).status, 'paid');
+  const custMsg = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === 106);
+  assert.ok(custMsg.some((c) => /پرداختت تأیید شد/.test(c.payload.text)), 'customer notified');
+  // Idempotent: second /paid does not re-notify customer.
+  const before = custMsg.length;
+  await messageHandler({ chat: { id: ADMIN_CHAT_ID, type: 'private' }, from: { id: ADMIN_CHAT_ID }, text: `/paid ${o.id}` });
+  assert.equal(__test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === 106).length, before);
+  // Manual top-up confirmation credits wallet once.
+  const tu = await createTopup({ id: 107 }, 500000, 100000, 10);
+  await messageHandler({ chat: { id: ADMIN_CHAT_ID, type: 'private' }, from: { id: ADMIN_CHAT_ID }, text: `/paid ${tu.id} 107` });
+  assert.equal((await getWallet(107)).balance, 500000);
+  await messageHandler({ chat: { id: ADMIN_CHAT_ID, type: 'private' }, from: { id: ADMIN_CHAT_ID }, text: `/paid ${tu.id} 107` });
+  assert.equal((await getWallet(107)).balance, 500000, 'no double credit');
+  // Direct PB- tracking without /track state (lowercase too).
+  await messageHandler({ chat: { id: 106, type: 'private' }, from: { id: 106 }, text: o.id.toLowerCase() });
+  const track = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === 106).at(-1);
+  assert.match(track.payload.text, /پیگیری سفارش/);
+  assert.match(track.payload.text, new RegExp(o.id));
+});
+
 
 console.log(`TESTS PASS (${passed})`);
