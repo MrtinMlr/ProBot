@@ -10,7 +10,7 @@ import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory } from '../lib/shop.js';
-import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites } from '../lib/extras.js';
+import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
@@ -71,8 +71,8 @@ export default async function (payload) {
   const views = {
     rates: () => ratesView(lang),
     menu: () => ({ text: t(lang).welcome(user.first_name ?? ''), reply_markup: mainMenu(lang) }),
-    shop: () => shopView(lang),
-    'shop:refresh': () => shopView(lang),
+    shop: async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
+    'shop:refresh': async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
     credit: async () => addFundsView(lang, await getBalance(user.id)),
     purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
@@ -316,7 +316,7 @@ export default async function (payload) {
   if(!view && grp && shopGroup(grp[1])) view=shopGroupView(shopGroup(grp[1]),lang);
   else if(!view && data==='shop:refresh:aihub') view=await shopAiHubView(lang);
   else if(!view && sub && aiSubcategory(sub[1])) view=await shopProductListView(`🔑 ${lang==='fa'?'کلید API':'API KEYS'} ${lang==='fa'?aiSubcategory(sub[1]).nameFa:aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub');
-  else if(!view && prod && shopProduct(prod[1])) view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1]));
+  else if(!view && prod && shopProduct(prod[1])) { await recordRecentView(user.id, prod[1]); view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1])); }
   else if(!view) {
     const m = /^shop:(cat|notify):([a-z0-9-]+)$/.exec(data ?? '');
     const category = m ? shopCategory(m[2]) : null;

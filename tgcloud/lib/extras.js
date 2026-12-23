@@ -129,6 +129,18 @@ export async function toggleFavorite(uid, productId) {
   return { ok, favorites: list, favorite: on };
 }
 
+// ---- Recently viewed products (max 3, newest first, deduped) ----
+const recentKey = (uid) => `recent-viewed:${uid}`;
+export const getRecentViewed = async (uid) => (await getArr(recentKey(uid))).slice(0, 3);
+export async function recordRecentView(uid, productId) {
+  if (!uid || !productId) return [];
+  const read = await getArrResult(recentKey(uid));
+  if (read.error) return [];
+  const next = [productId, ...read.items.filter((x) => x !== productId)].slice(0, 3);
+  await setVal(recentKey(uid), next);
+  return next;
+}
+
 const starsWaitKey=(uid)=>`stars-wait:${uid}`;
 export const setStarsWaiting=(uid)=>setVal(starsWaitKey(uid),1);
 export async function getStarsWaiting(uid){try{return await kv.get(starsWaitKey(uid));}catch{return null;}}

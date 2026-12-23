@@ -410,7 +410,7 @@ export function orderCreatedView(order, lang = 'fa') {
     navRow(lang, 'purchases'),
   ] } };
 }
-export function shopView(lang = 'fa') {
+export function shopView(lang = 'fa', recentProducts = []) {
   const s = t(lang), fa = lang === 'fa';
   const rows = [
     [cb(fa?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(fa?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')],
@@ -418,6 +418,10 @@ export function shopView(lang = 'fa') {
   const groups = SHOP_GROUPS;
   for (let i = 0; i < groups.length; i += 2)
     rows.push(groups.slice(i, i + 2).map((g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary')));
+  // Last viewed (max 3): full-width green rows below the groups
+  // (entertainment is the last group), above cart/favorites.
+  for (const p of (recentProducts ?? []).slice(0, 3))
+    rows.push([cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')]);
   rows.push([cb(fa?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(fa?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
   rows.push([cb(s.menuBtn, 'menu', 'success')]);
   return { text: [s.shopTitle, '', s.shopBody].join('\n'), reply_markup: { inline_keyboard: rows } };

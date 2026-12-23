@@ -12,7 +12,7 @@ import { parseReferrer, parseStartParam, recordStart, referralCount, referralSta
 import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
 import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
-import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
+import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
@@ -157,7 +157,7 @@ export default async function (payload) {
 
   const views = {
     rates: () => ratesView(lang),
-    shop: () => shopView(lang),
+    shop: async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
     purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
@@ -412,6 +412,7 @@ export default async function (payload) {
     const product = starsCustomProduct(amount);
     if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
     await clearAllWaiting(user.id);
+    await recordRecentView(user.id, product.id);
     return send(await shopProductView(product, lang, await getBotUsername()));
   }
   if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
@@ -489,8 +490,10 @@ export default async function (payload) {
     if (command === '/start') {
       const { referrerId, productId } = parseStartParam(text);
       await recordStart(user, referrerId);
-      if (productId && shopProduct(productId))
+      if (productId && shopProduct(productId)) {
+        await recordRecentView(user.id, productId);
         return send(await shopProductView(shopProduct(productId), lang, await getBotUsername()));
+      }
       if (!await onboardingSeen(user.id)) { await markOnboarded(user.id); return send(onboardingView(lang, user.first_name ?? '')); }
     }
     return menu();

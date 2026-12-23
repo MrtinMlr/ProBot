@@ -9,7 +9,7 @@ import {
 } from '../tgcloud/lib/wallet.js';
 import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts } from '../tgcloud/lib/orders.js';
 import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../tgcloud/lib/checkout.js';
-import { addToCart, getCartResult, toggleFavorite } from '../tgcloud/lib/extras.js';
+import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
 import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow } from '../tgcloud/lib/menu.js';
@@ -754,4 +754,32 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   assert.deepEqual(invalid.payload.reply_markup.inline_keyboard.at(-1), navRow('fa', 'shop:tgsub:tg-stars'));
 });
 
+await test('recently viewed: max 3 green full-width in catalog above cart/favorites', async () => {
+  const uid = 777;
+  assert.deepEqual(await getRecentViewed(uid), []);
+  await recordRecentView(uid, 'claude-pro');
+  assert.deepEqual(await getRecentViewed(uid), ['claude-pro'], 'one viewed shows one');
+  await recordRecentView(uid, 'chatgpt-plus');
+  await recordRecentView(uid, 'spotify-individual');
+  await recordRecentView(uid, 'claude-pro'); // re-view moves to front, deduped
+  assert.deepEqual(await getRecentViewed(uid), ['claude-pro','spotify-individual','chatgpt-plus']);
+  await recordRecentView(uid, 'netflix-standard');
+  assert.deepEqual(await getRecentViewed(uid), ['netflix-standard','claude-pro','spotify-individual'], 'capped at 3');
+  const recent = (await getRecentViewed(uid)).map(id=>shopProduct(id)).filter(Boolean);
+  const rows = shopView('fa', recent).reply_markup.inline_keyboard;
+  const idx = (data) => rows.findIndex(r=>r.some(b=>b.callback_data===data));
+  const ent = idx('shop:group:entertainment'), cart = idx('cart');
+  assert.ok(ent >= 0 && cart > ent);
+  const recentRows = rows.slice(ent+1, cart);
+  assert.equal(recentRows.length, 3, 'three recent rows between entertainment and cart/favorites');
+  for (const r of recentRows) { assert.equal(r.length, 1, 'full width'); assert.equal(r[0].style, 'success', 'green'); }
+  assert.deepEqual(recentRows.map(r=>r[0].callback_data),
+    ['shop:product:netflix-standard','shop:product:claude-pro','shop:product:spotify-individual']);
+  // handler records a view on product tap
+  await callbackHandler({ id:'cbR', data:'shop:product:duolingo-super', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
+  assert.equal((await getRecentViewed(uid))[0], 'duolingo-super');
+});
+
 console.log(`TESTS PASS (${passed})`);
+
+
