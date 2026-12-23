@@ -1,5 +1,5 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL } from './config.js';
-import { SHOP_CATEGORIES, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf } from './shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -372,7 +372,7 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  const shareLink=botUsername?`https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${botUsername}?start=prod_${p.id}`)}&text=${encodeURIComponent(fa?p.nameFa:p.nameEn)}`:null;
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
  [...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[]),cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
- return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]}};
+ return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,`shop:cat:${p.category}`)]}};
 }
 export async function orderConfirmView(p, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang), rate = await getUsdToman(), price = finalPriceUsd(p);
@@ -397,24 +397,26 @@ export function orderCreatedView(order, lang = 'fa') {
   ] } };
 }
 export function shopView(lang = 'fa') {
-  const s = t(lang);
-  const rows = [];
-  let pair = [];
-  for (const c of SHOP_CATEGORIES) {
-    const btn = cb(`${c.icon} ${lang==='fa' ? (FA_CAT[c.id] ?? c.name) : c.name}`, `shop:cat:${c.id}`, 'primary');
-    if (c.full) {
-      if (pair.length) { rows.push(pair); pair = []; }
-      rows.push([btn]);
-    } else {
-      pair.push(btn);
-      if (pair.length === 2) { rows.push(pair); pair = []; }
-    }
-  }
-  if (pair.length) rows.push(pair);
-  rows.unshift([cb(lang==='fa'?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(lang==='fa'?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')]);
-  rows.push([cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
+  const s = t(lang), fa = lang === 'fa';
+  const rows = [
+    [cb(fa?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(fa?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')],
+    [cb(fa?'🔑 کلید API':'🔑 API KEYS', 'shop:cat:aihub', 'primary')],
+  ];
+  const groups = SHOP_GROUPS.filter((g) => g.id !== 'api');
+  for (let i = 0; i < groups.length; i += 2)
+    rows.push(groups.slice(i, i + 2).map((g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary')));
+  rows.push([cb(fa?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(fa?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
   rows.push([cb(s.menuBtn, 'menu', 'success')]);
   return { text: [s.shopTitle, '', s.shopBody].join('\n'), reply_markup: { inline_keyboard: rows } };
+}
+
+export function shopGroupView(group, lang = 'fa') {
+  const fa = lang === 'fa', brands = brandsInGroup(group.id), rows = [];
+  for (let i = 0; i < brands.length; i += 2)
+    rows.push(brands.slice(i, i + 2).map((c) => cb(`${c.icon} ${fa ? (FA_CAT[c.id] ?? c.nameFa ?? c.name) : c.name}`, `shop:cat:${c.id}`, 'primary')));
+  rows.push(navRow(lang, 'shop'));
+  return { text: `${group.icon} ${fa ? group.nameFa : group.name}\n\n${fa ? 'یه برند رو انتخاب کن:' : 'Pick a brand:'}`,
+    reply_markup: { inline_keyboard: rows } };
 }
 
 export function shopCategoryView(category, lang = 'fa', notified = false, notifyError = false) {

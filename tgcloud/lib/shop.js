@@ -32,6 +32,23 @@ export const SHOP_CATEGORIES = [
 
 export const shopCategory = (id) => SHOP_CATEGORIES.find((c) => c.id === id) ?? null;
 
+// Catalog navigation: groups -> brands (SHOP_CATEGORIES) -> plans.
+// API keys stay the top row; brands inside each group keep this order.
+export const SHOP_GROUPS = [
+  { id: 'api', icon: '🔑', name: 'API KEYS', nameFa: 'کلید API', full: true, brands: [] },
+  { id: 'ai', icon: '🤖', name: 'AI', nameFa: 'هوش مصنوعی', brands: ['chatgpt','claude','gemini','grok','perplexity','cursor','midjourney','kling','suno','elevenlabs','veo'] },
+  { id: 'social', icon: '🌐', name: 'Social', nameFa: 'شبکه اجتماعی', brands: ['youtube','telegram','discord','linkedin'] },
+  { id: 'tools', icon: '🛠️', name: 'Tools', nameFa: 'ابزارها', brands: ['notion','canva','duolingo','capcut','grammarly'] },
+  { id: 'entertainment', icon: '🎬', name: 'Entertainment', nameFa: 'سرگرمی', brands: ['spotify','netflix','applemusic'] },
+];
+export const shopGroup = (id) => SHOP_GROUPS.find((g) => g.id === id) ?? null;
+export const groupOfBrand = (brandId) => SHOP_GROUPS.find((g) => g.brands.includes(brandId)) ?? null;
+export const brandsInGroup = (groupId) => (shopGroup(groupId)?.brands ?? []).map(shopCategory).filter(Boolean);
+export const groupProducts = (groupId) => {
+  const brands = new Set(shopGroup(groupId)?.brands ?? []);
+  return SHOP_PRODUCTS.filter((p) => brands.has(p.category));
+};
+
 // 20% service margin on top of the official USD list price (Martin, 2026-12-23).
 export const SERVICE_MARGIN = 0.20;
 export const finalPriceUsd = (product) => Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;

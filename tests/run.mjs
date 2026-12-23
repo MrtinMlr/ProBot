@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { __test } from './sdk-stub.mjs';
 import { rateCategoryView, fetchJsonWithRetry } from '../tgcloud/lib/rates.js';
-import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf } from '../tgcloud/lib/shop.js';
+import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, brandsInGroup, groupProducts, groupOfBrand } from '../tgcloud/lib/shop.js';
 import {
   getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
   claimChargeId, getBalance,
@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopProductView, favoritesView, inviteView, promoView, navRow } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopProductView, favoritesView, inviteView, promoView, navRow } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
 import { ADMIN_CHAT_ID } from '../tgcloud/lib/config.js';
@@ -604,7 +604,7 @@ await test('UI: favorites replaces compare, no shop refresh, back/home nav every
   const product = await shopProductView(shopProduct('claude-pro'), 'fa', 'ProBotTest', false);
   const rows = product.reply_markup.inline_keyboard;
   assert.ok(!rows.flat().some((b) => String(b.callback_data).includes('compare') || String(b.callback_data).includes('refresh')));
-  assert.deepEqual(rows.at(-1), navRow('fa', 'shop:sub:claude'));
+  assert.deepEqual(rows.at(-1), navRow('fa', 'shop:cat:claude'));
   assert.equal(rows.at(-1)[0].style, 'primary', 'back is blue');
   assert.equal(rows.at(-1)[1].style, 'success', 'home is green');
   assert.equal(rows.at(-1)[1].callback_data, 'menu');
@@ -624,5 +624,25 @@ await test('UI: favorites replaces compare, no shop refresh, back/home nav every
   assert.deepEqual(invite.reply_markup.inline_keyboard.at(-1), navRow('fa', 'profile'));
 });
 
+
+await test('catalog groups: API top, groups -> brands -> plans, no orphan brand', async () => {
+  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['api','ai','social','tools','entertainment']);
+  const shopBtns = shopView('fa').reply_markup.inline_keyboard.flat();
+  assert.equal(shopBtns.find(b=>b.callback_data==='shop:cat:aihub').text, '🔑 کلید API');
+  for (const g of ['ai','social','tools','entertainment'])
+    assert.ok(shopBtns.some(b=>b.callback_data===`shop:group:${g}`), g);
+  assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:chatgpt'), 'brands not flat in catalog');
+  assert.deepEqual(brandsInGroup('ai').map(c=>c.id).slice(0,4), ['chatgpt','claude','gemini','grok']);
+  assert.deepEqual(brandsInGroup('social').map(c=>c.id), ['youtube','telegram','discord','linkedin']);
+  assert.deepEqual(brandsInGroup('tools').map(c=>c.id), ['notion','canva','duolingo','capcut','grammarly']);
+  assert.deepEqual(brandsInGroup('entertainment').map(c=>c.id), ['spotify','netflix','applemusic']);
+  const grouped = new Set(SHOP_GROUPS.flatMap(g=>g.brands));
+  for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category), `orphan ${p.id}`);
+  assert.ok(groupProducts('ai').some(p=>p.id==='claude-pro'));
+  assert.equal(groupOfBrand('notion').id, 'tools');
+  const gv = shopGroupView(SHOP_GROUPS[1], 'fa');
+  assert.ok(gv.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:cat:chatgpt'));
+  assert.deepEqual(gv.reply_markup.inline_keyboard.at(-1), navRow('fa','shop'));
+});
 
 console.log(`TESTS PASS (${passed})`);

@@ -349,7 +349,7 @@ function initialsOf(name){
 }
 const plogo=(p,cls='')=>`<span class="plogo ${cls}" style="--g:${paletteFor(p?.id||p?.nameEn||p?.nameFa)}" aria-hidden="true">${esc(initialsOf(p?.nameEn||p?.nameFa))}</span>`;
 const initialTile=(name)=>`<span class="chip-ic" style="--g:${paletteFor(name)}" aria-hidden="true">${esc(initialsOf(name)[0])}</span>`;
-let S = null, tab = 'home', cat = 'popular', products = [], rateCat = 'currency', adminData = null;
+let S = null, tab = 'home', cat = 'popular', group = null, products = [], rateCat = 'currency', adminData = null;
 let busy = false, filter = { duration:'', sort:'', maxUsd:'' };
 
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),3200); }
@@ -399,13 +399,15 @@ function productCard(p){
   <div class="row">${[1,2,3,4,5].map(n=>`<button class="ghost" onclick="rateProduct('${p.id}',${n})">${n}⭐</button>`).join('')}</div></div>`;
 }
 function viewShop(){
-  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},...S.categories];
+  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},{id:'aihub',name:'🔑 کلید API'},...(S.groups||[]).filter(g=>g.id!=='api').map(g=>({id:'group:'+g.id,name:g.icon+' '+g.nameFa}))];
+  const brandCats=group?((S.groups||[]).find(g=>g.id===group)?.brands||[]).map(id=>S.categories.find(c=>c.id===id)).filter(Boolean):[];
   return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن</h2>
   <p>پرداخت دلاری توسط ما انجام می‌شه؛ تو فقط پلن رو انتخاب کن و با کیف پول، استارز یا کریپتو پرداخت کن.</p>
   <div class="row"><button class="ghost" onclick="go('profile')">${icon('wallet')} موجودی: ${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</button>
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button></div></div>
   <div class="searchwrap">${icon('search')}<input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"></div>
-  <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickCat('${c.id}')">${c.svg?icon(c.svg,'chip-svg'):initialTile(c.name)} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>
+  <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id||(c.id==='group:'+group&&brandCats.some(b=>b.id===cat))?'on':''}" onclick="pickCat('${c.id}')">${c.svg?icon(c.svg,'chip-svg'):''} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>
+  ${brandCats.length?`<div class="chips">${brandCats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickBrand('${c.id}')">${initialTile(c.name)} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>`:''}
   <div class="filters">
     <select onchange="setFilter('duration',this.value)">
       <option value="">همه مدت‌ها</option><option value="month" ${filter.duration==='month'?'selected':''}>ماهانه</option><option value="year" ${filter.duration==='year'?'selected':''}>سالانه</option></select>
@@ -425,7 +427,8 @@ async function loadCatalog(extra={}){
   if(seq !== catalogSeq) return; // stale response must not overwrite newer
   products = r.products; render();
 }
-async function pickCat(id){ cat=id; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
+async function pickCat(id){ cat=id; group=id.startsWith('group:')?id.slice(6):null; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
+async function pickBrand(id){ cat=id; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
 async function setFilter(k,v){ filter[k]=v; try{ await loadCatalog(); }catch(e){ toast(e.message); } }
 let searchTimer;
 function search(q){ clearTimeout(searchTimer); const seq=++catalogSeq; searchTimer=setTimeout(async()=>{
