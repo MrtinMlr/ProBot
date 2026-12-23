@@ -75,8 +75,16 @@ reference only; reuse requires prior written permission.
 
 Use Node 22 for CI and deploy. Telegram Serverless KV has no transactions
 or compare-and-swap, so wallet/order flows use validation-first checkout,
-idempotency refs, owner-token locks with expiry, a transaction journal,
-compensation refunds, a notification queue with retry, and an admin
+idempotency refs, best-effort owner-token locks with expiry and
+verify-after-write, a transaction journal, compensation refunds,
+persistent refund attempts (an attempt with no recorded outcome is
+`REFUND_OUTCOME_UNKNOWN` and is never auto-retried), a notification queue
+that claims under lock, sends unlocked, and merges results by id so
+enqueues during processing are not lost, and an admin
 reconciliation/analytics/expiry view. These mitigate races; they do not
-make KV atomic. A transactional database remains the production upgrade
-path for serious financial volume.
+make KV atomic: two independent runtimes can still both pass a lock check,
+and there are no timers in serverless for lock renewal. A transactional
+database remains the production upgrade path for serious financial volume.
+GitHub Actions deploy additionally needs `TGCLOUD_TOKEN` in the exact
+`app<id>:<secret>` CLI format; a malformed secret fails `tgcloud push`
+even when CI is green.

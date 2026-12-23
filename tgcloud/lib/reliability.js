@@ -5,21 +5,41 @@ import { randomId } from './wallet.js';
 const getArr=async k=>{try{const v=await kv.get(k);return Array.isArray(v)?v:[]}catch{return[]}};
 const set=async(k,v)=>{try{await kv.set(k,v);return true}catch{return false}};
 const localLocks=new Map();
-export async function withLock(name,fn,ttlMs=15000){
- if(localLocks.has(name))return{ok:false,code:'LOCKED'};
- localLocks.set(name,1);
- try{return await withLockKv(name,fn,ttlMs)}finally{localLocks.delete(name)}
+// Best-effort lock ONLY: KV has no CAS, so two independent runtimes can
+// both read "free" and both write; verify-after-write narrows that window
+// but cannot close it. No timers exist in serverless, so no auto-renewal:
+// ttlMs must exceed the critical section. `retries` is opt-in for short
+// internal sections (queue/journal/orders) where waiting beats failing;
+// money entry points keep retries=0 so a double-tap is rejected, not queued.
+export async function withLock(name,fn,opts={}){
+ const ttlMs=typeof opts==='number'?opts:(opts.ttlMs??15000);
+ const retries=typeof opts==='number'?0:(opts.retries??0);
+ for(let attempt=0;;attempt++){
+  if(!localLocks.has(name)){
+   localLocks.set(name,1);
+   try{const r=await withLockKv(name,fn,ttlMs);
+    if(r.ok||r.code!=='LOCKED'||attempt>=retries)return r;
+   }finally{localLocks.delete(name)}
+  }else if(attempt>=retries)return{ok:false,code:'LOCKED'};
+  try{await kv.get('lock:yield')}catch{return{ok:false,code:'LOCK_ERROR'}}
+ }
 }
-async function withLockKv(name,fn,ttlMs=15000){
+async function withLockKv(name,fn,ttlMs){
  const key=`lock:${name}`,owner=randomId('LK'),now=Date.now();
  let cur;try{cur=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
  if(cur&&cur.expiresAt>now)return{ok:false,code:'LOCKED'};
  if(!await set(key,{owner,expiresAt:now+ttlMs}))return{ok:false,code:'LOCK_ERROR'};
+ let verify;try{verify=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
+ if(verify?.owner!==owner)return{ok:false,code:'LOCKED'}; // another runtime won the write
  try{return{ok:true,value:await fn()}}finally{
   try{const c=await kv.get(key);if(c?.owner===owner)await kv.set(key,null)}catch{}
  }
 }
 export async function journal(entry){
+ const locked=await withLock('journal',()=>journalInner(entry),{retries:20});
+ return locked.ok?locked.value:{ok:false,code:'JOURNAL_ERROR',id:entry.id??null};
+}
+async function journalInner(entry){
  const list=await getArr('admin:journal');
  const rec={id:entry.id??randomId('JR'),at:Date.now(),...entry};
  const i=list.findIndex(x=>x.id===rec.id);
@@ -31,6 +51,10 @@ export async function journal(entry){
 }
 export const listJournal=(limit=50)=>getArr('admin:journal').then(l=>l.slice(0,limit));
 export async function enqueueNotification(chatId,text,dedupeKey=null){
+ const locked=await withLock('notify-queue',()=>enqueueInner(chatId,text,dedupeKey),{retries:20});
+ return locked.ok?locked.value:{ok:false,code:'QUEUE_ERROR'};
+}
+async function enqueueInner(chatId,text,dedupeKey){
  const list=await getArr('admin:notify-queue');
  if(dedupeKey&&list.some(x=>x.dedupeKey===dedupeKey&&x.status!=='failed'))return{ok:true,duplicate:true};
  const item={id:randomId('NQ'),chatId,text:String(text).slice(0,3500),dedupeKey,status:'pending',attempts:0,createdAt:Date.now(),nextAt:Date.now()};
@@ -40,19 +64,41 @@ export async function enqueueNotification(chatId,text,dedupeKey=null){
 }
 export const listNotificationQueue=(limit=50)=>getArr('admin:notify-queue').then(l=>l.slice(0,limit));
 export async function processNotificationQueue(api,limit=20){
- const locked=await withLock('notify-queue',async()=>{
-  const owner=randomId('W');let list=await getArr('admin:notify-queue');const now=Date.now();
+ // Phase 1 (locked, short): recover expired claims, claim due items.
+ const claim=await withLock('notify-queue',async()=>{
+  const owner=randomId('W');const list=await getArr('admin:notify-queue');const now=Date.now();
   for(const x of list)if(x.status==='processing'&&x.claimExpiresAt<=now){x.status='pending';x.owner=null}
   const due=list.filter(x=>x.status==='pending'&&x.nextAt<=now).slice(0,limit);
   for(const x of due){x.status='processing';x.owner=owner;x.claimExpiresAt=now+120000;x.attempts++}
-  if(due.length&&!await set('admin:notify-queue',list))return{sent:0,failed:0,pending:list.filter(x=>x.status==='pending').length,error:true};
-  let sent=0,failed=0;
-  for(const x of due){try{await api.sendMessage({chat_id:x.chatId,text:x.text});x.status='sent';x.sentAt=Date.now();x.owner=null;sent++}
-   catch(e){x.lastError=String(e?.message??e).slice(0,200);x.owner=null;if(x.attempts>=5){x.status='failed';failed++}else{x.status='pending';x.nextAt=Date.now()+Math.min(3600000,60000*2**x.attempts)}}}
+  if(due.length&&!await set('admin:notify-queue',list))return{error:true,due:[],owner};
+  return{due:due.map(x=>({...x})),owner,pending:list.filter(x=>x.status==='pending').length};
+ },{retries:20});
+ if(!claim.ok)return{sent:0,failed:0,pending:0,locked:true};
+ if(claim.value.error)return{sent:0,failed:0,pending:0,error:true};
+ const {due,owner}=claim.value;
+ // Phase 2 (unlocked): send. Enqueues during sending take the queue lock
+ // and append to the fresh list; phase 3 merges by id, so a message added
+ // mid-processing is never overwritten by this processor's stale copy.
+ const results=new Map();
+ for(const x of due){try{await api.sendMessage({chat_id:x.chatId,text:x.text});
+   results.set(x.id,{status:'sent',sentAt:Date.now(),owner:null});}
+  catch(e){const failed=x.attempts>=5;
+   results.set(x.id,{status:failed?'failed':'pending',owner:null,lastError:String(e?.message??e).slice(0,200),
+    ...(failed?{}:{nextAt:Date.now()+Math.min(3600000,60000*2**x.attempts)})});}}
+ // Phase 3 (locked): merge results into the CURRENT list by id, only for
+ // items still claimed by this owner (an expired/reclaimed item is left
+ // to its new owner; a duplicate send remains possible in that rare path
+ // and is not hidden).
+ const merge=await withLock('notify-queue',async()=>{
+  const list=await getArr('admin:notify-queue');let sent=0,failed=0;
+  for(const x of list){const r=results.get(x.id);
+   if(r&&x.status==='processing'&&x.owner===owner){Object.assign(x,r);
+    if(r.status==='sent')sent++;if(r.status==='failed')failed++;}}
   const saved=await set('admin:notify-queue',list);
-  return{sent,failed,pending:list.filter(x=>x.status==='pending').length,processing:list.filter(x=>x.status==='processing').length,error:!saved};
- });
- return locked.ok?locked.value:{sent:0,failed:0,pending:0,locked:true};
+  return{sent,failed,pending:list.filter(x=>x.status==='pending').length,
+   processing:list.filter(x=>x.status==='processing').length,error:!saved};
+ },{retries:20});
+ return merge.ok?merge.value:{sent:0,failed:0,pending:claim.value.pending,error:true};
 }
 export async function enqueueBroadcast(users,text){
  const bid=randomId('BC');let queued=0,duplicates=0,errors=0;

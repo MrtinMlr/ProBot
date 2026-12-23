@@ -1,6 +1,7 @@
 import { kv } from 'sdk';
 import { finalPriceUsd, roundToman, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reservePersonalDiscount, releasePersonalDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
+import { withLock } from './reliability.js';
 export { isExpired };
 
 // Orders live in kv as one array per user (newest first, capped).
@@ -42,7 +43,14 @@ export function orderFulfillmentStatus(order) {
 }
 export const withFulfillmentStatus = (order) => order ? { ...order, fulfillmentStatus: orderFulfillmentStatus(order) } : order;
 
+// Per-user orders lock (best-effort, KV has no CAS): concurrent creates/
+// updates for one user serialize locally and merge on fresh reads instead
+// of overwriting each other's whole-array copy.
 export async function createOrder(user, product, usdTomanRate, opts={}) {
+ const l=await withLock(`orders:${user.id}`,()=>createOrderInner(user,product,usdTomanRate,opts),{retries:25});
+ return l.ok?l.value:null;
+}
+async function createOrderInner(user, product, usdTomanRate, opts={}) {
   if (!isProductAvailable(product)) return null;
   let orders; try { orders = await loadOrdersStrict(user.id); } catch { return null; }
   const now = Date.now();
@@ -73,7 +81,7 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     paymentMethod: opts.paymentMethod ?? null,
     discountCode: opts.discountCode ?? null,
     stars: opts.stars ?? null,
-    checkoutId: opts.checkoutId ?? null, checkoutIndex: opts.checkoutIndex ?? null,
+    checkoutId: opts.checkoutId ?? null, checkoutIndex: opts.checkoutIndex ?? null, checkoutSignature: opts.checkoutSignature ?? null,
     discount,
     status: 'pending_payment', activationStatus: 'not_started', timeline: [{ at: now, event: 'created', status: 'pending_payment' }],
     createdAt: now, expiresAt: now + PENDING_TTL_MS,
@@ -111,6 +119,10 @@ export async function getOrder(userId, orderId) {
 
 const ORDER_TRANSITIONS = { pending_payment: ['pending_payment', 'paid', 'cancelled', 'expired'], paid: ['paid', 'refunded'], cancelled: ['cancelled'], expired: ['expired'], refunded: ['refunded'] };
 export async function updateOrder(userId, orderId, patch) {
+ const l=await withLock(`orders:${userId}`,()=>updateOrderInner(userId,orderId,patch),{retries:25});
+ return l.ok?l.value:null;
+}
+async function updateOrderInner(userId, orderId, patch) {
   let orders; try { orders = await loadOrdersStrict(userId); } catch { return null; }
   const i = orders.findIndex((o) => o.id === orderId);
   if (i < 0) return null;
@@ -123,7 +135,7 @@ export async function updateOrder(userId, orderId, patch) {
   orders[i] = { ...orders[i], ...safe };
   if ((safe.status && safe.status !== prev.status) || (safe.activationStatus && safe.activationStatus !== prev.activationStatus) || safe.refundStatus)
     orders[i].timeline = [...(prev.timeline ?? []), { at: Date.now(), event: safe.activationStatus && safe.activationStatus !== prev.activationStatus ? `activation:${safe.activationStatus}` : safe.status ? `status:${safe.status}` : `refund:${safe.refundStatus}`, status: orders[i].status, activationStatus: orders[i].activationStatus ?? null }].slice(-50);
-  if ((safe.status && safe.status !== prev.status) || (safe.activationStatus && safe.activationStatus !== prev.activationStatus) || safe.refundStatus)
+  orders[i].updatedAt = Date.now();
   await kv.set(key(userId), orders.slice(0, MAX_ORDERS));
   await indexOrder(orders[i]);
   // Discount quota is consumed exactly here: first transition to paid.
@@ -137,6 +149,10 @@ export async function updateOrder(userId, orderId, patch) {
 // ---- Global order index for admin (summary only, newest first) ----
 const ADMIN_ORDERS_KEY = 'admin:orders';
 export async function indexOrder(order) {
+  const l=await withLock('admin:orders-index',()=>indexOrderInner(order),{retries:25});
+  return l.ok;
+}
+async function indexOrderInner(order) {
   try {
     const v = await kv.get(ADMIN_ORDERS_KEY);
     const list = Array.isArray(v) ? v : [];

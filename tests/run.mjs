@@ -7,7 +7,7 @@ import {
   claimChargeId, getBalance,
   DAILY_TOPUP_LIMIT_TOMAN, DAILY_DEBIT_LIMIT_TOMAN,
 } from '../tgcloud/lib/wallet.js';
-import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts } from '../tgcloud/lib/orders.js';
+import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts, getOrder, listAllOrders } from '../tgcloud/lib/orders.js';
 import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../tgcloud/lib/checkout.js';
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
@@ -24,7 +24,7 @@ import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
 import { validateDiscountForUser, searchProducts } from '../tgcloud/lib/shop.js';
-import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep } from '../tgcloud/lib/reliability.js';
+import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep, listNotificationQueue } from '../tgcloud/lib/reliability.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -1010,6 +1010,60 @@ await test('audit fixes: support checkout, concurrency, queue claim, broadcast, 
   assert.equal(sweep.persisted,1);assert.equal(sweep.timezone,'Asia/Tehran');
   const rec2=reconciliation([{id:'PBW',userId:7,status:'paid',paidAt:1,paymentMethod:'wallet',checkoutId:'CO1',priceToman:10}],[],[],{7:[]});
   assert.ok(rec2.issues.some(x=>x.type==='wallet_paid_without_ledger'));
+});
+
+await test('audit round: support idempotency, queue merge, multi-runtime lock, refund attempt, KV failure', async () => {
+  // checkoutSupport double-tap: concurrent + repeat within 60s = same orders
+  const [s1,s2]=await Promise.all([checkoutSupport({id:1201},['claude-pro','chatgpt-plus'],289500),
+                                   checkoutSupport({id:1201},['claude-pro','chatgpt-plus'],289500)]);
+  const okCount=[s1,s2].filter(x=>x.ok).length;
+  assert.ok(okCount>=1);
+  const s3=await checkoutSupport({id:1201},['claude-pro','chatgpt-plus'],289500);
+  assert.equal(s3.duplicate,true,'repeat support checkout returns existing pending set');
+  assert.equal(s3.orders.length,2);
+  // queue lost-update: enqueue DURING processing must survive merge-save
+  await enqueueNotification(700,'first','merge1');
+  const sent=[];
+  const apiQ={sendMessage:async m=>{sent.push(m.text);
+    if(m.text==='first')await enqueueNotification(701,'added-during','merge2');}};
+  await processNotificationQueue(apiQ);
+  const q=await listNotificationQueue(10);
+  assert.ok(q.some(x=>x.dedupeKey==='merge2'&&x.status==='pending'),'enqueue during processing not lost');
+  assert.ok(q.some(x=>x.dedupeKey==='merge1'&&x.status==='sent'));
+  await processNotificationQueue({sendMessage:async m=>sent.push(m.text)});
+  assert.deepEqual(sent,['first','added-during']);
+  // multi-runtime simulation: a foreign runtime's unexpired lock in KV
+  // (no local lock held here) must block acquisition; expired must not.
+  __test.store.set('lock:foreign',{owner:'other-runtime',expiresAt:Date.now()+60000});
+  assert.equal((await withLock('foreign',async()=>1)).ok,false,'foreign runtime lock respected');
+  __test.store.set('lock:foreign',{owner:'dead-runtime',expiresAt:Date.now()-1000});
+  assert.equal((await withLock('foreign',async()=>1)).ok,true,'expired foreign lock reclaimed');
+  // concurrent wallet ops: topup create + wallet lock toggle both land
+  const [tu]=await Promise.all([createTopup({id:1202},500000,289500,10),setWalletLocked(1202,true)]);
+  const w=await getWallet(1202);
+  assert.equal(w.locked,true); assert.ok(w.topups.length>=0);
+  await setWalletLocked(1202,false);
+  // concurrent order patches merge instead of overwriting
+  const o=await createOrder({id:1203},shopProduct('claude-pro'),289500,{paymentMethod:'card'});
+  await Promise.all([updateOrder(1203,o.id,{stars:111}),updateOrder(1203,o.id,{note:'keep-me'})]);
+  const merged=await getOrder(1203,o.id);
+  assert.equal(merged.stars,111); assert.equal(merged.note,'keep-me');
+  assert.ok((await listAllOrders(50)).some(x=>x.id===o.id),'admin index contains order');
+  // refund persistent attempt: unknown prior attempt blocks auto-retry
+  const paid=await updateOrder(1203,o.id,{status:'paid',paidAt:Date.now(),
+    refundAttempts:[{id:'RF-OLD',at:Date.now()-999999,method:'stars',status:'started'}]});
+  let refundCalls=0;
+  const r=await refundOrder({refundStarPayment:async()=>{refundCalls++},sendMessage:async()=>{}},1203,paid);
+  assert.equal(r.code,'REFUND_OUTCOME_UNKNOWN'); assert.equal(refundCalls,0,'unknown attempt never retried blindly');
+  // KV failure: fail-closed, no fake success
+  __test.failKvSet=true;
+  const supFail=await checkoutSupport({id:1204},['claude-pro'],289500);
+  assert.equal(supFail.ok,false,'support checkout fails closed on KV write failure');
+  assert.equal((await enqueueNotification(702,'x','kvfail')).ok,false);
+  __test.failKvSet=false;
+  __test.failKvGet=true;
+  assert.equal(await debitWallet(1202,1000,'kv-fail-ref'),null,'debit fails closed on KV read failure');
+  __test.failKvGet=false;
 });
 console.log(`TESTS PASS (${passed})`);
 

@@ -1,4 +1,4 @@
-import { createOrder, listOrders, updateOrder, getPromoAppliedRecord } from './orders.js';
+import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
 import { shopProduct, isProductAvailable, finalPriceUsd, roundToman, validateDiscountForUser } from './shop.js';
@@ -128,7 +128,8 @@ async function checkoutWalletInner(user, productIds, rate) {
     return { ok: false, code: 'DAILY_LIMIT', orders: [], totalToman };
 
   const checkoutId = randomId('CO');
-  await journal({ id: checkoutId, type: 'wallet_checkout', status: 'started', userId: user.id, totalToman, steps: [{ at: Date.now(), step: 'validated' }] }).catch(()=>{});
+  const jr=await journal({ id: checkoutId, type: 'wallet_checkout', status: 'started', userId: user.id, totalToman, steps: [{ at: Date.now(), step: 'validated' }] });
+  if(!jr.ok) return { ok: false, code: 'JOURNAL_ERROR', orders: [] };
   const created = [];
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
@@ -165,7 +166,13 @@ async function checkoutWalletInner(user, productIds, rate) {
 }
 
 // Create pending orders for support/manual payment (validate all first).
+// Locked per user + signature idempotency: a double-tap (same products,
+// still pending, <60s) returns the same orders instead of a second set.
 export async function checkoutSupport(user, productIds, rate) {
+ const l=await withLock(`support-checkout:${user.id}`,()=>checkoutSupportInner(user,productIds,rate));
+ return l.ok?l.value:{ok:false,code:'LOCKED',orders:[]};
+}
+async function checkoutSupportInner(user, productIds, rate) {
   if (!Number.isFinite(rate) || rate <= 0) return { ok: false, code: 'NO_RATE', orders: [] };
   const products = (productIds ?? []).map((id) => shopProduct(id));
   if (!products.length || products.some((p) => !isProductAvailable(p)))
@@ -176,13 +183,17 @@ export async function checkoutSupport(user, productIds, rate) {
    if(code)usedCodes.add(code); discount=Math.max(discount,lineDiscount);
    lines.push({product:prod,discount:lineDiscount,code,toman:roundToman(priceWithDiscount(prod,lineDiscount)*rate)});}
   const totalToman=lines.reduce((s,l)=>s+l.toman,0);
+  const signature=productIds.join(',');
+  const recent=(await listOrders(user.id)).filter(o=>o.checkoutSignature===signature&&o.status==='pending_payment'&&Date.now()-o.createdAt<60000);
+  if(recent.length===lines.length&&recent.every(o=>o.checkoutId===recent[0].checkoutId))
+    return{ok:true,orders:recent.slice().reverse(),checkoutId:recent[0].checkoutId,discount,totalToman,duplicate:true};
   const checkoutId = randomId('CO');
   const jr=await journal({ id: checkoutId, type: 'support_checkout', status: 'started', userId: user.id, totalToman, steps: [{ at: Date.now(), step: 'validated' }] });
   if(!jr.ok) return {ok:false,code:'JOURNAL_ERROR',orders:[]};
   const created = [];
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
-      paymentMethod: 'card', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true, checkoutId, checkoutIndex: i,
+      paymentMethod: 'card', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true, checkoutId, checkoutIndex: i, checkoutSignature: signature,
     });
     if (!order) { await cancelOrders(user.id, created); return { ok: false, code: 'ORDER_FAILED', orders: [] }; }
     created.push(order);
@@ -194,6 +205,7 @@ export async function checkoutSupport(user, productIds, rate) {
 export async function activateOrder(api,userId,order,deliveryNote=null){const l=await withLock(`order:${order?.id}`,()=>activateOrderInner(api,userId,order,deliveryNote));return l.ok?l.value:{ok:false,code:'LOCKED',order};}
 async function activateOrderInner(api, userId, order, deliveryNote = null) {
   if (!order) return { ok: false, code: 'NOT_FOUND' };
+  order = (await getOrder(userId, order.id)) ?? order; // never act on a stale copy
   if (order.activationStatus === 'activated') return { ok: true, order, already: true };
   if (order.status !== 'paid') return { ok: false, code: 'NOT_PAID', order };
   const updated = await updateOrder(userId, order.id, { activationStatus: 'activated', activatedAt: Date.now(), deliveryEvidence: { note: deliveryNote ? String(deliveryNote).slice(0,500) : 'Activated on customer account by operator', at: Date.now(), by: 'admin' } });
@@ -216,17 +228,31 @@ async function activateOrderInner(api, userId, order, deliveryNote = null) {
 export async function refundOrder(api,userId,order){const l=await withLock(`order:${order?.id}`,()=>refundOrderInner(api,userId,order));return l.ok?l.value:{ok:false,code:'LOCKED',order};}
 async function refundOrderInner(api, userId, order) {
   if (!order) return { ok: false, code: 'NOT_FOUND' };
+  order = (await getOrder(userId, order.id)) ?? order; // never act on a stale copy
   if (order.status === 'refunded' || order.refundStatus === 'succeeded')
     return { ok: true, order, already: true };
   if (order.status !== 'paid') return { ok: false, code: 'NOT_PAID', order };
-
-  await updateOrder(userId, order.id, { refundStatus: 'processing', refundAttemptAt: Date.now() });
+  // A prior attempt that started but recorded no outcome (crash between
+  // the external call and saving its result) has an UNKNOWN outcome:
+  // never auto-retry it and never claim success/failure. Admin must check
+  // the rail manually; reconciliation flags refund_processing_stuck.
+  const attempts = order.refundAttempts ?? [];
+  if (attempts.some((a) => a.status === 'started'))
+    return { ok: false, code: 'REFUND_OUTCOME_UNKNOWN', order };
+  const attempt = { id: randomId('RF'), at: Date.now(), method: order.paymentMethod ?? null, status: 'started' };
+  const started = await updateOrder(userId, order.id, { refundStatus: 'processing', refundAttemptAt: attempt.at, refundAttempts: [...attempts, attempt].slice(-20) });
+  if (!started) return { ok: false, code: 'UPDATE_FAILED', order };
+  const finishAttempt = async (status, patch = {}) => {
+    const fresh = (await getOrder(userId, order.id)) ?? started;
+    const list = (fresh.refundAttempts ?? []).map((a) => a.id === attempt.id ? { ...a, status, finishedAt: Date.now() } : a);
+    return updateOrder(userId, order.id, { ...patch, refundAttempts: list });
+  };
 
   let method = null;
   if (order.paymentMethod === 'stars' && !order.telegramPaymentChargeId) {
     // Stars order without a charge id: explicit error, never silently
     // convert to a wallet refund (that would pay out twice / wrong rail).
-    const failed = await updateOrder(userId, order.id, { refundStatus: 'failed', refundFailedAt: Date.now() });
+    const failed = await finishAttempt('failed', { refundStatus: 'failed', refundFailedAt: Date.now() });
     return { ok: false, code: 'STARS_CHARGE_MISSING', order: failed ?? order };
   }
   if (order.paymentMethod === 'stars' && order.telegramPaymentChargeId) {
@@ -234,22 +260,22 @@ async function refundOrderInner(api, userId, order) {
       await api.refundStarPayment({ user_id: userId, telegram_payment_charge_id: order.telegramPaymentChargeId });
       method = 'stars';
     } catch {
-      const failed = await updateOrder(userId, order.id, { refundStatus: 'failed', refundFailedAt: Date.now() });
+      const failed = await finishAttempt('failed', { refundStatus: 'failed', refundFailedAt: Date.now() });
       return { ok: false, code: 'STARS_REFUND_FAILED', order: failed ?? order };
     }
   } else if (order.priceToman) {
     const balance = await refundWallet(userId, order.priceToman, order.id);
     if (balance == null) {
-      const failed = await updateOrder(userId, order.id, { refundStatus: 'failed', refundFailedAt: Date.now() });
+      const failed = await finishAttempt('failed', { refundStatus: 'failed', refundFailedAt: Date.now() });
       return { ok: false, code: 'WALLET_REFUND_FAILED', order: failed ?? order };
     }
     method = 'wallet';
   } else {
-    const failed = await updateOrder(userId, order.id, { refundStatus: 'failed', refundFailedAt: Date.now() });
+    const failed = await finishAttempt('failed', { refundStatus: 'failed', refundFailedAt: Date.now() });
     return { ok: false, code: 'NO_REFUND_PATH', order: failed ?? order };
   }
 
-  const updated = await updateOrder(userId, order.id, {
+  const updated = await finishAttempt('succeeded', {
     status: 'refunded', refundStatus: 'succeeded', refundMethod: method,
     refundedAt: Date.now(), activationStatus: 'failed',
   });
