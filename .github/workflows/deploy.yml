@@ -1,24 +1,70 @@
 name: Deploy ProBot
+
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probot-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  deploy:
+  validate:
+    name: Validate before deploy
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
-      - run: npm ci
-      - name: Inject admin chat id from secret
+      - name: Install dependencies
+        run: npm ci
+      - name: Run automated tests
+        run: npm test
+      - name: Run syntax lint
+        run: npm run lint
+
+  deploy:
+    name: Deploy to Telegram Serverless
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Validate required secrets
         env:
           ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        shell: bash
         run: |
-          test -n "$ADMIN_CHAT_ID"
+          if [[ ! "$ADMIN_CHAT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::ADMIN_CHAT_ID must be configured as a numeric GitHub Actions secret."
+            exit 1
+          fi
+          if [[ -z "$TGCLOUD_TOKEN" ]]; then
+            echo "::error::TGCLOUD_TOKEN is missing from GitHub Actions secrets."
+            exit 1
+          fi
+      - name: Inject admin chat id
+        env:
+          ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
+        shell: bash
+        run: |
           sed -i -E "s/export const ADMIN_CHAT_ID = [0-9]+;/export const ADMIN_CHAT_ID = ${ADMIN_CHAT_ID};/" tgcloud/lib/config.js
           grep -q "ADMIN_CHAT_ID = ${ADMIN_CHAT_ID};" tgcloud/lib/config.js
-      - run: npx tgcloud push
+      - name: Deploy
+        run: npx tgcloud push
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
