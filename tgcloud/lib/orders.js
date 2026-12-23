@@ -75,7 +75,7 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     stars: opts.stars ?? null,
     checkoutId: opts.checkoutId ?? null, checkoutIndex: opts.checkoutIndex ?? null,
     discount,
-    status: 'pending_payment', activationStatus: 'not_started', timeline: [{ at: now, event: 'created', status: 'pending_payment' }], timeline: [{ at: now, event: 'created', status: 'pending_payment' }],
+    status: 'pending_payment', activationStatus: 'not_started', timeline: [{ at: now, event: 'created', status: 'pending_payment' }],
     createdAt: now, expiresAt: now + PENDING_TTL_MS,
   };
   // Personal (referral) codes are one-time: reserve for this order so the
@@ -124,7 +124,6 @@ export async function updateOrder(userId, orderId, patch) {
   if ((safe.status && safe.status !== prev.status) || (safe.activationStatus && safe.activationStatus !== prev.activationStatus) || safe.refundStatus)
     orders[i].timeline = [...(prev.timeline ?? []), { at: Date.now(), event: safe.activationStatus && safe.activationStatus !== prev.activationStatus ? `activation:${safe.activationStatus}` : safe.status ? `status:${safe.status}` : `refund:${safe.refundStatus}`, status: orders[i].status, activationStatus: orders[i].activationStatus ?? null }].slice(-50);
   if ((safe.status && safe.status !== prev.status) || (safe.activationStatus && safe.activationStatus !== prev.activationStatus) || safe.refundStatus)
-    orders[i].timeline = [...(prev.timeline ?? []), { at: Date.now(), event: safe.activationStatus && safe.activationStatus !== prev.activationStatus ? `activation:${safe.activationStatus}` : safe.status ? `status:${safe.status}` : `refund:${safe.refundStatus}`, status: orders[i].status, activationStatus: orders[i].activationStatus ?? null }].slice(-50);
   await kv.set(key(userId), orders.slice(0, MAX_ORDERS));
   await indexOrder(orders[i]);
   // Discount quota is consumed exactly here: first transition to paid.
@@ -143,7 +142,7 @@ export async function indexOrder(order) {
     const list = Array.isArray(v) ? v : [];
     const summary = { id: order.id, userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
       nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman,
-      status: order.status, activationStatus: order.activationStatus ?? null, timeline: order.timeline ?? [], deliveryEvidence: order.deliveryEvidence ?? null, timeline: order.timeline ?? [], deliveryEvidence: order.deliveryEvidence ?? null, refundStatus: order.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
+      status: order.status, activationStatus: order.activationStatus ?? null, timeline: order.timeline ?? [], deliveryEvidence: order.deliveryEvidence ?? null, refundStatus: order.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
       paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null };
     const i = list.findIndex((o) => o.id === order.id);
     if (i >= 0) list[i] = summary; else list.unshift(summary);

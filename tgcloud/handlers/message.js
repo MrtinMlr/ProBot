@@ -18,6 +18,7 @@ import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
+import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, setGiftWaiting, getGiftWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
 
@@ -248,12 +249,7 @@ export default async function (payload) {
     }
     if (command === '/broadcast') {
       if (!arg) return send({ text: 'استفاده: /broadcast متن پیام' });
-      const users = await listKnownUsers();
-      let sent = 0, failed = 0;
-      for (const u of users.slice(0, 500)) {
-        try { await api.sendMessage({ chat_id: u.id, text: arg }); sent++; } catch { failed++; }
-      }
-      return send({ text: `📣 پیام همگانی فرستاده شد: ${sent} موفق، ${failed} ناموفق (از ${Math.min(users.length, 500)} کاربر شناخته‌شده).` });
+      const users=await listKnownUsers(); const q=await enqueueBroadcast(users,arg); await processNotificationQueue(api,20); return send({text:`📣 پیام همگانی در صف قرار گرفت: ${q.queued} پیام.`});
     }
     if (command === '/paid') {
       // Manual payment confirmation (card / USDT / TON / TRX) for orders

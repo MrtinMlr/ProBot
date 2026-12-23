@@ -10,7 +10,7 @@ import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnown
 import { validateDiscountForUser, checkDiscountLimits } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
-import { listJournal, listNotificationQueue, processNotificationQueue, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
+import { listJournal, listNotificationQueue, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
 import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
@@ -445,13 +445,7 @@ export default async function (input, ctx) {
     case 'admin:broadcast': {
       const text = String(input.text ?? '').trim().slice(0, 3500);
       if (!text) throw new EndpointError('متن پیام همگانی خالیه.');
-      const users = (await listKnownUsers()).slice(0, 500);
-      let sent = 0, failed = 0;
-      for (const u of users) {
-        try { await api.sendMessage({ chat_id: u.id, text }); sent++; }
-        catch { failed++; }
-      }
-      return { ok: true, sent, failed, total: users.length };
+      const users = await listKnownUsers(); const q=await enqueueBroadcast(users,text); const processed=await processNotificationQueue(api,20); return {ok:q.ok,...q,...processed};
     }
     default:
       throw new EndpointError('درخواست نامعتبره.', { code: 'BAD_ACTION' });

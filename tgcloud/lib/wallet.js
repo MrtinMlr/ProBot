@@ -47,8 +47,20 @@ export async function getWallet(uid) {
     return { balance: 0, topups: [], ledger: [], locked: false, error: true };
   } catch { return { balance: 0, topups: [], ledger: [], locked: false, error: true }; }
 }
+
+// Best-effort lock (KV has no CAS): local + owner-token KV expiry.
+const _local=new Set();
+async function withWalletLock(name,fn){
+ if(_local.has(name))return null;_local.add(name);
+ const key=`lock:${name}`,owner=randomId('LK');
+ try{const cur=await kv.get(key);if(cur&&cur.expiresAt>Date.now())return null;
+  await kv.set(key,{owner,expiresAt:Date.now()+15000});return await fn();
+ }catch{return null}finally{_local.delete(name);try{const c=await kv.get(key);if(c?.owner===owner)await kv.set(key,null)}catch{}}
+}
+
 // Global charge-id registry: one Telegram charge can credit exactly one record.
-export async function claimChargeId(chargeId, ref) {
+export async function claimChargeId(chargeId, ref) { const lockedName='claimChargeId'; return withWalletLock(lockedName==='claimChargeId'?`charge:${chargeId}`:`wallet:${uid}`,()=>claimChargeIdInner(chargeId, ref)); }
+async function claimChargeIdInner(chargeId, ref) {
   if (!chargeId || typeof chargeId !== 'string') return false; // real Stars payment must carry a charge id
   try {
     const existing = await kv.get(`charge:${chargeId}`);
@@ -122,7 +134,8 @@ export async function updateTopup(uid, id, patch) {
   return w.topups[i];
 }
 // Credit a paid top-up exactly once. Returns {topup, balance, credited}.
-export async function creditTopup(uid, id, patch = {}) {
+export async function creditTopup(uid, id, patch = {}) { const lockedName='creditTopup'; const r=await withWalletLock(`wallet:${uid}`,()=>creditTopupInner(uid, id, patch));return r??{topup:null,balance:0,credited:false,locked:true}; }
+async function creditTopupInner(uid, id, patch = {}) {
   const w = await getWallet(uid);
   if (w.error) return { topup: null, balance: w.balance, credited: false, error: true };
   const i = w.topups.findIndex((x) => x.id === id);
@@ -139,7 +152,8 @@ export async function creditTopup(uid, id, patch = {}) {
   return { topup: w.topups[i], balance: w.balance, credited: true };
 }
 // Deduct for a wallet purchase. Returns new balance or null if insufficient.
-export async function debitWallet(uid, amountToman, ref = null) {
+export async function debitWallet(uid, amountToman, ref = null) { const lockedName='debitWallet'; return withWalletLock(lockedName==='claimChargeId'?`charge:${chargeId}`:`wallet:${uid}`,()=>debitWalletInner(uid, amountToman, ref)); }
+async function debitWalletInner(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid);
   if (w.error) return null;
@@ -157,7 +171,8 @@ export async function debitWallet(uid, amountToman, ref = null) {
   return w.balance;
 }
 
-export async function refundWallet(uid, amountToman, ref = null) {
+export async function refundWallet(uid, amountToman, ref = null) { const lockedName='refundWallet'; return withWalletLock(lockedName==='claimChargeId'?`charge:${chargeId}`:`wallet:${uid}`,()=>refundWalletInner(uid, amountToman, ref)); }
+async function refundWalletInner(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid);
   if (w.error) return null;
@@ -172,7 +187,8 @@ export async function refundWallet(uid, amountToman, ref = null) {
 
 // Generic idempotent credit (cashback / referral reward). Ref is required
 // so a retry can never credit twice; locked wallets still receive rewards.
-export async function creditWallet(uid, amountToman, ref, type = 'credit') {
+export async function creditWallet(uid, amountToman, ref, type = 'credit') { const lockedName='creditWallet'; return withWalletLock(lockedName==='claimChargeId'?`charge:${chargeId}`:`wallet:${uid}`,()=>creditWalletInner(uid, amountToman, ref, type)); }
+async function creditWalletInner(uid, amountToman, ref, type = 'credit') {
   if (!Number.isInteger(amountToman) || amountToman <= 0 || !ref) return null;
   const w = await getWallet(uid);
   if (w.error) return null;

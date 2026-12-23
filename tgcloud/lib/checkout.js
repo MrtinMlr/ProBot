@@ -170,27 +170,29 @@ export async function checkoutSupport(user, productIds, rate) {
   const products = (productIds ?? []).map((id) => shopProduct(id));
   if (!products.length || products.some((p) => !isProductAvailable(p)))
     return { ok: false, code: 'UNAVAILABLE', orders: [] };
+  const lines=[]; const usedCodes=new Set(); let discount=0;
+  for (const prod of products){let {percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id);
+   if(code&&usedCodes.has(code))({percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id,{excludePromo:true}));
+   if(code)usedCodes.add(code); discount=Math.max(discount,lineDiscount);
+   lines.push({product:prod,discount:lineDiscount,code,toman:roundToman(priceWithDiscount(prod,lineDiscount)*rate)});}
+  const totalToman=lines.reduce((s,l)=>s+l.toman,0);
   const checkoutId = randomId('CO');
-  await journal({ id: checkoutId, type: 'wallet_checkout', status: 'started', userId: user.id, totalToman, steps: [{ at: Date.now(), step: 'validated' }] }).catch(()=>{});
+  const jr=await journal({ id: checkoutId, type: 'support_checkout', status: 'started', userId: user.id, totalToman, steps: [{ at: Date.now(), step: 'validated' }] });
+  if(!jr.ok) return {ok:false,code:'JOURNAL_ERROR',orders:[]};
   const created = [];
-  let discount = 0;
-  const usedCodes = new Set();
-  for (let i = 0; i < products.length; i++) {
-    let { percent: lineDiscount, code } = await effectiveDiscountInfo(user.id, products[i].id);
-    if (code && usedCodes.has(code)) ({ percent: lineDiscount, code } = await effectiveDiscountInfo(user.id, products[i].id, { excludePromo: true }));
-    if (code) usedCodes.add(code);
-    discount = Math.max(discount, lineDiscount);
-    const order = await createOrder(user, products[i], rate, {
-      paymentMethod: 'card', discount: lineDiscount, discountCode: code, allowDuplicate: true, checkoutId, checkoutIndex: i,
+  for (let i = 0; i < lines.length; i++) {
+    const order = await createOrder(user, lines[i].product, rate, {
+      paymentMethod: 'card', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true, checkoutId, checkoutIndex: i,
     });
     if (!order) { await cancelOrders(user.id, created); return { ok: false, code: 'ORDER_FAILED', orders: [] }; }
     created.push(order);
   }
-  return { ok: true, orders: created, checkoutId, discount };
+  await journal({id:checkoutId,status:'done',steps:[{at:Date.now(),step:'created',orderIds:created.map(o=>o.id)}]}); return { ok: true, orders: created, checkoutId, discount, totalToman };
 }
 
 // Idempotent activation: notify only on the first transition.
-export async function activateOrder(api, userId, order, deliveryNote = null) {
+export async function activateOrder(api,userId,order,deliveryNote=null){const l=await withLock(`order:${order?.id}`,()=>activateOrderInner(api,userId,order,deliveryNote));return l.ok?l.value:{ok:false,code:'LOCKED',order};}
+async function activateOrderInner(api, userId, order, deliveryNote = null) {
   if (!order) return { ok: false, code: 'NOT_FOUND' };
   if (order.activationStatus === 'activated') return { ok: true, order, already: true };
   if (order.status !== 'paid') return { ok: false, code: 'NOT_PAID', order };
@@ -211,7 +213,8 @@ export async function activateOrder(api, userId, order, deliveryNote = null) {
 // A failed attempt leaves refundStatus='failed' and can be retried safely:
 // wallet credit is idempotent by order-id ref, Stars refund is attempted
 // only while refundStatus is not 'succeeded'.
-export async function refundOrder(api, userId, order) {
+export async function refundOrder(api,userId,order){const l=await withLock(`order:${order?.id}`,()=>refundOrderInner(api,userId,order));return l.ok?l.value:{ok:false,code:'LOCKED',order};}
+async function refundOrderInner(api, userId, order) {
   if (!order) return { ok: false, code: 'NOT_FOUND' };
   if (order.status === 'refunded' || order.refundStatus === 'succeeded')
     return { ok: true, order, already: true };

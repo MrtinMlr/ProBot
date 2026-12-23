@@ -24,7 +24,7 @@ import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
 import { validateDiscountForUser, searchProducts } from '../tgcloud/lib/shop.js';
-import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep } from '../tgcloud/lib/reliability.js';
+import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep } from '../tgcloud/lib/reliability.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -994,6 +994,23 @@ await test('reliability: lock/journal/queue/reconciliation/analytics/expiry + ca
   assert.ok(act.order.timeline.some(x=>x.event==='activation:activated'));
 });
 
+
+await test('audit fixes: support checkout, concurrency, queue claim, broadcast, expiry sweep', async () => {
+  const sup=await checkoutSupport({id:992},['claude-pro'],289500);
+  assert.ok(sup.ok && sup.totalToman>0 && sup.orders[0].status==='pending_payment');
+  assert.equal(sup.orders[0].timeline.filter(x=>x.event==='created').length,1);
+  const [r1,r2]=await Promise.all([refundOrder(api,991,sup.orders[0]),refundOrder(api,991,sup.orders[0])]);
+  assert.ok(r1.code==='NOT_PAID'||r2.code==='NOT_PAID'||r1.code==='LOCKED'||r2.code==='LOCKED');
+  await enqueueNotification(555,'claim-test','claim1');
+  const sent=[];const fake={sendMessage:async m=>{await new Promise(r=>setTimeout(r,10));sent.push(m)}};
+  await Promise.all([processNotificationQueue(fake),processNotificationQueue(fake)]);
+  assert.equal(sent.filter(m=>m.text==='claim-test').length,1);
+  const bc=await enqueueBroadcast([{id:601},{id:602}],'broadcast-test');assert.equal(bc.queued,2);
+  const sweep=await runExpirySweep([{id:'PBX',userId:1,status:'pending_payment',createdAt:Date.now()-90000000}],{updateOrder:async()=>{}});
+  assert.equal(sweep.persisted,1);assert.equal(sweep.timezone,'Asia/Tehran');
+  const rec2=reconciliation([{id:'PBW',userId:7,status:'paid',paidAt:1,paymentMethod:'wallet',checkoutId:'CO1',priceToman:10}],[],[],{7:[]});
+  assert.ok(rec2.issues.some(x=>x.type==='wallet_paid_without_ledger'));
+});
 console.log(`TESTS PASS (${passed})`);
 
 
