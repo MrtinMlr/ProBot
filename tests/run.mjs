@@ -24,6 +24,7 @@ import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
 import { validateDiscountForUser, searchProducts } from '../tgcloud/lib/shop.js';
+import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep } from '../tgcloud/lib/reliability.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -484,8 +485,8 @@ await test('round7: discount quota consumed only on payment, once', async () => 
 
 await test('round7: cart totals include discounts, topups paginate, duration + AI hub', async () => {
   const view = await cartView([shopProduct('claude-pro')], 'fa', 10000000, [10]);
-  assert.match(view.text, /\$21\.60/);
-  assert.match(view.text, /تخفیف 10/);
+  assert.match(view.caption, /\$21\.60/);
+  assert.match(view.caption, /تخفیف 10/);
   const topups = Array.from({ length: 12 }, (_, i) => ({ id: 'TU-' + i, amountToman: 100000, status: 'paid', createdAt: Date.now() }));
   const page1 = topupsView(topups, 'fa', 0, 1);
   assert.match(page1.text, /TU-5/); assert.doesNotMatch(page1.text, /TU-0\n/);
@@ -962,6 +963,35 @@ await test('main menu layout + support three options', async () => {
   assert.equal(sup[0][0].callback_data,'ticket:new');
   assert.equal(sup[1][0].url,'https://t.me/prmpli');
   assert.equal(sup[2][0].url,'https://t.me/pgapy');
+});
+
+
+await test('reliability: lock/journal/queue/reconciliation/analytics/expiry + cart banner', async () => {
+  const [a,b] = await Promise.all([withLock('x', async()=>1), withLock('x', async()=>2)]);
+  assert.equal([a,b].filter(x=>x.ok).length, 1, 'concurrent lock simulation: one winner');
+  await journal({id:'JR1',type:'wallet_checkout',status:'started',steps:[{step:'validated'}]});
+  await journal({id:'JR1',status:'done',steps:[{step:'paid'}]});
+  assert.equal((await listJournal())[0].steps.length,2);
+  await enqueueNotification(123,'hi','dedupe1'); await enqueueNotification(123,'hi','dedupe1');
+  const sent=[]; const q=await processNotificationQueue({sendMessage:async m=>sent.push(m)});
+  assert.equal(sent.length,1); assert.equal(q.pending,0);
+  const orders=[{id:'PB1',userId:1,status:'paid',paidAt:Date.now(),priceToman:100,activationStatus:'activated',durationMonths:1,activatedAt:Date.now()-40*86400000},
+    {id:'PB2',userId:2,status:'pending_payment',createdAt:Date.now()-90000000,priceToman:50}];
+  const rec=reconciliation(orders,[],[]); assert.ok(rec.issues.some(x=>x.type==='pending_expired_not_persisted'));
+  assert.equal(analytics(orders,[{id:1},{id:2}]).buyers,1);
+  assert.ok(expirySweep(orders).length>=2);
+  const empty=await cartView([],'fa',0); assert.match(empty.photo,/orders-banner\.png$/);
+  const full=await cartView([shopProduct('claude-pro')],'fa',0,[0]);
+  assert.match(full.photo,/orders-banner\.png$/); assert.ok(full.caption.length<=1024);
+  // rate limit fail-closed on missing user
+  assert.equal((await rateLimit(null,'x')).ok,false);
+  // order timeline + delivery evidence
+  const uid=991; await creditWallet(uid,15000000,'seed991','credit');
+  const co=await checkoutWallet({id:uid},['claude-pro'],289500); assert.ok(co.ok);
+  assert.ok(co.orders[0].timeline.some(x=>x.event==='status:paid'));
+  const act=await activateOrder(api,uid,co.orders[0],'Activated on account');
+  assert.equal(act.order.deliveryEvidence.note,'Activated on account');
+  assert.ok(act.order.timeline.some(x=>x.event==='activation:activated'));
 });
 
 console.log(`TESTS PASS (${passed})`);

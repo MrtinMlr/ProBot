@@ -42,7 +42,7 @@ Stars payments, live rates, and a Mini App with an admin panel.
 ```bash
 npm install
 npm test        # automated tests
-npm run lint    # syntax check for all source files
+npm run lint    # syntax check for all source files + Mini App inline script
 ```
 
 ## Deploy
@@ -70,3 +70,13 @@ No bot token or CLI token ever lives in this repository.
 
 All rights reserved — see [LICENSE](LICENSE). This code is public for
 reference only; reuse requires prior written permission.
+
+## Reliability notes
+
+Use Node 22 for CI and deploy. Telegram Serverless KV has no transactions
+or compare-and-swap, so wallet/order flows use validation-first checkout,
+idempotency refs, owner-token locks with expiry, a transaction journal,
+compensation refunds, a notification queue with retry, and an admin
+reconciliation/analytics/expiry view. These mitigate races; they do not
+make KV atomic. A transactional database remains the production upgrade
+path for serious financial volume.

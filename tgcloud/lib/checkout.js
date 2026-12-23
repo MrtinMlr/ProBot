@@ -4,6 +4,7 @@ import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIM
 import { shopProduct, isProductAvailable, finalPriceUsd, roundToman, validateDiscountForUser } from './shop.js';
 import { loyaltyFor } from './extras.js';
 import { grantOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent } from './features.js';
+import { journal, enqueueNotification, withLock } from './reliability.js';
 
 // Shared checkout/refund/activation logic for bot + Mini App.
 // KV has no transactions, so every multi-step money flow validates ALL
@@ -95,6 +96,10 @@ async function cancelOrders(userId, orders, compensationOk = true) {
 // Wallet checkout for one or more product ids (duplicates = quantity).
 // Returns { ok, orders, totalToman } or { ok:false, code, orders: [] }.
 export async function checkoutWallet(user, productIds, rate) {
+  const locked = await withLock(`wallet-checkout:${user.id}`, () => checkoutWalletInner(user, productIds, rate));
+  return locked.ok ? locked.value : { ok: false, code: 'LOCKED', orders: [] };
+}
+async function checkoutWalletInner(user, productIds, rate) {
   if (!rate) return { ok: false, code: 'NO_RATE', orders: [] };
   if (!Array.isArray(productIds) || !productIds.length) return { ok: false, code: 'EMPTY', orders: [] };
   const products = productIds.map((id) => shopProduct(id));
@@ -123,6 +128,7 @@ export async function checkoutWallet(user, productIds, rate) {
     return { ok: false, code: 'DAILY_LIMIT', orders: [], totalToman };
 
   const checkoutId = randomId('CO');
+  await journal({ id: checkoutId, type: 'wallet_checkout', status: 'started', userId: user.id, totalToman, steps: [{ at: Date.now(), step: 'validated' }] }).catch(()=>{});
   const created = [];
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
@@ -154,6 +160,7 @@ export async function checkoutWallet(user, productIds, rate) {
     }
     paid.push(updated);
   }
+  await journal({ id: checkoutId, status: 'done', steps: [{ at: Date.now(), step: 'paid', orderIds: paid.map(o=>o.id) }] }).catch(()=>{});
   return { ok: true, orders: paid, totalToman, balance, checkoutId, discount };
 }
 
@@ -164,6 +171,7 @@ export async function checkoutSupport(user, productIds, rate) {
   if (!products.length || products.some((p) => !isProductAvailable(p)))
     return { ok: false, code: 'UNAVAILABLE', orders: [] };
   const checkoutId = randomId('CO');
+  await journal({ id: checkoutId, type: 'wallet_checkout', status: 'started', userId: user.id, totalToman, steps: [{ at: Date.now(), step: 'validated' }] }).catch(()=>{});
   const created = [];
   let discount = 0;
   const usedCodes = new Set();
@@ -182,16 +190,16 @@ export async function checkoutSupport(user, productIds, rate) {
 }
 
 // Idempotent activation: notify only on the first transition.
-export async function activateOrder(api, userId, order) {
+export async function activateOrder(api, userId, order, deliveryNote = null) {
   if (!order) return { ok: false, code: 'NOT_FOUND' };
   if (order.activationStatus === 'activated') return { ok: true, order, already: true };
   if (order.status !== 'paid') return { ok: false, code: 'NOT_PAID', order };
-  const updated = await updateOrder(userId, order.id, { activationStatus: 'activated', activatedAt: Date.now() });
+  const updated = await updateOrder(userId, order.id, { activationStatus: 'activated', activatedAt: Date.now(), deliveryEvidence: { note: deliveryNote ? String(deliveryNote).slice(0,500) : 'Activated on customer account by operator', at: Date.now(), by: 'admin' } });
   if (!updated || updated.activationStatus !== 'activated') return { ok: false, code: 'UPDATE_FAILED', order };
   const rewards = await grantOrderRewards(updated).catch(() => ({ cashback: 0, referralReward: 0 }));
   await auditLog('order.activate', userId, { orderId: order.id, cashback: rewards.cashback }).catch(() => {});
   try {
-    await api.sendMessage({ chat_id: userId, text: `✅ سفارشت فعال شد!\n🧾 ${order.id}\n🛍 ${order.nameFa}${rewards.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}` });
+    await enqueueNotification(userId, `✅ سفارشت فعال شد!\n🧾 ${order.id}\n🛍 ${order.nameFa}${rewards.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}`, `activate:${order.id}`);
     if (rewards.referrerId && rewards.referralCode && !rewards.referralAlreadyIssued)
       await api.sendMessage({ chat_id: rewards.referrerId, text: `🎁 پاداش معرفی!\nیکی از رفرال‌هات خرید کرد و کد تخفیف ${rewards.referralPercent}٪ گرفتی:\n\n🏷️ ${rewards.referralCode}\n\nاین کد فقط برای خودته، یک‌بار قابل استفاده‌ست و ۹۰ روز اعتبار داره. موقع خرید توی بخش «ثبت کد تخفیف» واردش کن.` });
   } catch { /* customer unreachable; activation itself succeeded */ }

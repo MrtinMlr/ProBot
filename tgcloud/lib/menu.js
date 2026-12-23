@@ -1,4 +1,4 @@
-import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL } from './config.js';
+import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL } from './config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman } from './rates.js';
@@ -728,7 +728,7 @@ export function faqView(lang = 'fa', index = null) {
 }
 export async function cartView(items, lang = 'fa', balance = 0, discounts = []) {
   const fa = lang === 'fa', rate = await getUsdToman();
-  if (!items.length) return { text: fa ? '🛒 سبد خریدت خالیه.' : '🛒 Your cart is empty.',
+  if (!items.length) return { photo: ORDERS_BANNER_URL, caption: fa ? '🛒 سبد خریدت خالیه.' : '🛒 Your cart is empty.',
     reply_markup: { inline_keyboard: [navRow(lang, 'shop')] } };
   // Totals must match checkout exactly: per-item effective discount
   // (promo/loyalty/spin/VIP) and per-item Toman rounding.
@@ -744,7 +744,7 @@ export async function cartView(items, lang = 'fa', balance = 0, discounts = []) 
   rows.push([cb(fa ? '🧾 ثبت سفارش همه (پرداخت از پشتیبانی)' : '🧾 Order all (pay via support)', 'cart:checkout:support', 'primary')]);
   rows.push([cb(fa ? '🗑️ خالی کردن سبد' : '🗑️ Clear cart', 'cart:clear', 'danger')]);
   rows.push(navRow(lang, 'shop'));
-  return { text: lines.join('\n'), reply_markup: { inline_keyboard: rows } };
+  return { photo: ORDERS_BANNER_URL, caption: lines.join('\n').slice(0,1024), reply_markup: { inline_keyboard: rows } };
 }
 const WATCH_LABEL = { USD: ['🇺🇸 دلار (تومان)', '🇺🇸 USD (Toman)'], GOLD18: ['🥇 گرم ۱۸ (تومان)', '🥇 Gold 18k gram (Toman)'], BTC: ['₿ بیت‌کوین ($)', '₿ BTC ($)'], ETH: ['Ξ اتریوم ($)', 'Ξ ETH ($)'], TON: ['💎 تون ($)', '💎 TON ($)'] };
 export function watchlistView(entries, lang = 'fa') {

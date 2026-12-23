@@ -10,6 +10,7 @@ import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnown
 import { validateDiscountForUser, checkDiscountLimits } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
+import { listJournal, listNotificationQueue, processNotificationQueue, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
 import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
@@ -25,7 +26,7 @@ const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
-  paymentMethod: o.paymentMethod ?? null, createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: o.cardgozarPaymentUrl ?? null,
+  paymentMethod: o.paymentMethod ?? null, createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: o.cardgozarPaymentUrl ?? null, timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
 });
 
 async function profile(user) {
@@ -82,7 +83,7 @@ export default async function (input, ctx) {
   registerKnownUser(user);
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','spin:go'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','spin:go','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
@@ -342,7 +343,7 @@ export default async function (input, ctx) {
 
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
-      const [users, orders] = await Promise.all([listKnownUsers(), listAllOrders(500)]);
+      const [users, orders, journalRows, queue] = await Promise.all([listKnownUsers(), listAllOrders(2000), listJournal(50), listNotificationQueue(50)]);
       const paid = orders.filter((o) => o.status === 'paid');
       return {
         ok: true, maintenance: await maintenanceOn(),
@@ -353,7 +354,7 @@ export default async function (input, ctx) {
           revenueToman: paid.reduce((s, o) => s + (o.priceToman || 0), 0),
           revenueUsd: Math.round(paid.reduce((s, o) => s + (o.priceUsd || 0), 0) * 100) / 100,
         },
-        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30),
+        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30),
       };
     }
     case 'admin:activate':
@@ -366,7 +367,7 @@ export default async function (input, ctx) {
       const order = await getOrder(uid, orderId);
       if (!order) throw new EndpointError('سفارش پیدا نشد.');
       if (action === 'admin:activate') {
-        const r = await activateOrder(api, uid, order);
+        const r = await activateOrder(api, uid, order, input.deliveryNote ?? null);
         if (!r.ok) throw new EndpointError(r.code === 'NOT_PAID' ? 'فقط سفارش پرداخت‌شده فعال می‌شه.' : 'فعال‌سازی ثبت نشد. دوباره تلاش کن.', { code: r.code });
         return { ok: true, order: orderPub(r.order), already: r.already };
       }
@@ -437,6 +438,7 @@ export default async function (input, ctx) {
       await auditLog('admin.export', user.id, { kind });
       return { ok: true, kind, filename: `probot-${kind}.csv`, csv };
     }
+    case 'admin:queue-process': return { ok: true, ...(await processNotificationQueue(api)) };
     case 'admin:maintenance':
       await setMaintenance(!!input.on);
       return { ok: true, maintenance: !!input.on };

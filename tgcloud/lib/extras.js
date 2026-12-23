@@ -84,7 +84,7 @@ export async function registerKnownUser(user) {
     const entry = { id: user.id, username: user.username ?? null, lastSeen: Date.now() };
     if (i >= 0) { if (Date.now() - (list[i].lastSeen ?? 0) < 3600000) return; list[i] = { ...list[i], ...entry }; }
     else list.unshift({ ...entry, firstSeen: Date.now() });
-    await kv.set(KNOWN_KEY, list.slice(0, 2000));
+    await kv.set(KNOWN_KEY, list.slice(0, 5000));
   } catch { /* best effort */ }
 }
 export const listKnownUsers = () => getArr(KNOWN_KEY);

@@ -31,13 +31,16 @@ export async function setFeatureFlag(name, on) {
 
 // ---- Rate limiting (fixed window per user+action) ----
 export async function rateLimit(uid, action, limit = 20, windowMs = 60000) {
-  if (!uid) return { ok: true };
+  if (!uid) return { ok: false, code: 'NO_USER' }; // fail-closed
   const k = `rl:${action}:${uid}`;
   const now = Date.now();
-  const cur = await get(k, null);
-  if (!cur || now - cur.start >= windowMs) { await set(k, { start: now, count: 1 }); return { ok: true, remaining: limit - 1 }; }
+  let cur; try { cur = await kv.get(k); } catch { return { ok: false, code: 'RATE_LIMIT_UNAVAILABLE' }; }
+  if (!cur || now - cur.start >= windowMs) {
+    if (!await set(k, { start: now, count: 1 })) return { ok: false, code: 'RATE_LIMIT_UNAVAILABLE' };
+    return { ok: true, remaining: limit - 1 };
+  }
   if (cur.count >= limit) return { ok: false, retryAfterMs: windowMs - (now - cur.start) };
-  await set(k, { start: cur.start, count: cur.count + 1 });
+  if (!await set(k, { start: cur.start, count: cur.count + 1 })) return { ok: false, code: 'RATE_LIMIT_UNAVAILABLE' };
   return { ok: true, remaining: limit - cur.count - 1 };
 }
 
@@ -47,7 +50,7 @@ export async function setBlacklisted(uid, on, reason = '') {
   let list = await getArr('admin:blacklist');
   list = list.filter((x) => x.userId !== uid);
   if (on) list.unshift({ userId: uid, reason: String(reason).slice(0, 200), at: Date.now() });
-  return await set('admin:blacklist', list.slice(0, 1000)) ? list : null;
+  return await set('admin:blacklist', list.slice(0, 2000)) ? list : null;
 }
 export const listBlacklist = () => getArr('admin:blacklist');
 export async function addAdminNote(uid, text, by = null) {
@@ -60,7 +63,7 @@ export const listAdminNotes = (uid) => getArr(`admin:notes:${uid}`);
 export async function auditLog(action, actor, detail = {}) {
   const list = await getArr('admin:audit');
   list.unshift({ id: randomId('AU'), action, actor, detail, at: Date.now() });
-  await set('admin:audit', list.slice(0, 500));
+  await set('admin:audit', list.slice(0, 2000));
 }
 export const listAuditLog = (limit = 50) => getArr('admin:audit').then((l) => l.slice(0, limit));
 
@@ -76,9 +79,9 @@ export async function createTicket(user, text, orderId = null) {
   const ticket = { id: randomId('TK'), userId: user.id, username: user.username ?? null, orderId, text: body, status: 'open', replies: [], createdAt: Date.now() };
   const list = await getArr(TICKETS_KEY);
   list.unshift(ticket);
-  if (!await set(TICKETS_KEY, list.slice(0, 500))) return null;
+  if (!await set(TICKETS_KEY, list.slice(0, 2000))) return null;
   const mine = await getArr(`tickets:${user.id}`); mine.unshift(ticket.id);
-  await set(`tickets:${user.id}`, mine.slice(0, 50));
+  await set(`tickets:${user.id}`, mine.slice(0, 200));
   return ticket;
 }
 export const listTickets = (limit = 50) => getArr(TICKETS_KEY).then((l) => l.slice(0, limit));
@@ -121,7 +124,7 @@ export function orderExpiry(order, durationMonths = null) {
     ?? (/12 months|1 year/i.test(order?.nameEn ?? '') ? 12 : /6 months/i.test(order?.nameEn ?? '') ? 6 : /3 months/i.test(order?.nameEn ?? '') ? 3 : 1);
   const start = order?.activatedAt ?? order?.paidAt ?? null;
   if (!start || order?.status !== 'paid' || !(months > 0)) return null; // API credit has no subscription expiry
-  const d = new Date(start); d.setMonth(d.getMonth() + months);
+  const d = new Date(start); const day=d.getDate(); d.setDate(1); d.setMonth(d.getMonth()+months); const last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate(); d.setDate(Math.min(day,last));
   return { expiresAt: d.getTime(), durationMonths: months, daysLeft: Math.ceil((d.getTime() - Date.now()) / 86400000) };
 }
 export function renewalReminders(orders = [], withinDays = 7) {
@@ -227,10 +230,10 @@ export function monthlySpend(orders = [], months = 6) {
 export function dailyRevenue(orders = [], days = 14) {
   const out = [];
   for (let i = days - 1; i >= 0; i--) {
-    const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - i);
+    const start = new Date(tehranDayStart() - i*86400000);
     const end = start.getTime() + 86400000;
     const day = orders.filter((o) => o.status === 'paid' && o.paidAt >= start.getTime() && o.paidAt < end);
-    out.push({ date: start.toISOString().slice(0, 10), orders: day.length, revenueToman: day.reduce((s, o) => s + (o.priceToman || 0), 0) });
+    out.push({ date: new Date(start.getTime()+3.5*3600000).toISOString().slice(0, 10), orders: day.length, revenueToman: day.reduce((s, o) => s + (o.priceToman || 0), 0) });
   }
   return out;
 }
@@ -323,7 +326,7 @@ export async function spinDiscountPercent(uid) {
 // ---- VIP (admin-granted, time-boxed) ----
 export async function setVip(uid, days = 30, by = null) {
   if (!Number.isInteger(Number(uid)) || Number(uid) <= 0) return null;
-  const d = Number(days);
+  const d = Math.min(3650, Math.max(-3650, Number(days) || 0)); if (!Number.isFinite(Number(days))) return null;
   const rec = d > 0 ? { vip: true, grantedBy: by, grantedAt: Date.now(), expiresAt: Date.now() + d * 86400000 }
     : { vip: false, grantedBy: by, grantedAt: Date.now(), expiresAt: null };
   if (!await set(`vip:${uid}`, rec)) return null;

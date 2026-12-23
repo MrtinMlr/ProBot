@@ -603,6 +603,8 @@ function orderCard(o,admin=false){
   ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
   <div class="row"><button class="act" onclick="adminConfirm('activate','${o.id}')">فعال‌سازی</button>
   <button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>`:''}
+  ${o.deliveryEvidence?`<div class="kv"><span>مدرک تحویل</span><b>${esc(o.deliveryEvidence.note||'فعال‌سازی ثبت شد')}</b></div>`:''}
+  ${(o.timeline||[]).length?`<div class="muted">تاریخچه: ${o.timeline.map(x=>esc(x.event)).join(' ← ')}</div>`:''}
   <div class="muted">${new Date(o.createdAt).toLocaleString('fa-IR')}</div></div>`;
 }
 function viewOrders(){
@@ -676,6 +678,14 @@ function viewAdmin(){
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0;display:flex;align-items:center;gap:8px">${icon('mega')} پیام همگانی</h3>
   <textarea id="bc" rows="3" placeholder="متن پیام برای همه کاربران شناخته‌شده…"></textarea>
   <div class="row"><button class="act" onclick="adminBroadcast()">ارسال به همه</button></div></div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🩺 تطبیق و سلامت مالی</h3>
+  <div class="kv"><span>مشکل نیازمند بررسی</span><b>${fmt((adminData.reconciliation?.issues||[]).length)}</b></div>
+  <div class="kv"><span>ژورنال باز / صف پیام</span><b>${fmt(adminData.reconciliation?.journalOpen||0)} / ${fmt(adminData.reconciliation?.queuePending||0)}</b></div>
+  <div class="kv"><span>نرخ تبدیل / میانگین سفارش</span><b>${fmt(adminData.analytics?.conversionPercent||0)}٪ / ${fmt(adminData.analytics?.averageOrderToman||0)} تومان</b></div>
+  <div class="kv"><span>نرخ بازپرداخت</span><b>${fmt(adminData.analytics?.refundRatePercent||0)}٪</b></div>
+  ${(adminData.reconciliation?.issues||[]).slice(0,10).map(x=>`<p class="muted">⚠️ ${esc(x.type)} · ${esc(x.orderId||'')}</p>`).join('')}
+  ${(adminData.expiry||[]).slice(0,10).map(x=>`<p class="muted">⏳ ${esc(x.type)} · ${esc(x.orderId)}${x.daysLeft!=null?' · '+fmt(x.daysLeft)+' روز':''}</p>`).join('')}
+  <div class="row"><button class="ghost" onclick="adminQueue()">ارسال صف پیام‌ها</button></div></div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">📊 درآمد ۱۴ روز اخیر</h3>${barChart((adminData.revenueChart||[]).map(x=>({label:x.date.slice(8),value:x.revenueToman})))}</div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🚩 قابلیت‌ها</h3>
   ${Object.entries(adminData.flags||{}).map(([k,v])=>`<div class="kv"><span>${esc(k)}</span><button class="ghost" onclick="adminFlag('${k}',${v?'false':'true'})">${v?'🟢 روشن':'🔴 خاموش'}</button></div>`).join('')}</div>
@@ -696,6 +706,7 @@ function viewAdmin(){
   <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>آخرین سفارش‌ها</h3>
   <div class="list">${adminData.orders.map(o=>orderCard(o,true)).join('')||'<div class="empty">سفارشی نیست.</div>'}</div>`;
 }
+async function adminQueue(){ await guard(async()=>{ const r=await call('admin:queue-process'); toast(`صف پیام: ${r.sent} ارسال، ${r.pending} مانده`); adminData=null; await loadAdmin(); }); }
 async function loadAdmin(){ try{ adminData=await call('admin:stats'); }catch(e){ toast(e.message); } render(); }
 function adminConfirm(kind,id){
   openSheet(`<h3>${kind==='refund'?'بازپرداخت سفارش':'فعال‌سازی سفارش'}</h3>

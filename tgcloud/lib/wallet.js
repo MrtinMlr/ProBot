@@ -2,8 +2,8 @@ import { kv } from 'sdk';
 
 // Wallet: balance (toman) + top-up records, one kv entry per user.
 const key = (uid) => `wallet:${uid}`;
-const MAX_TOPUPS = 50;
-const MAX_LEDGER = 200;
+const MAX_TOPUPS = 200;
+const MAX_LEDGER = 1000;
 export const TOPUP_PRESETS = [500000, 1000000, 2000000, 5000000];
 export const TOPUP_MIN = 100000;
 export const TOPUP_MAX = 100000000;
