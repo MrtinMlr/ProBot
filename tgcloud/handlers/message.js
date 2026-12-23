@@ -391,27 +391,33 @@ export default async function (payload) {
   }
   if (commands[command]) return send(await views[commands[command]]());
 
-  // Search wins over every other prompt: a stale Stars flag must never
-  // reject a product query the user meant as a search.
-  if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
-    await clearAllWaiting(user.id);
-    if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
-    return send(await searchResultsView(text, searchProducts(text), lang));
-  }
+  // An active custom-Stars prompt owns numeric input, even if a stale
+  // search flag is also present: "500" there means 500 Stars, not a search
+  // for products containing 500. Non-numeric text only falls back to
+  // search when a search prompt is also armed (legacy stale state);
+  // otherwise it stays in the Stars prompt with an error. Leaving the
+  // section (back/home) or /start clears the prompt, after which plain
+  // text is a product search by default (below).
   if (!command.startsWith('/') && !action && await getStarsWaiting(user.id)) {
     const normalized = text.replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g,'');
-    // Non-numeric text is not a Stars amount: treat it as a product search
-    // and drop the Stars prompt instead of erroring.
     if (!/^\d+$/.test(normalized)) {
-      await clearAllWaiting(user.id);
-      if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
-      return send(await searchResultsView(text, searchProducts(text), lang));
+      if (await getSearchWaiting(user.id)) {
+        await clearAllWaiting(user.id);
+        if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
+        return send(await searchResultsView(text, searchProducts(text), lang));
+      }
+      return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
     }
     const amount = Number(normalized);
     const product = starsCustomProduct(amount);
     if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
     await clearAllWaiting(user.id);
     return send(await shopProductView(product, lang, await getBotUsername()));
+  }
+  if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
+    await clearAllWaiting(user.id);
+    if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
+    return send(await searchResultsView(text, searchProducts(text), lang));
   }
   if (!command.startsWith('/') && !action && await getGiftWaiting(user.id)) {
     await clearAllWaiting(user.id);
@@ -488,6 +494,11 @@ export default async function (payload) {
       if (!await onboardingSeen(user.id)) { await markOnboarded(user.id); return send(onboardingView(lang, user.first_name ?? '')); }
     }
     return menu();
+  }
+  // No prompt is active (e.g. after /start or leaving a section): plain
+  // text in a private chat is a product search by default.
+  if (payload.chat.type === 'private' && text && !command.startsWith('/') && !action) {
+    return send(await searchResultsView(text, searchProducts(text), lang));
   }
   if (payload.chat.type === 'private') {
     return send({ text: t(lang).unknown, reply_markup: mainMenu(lang) });

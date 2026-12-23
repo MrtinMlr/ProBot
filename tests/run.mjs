@@ -708,7 +708,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   for (const k of ['stars-wait','search-wait','ticket-wait','gift-wait','topup-wait','watch-wait','promo-wait'])
     assert.equal(__test.store.get(`${k}:${uid}`) ?? null, null, `${k} cleared by /start`);
   await msg('دولینگو');
-  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/, 'plain text after /start is not eaten by stale Stars prompt');
+  assert.match(lastText(), /نتایج جستجو/, 'plain text after /start searches by default, not eaten by stale Stars prompt');
   // Opening search from the menu replaces a pending Stars prompt (exclusive).
   __test.store.set(`stars-wait:${uid}`, 1);
   await tap('shop:search');
@@ -723,17 +723,29 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'home tap clears Stars prompt');
   assert.equal(__test.store.get(`search-wait:${uid}`) ?? null, null, 'home tap clears search prompt');
   await msg('دولینگو');
-  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/);
-  // Non-numeric text during the Stars prompt is a search, never an error,
-  // even with no search prompt armed (stale Stars state from old messages).
+  assert.match(lastText(), /نتایج جستجو/, 'plain text after leaving a section searches by default');
+  // Active custom-Stars prompt owns numeric input: 500 means 500 Stars,
+  // never a product search, even with a stale search flag also armed.
+  __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`search-wait:${uid}`, 1);
+  await msg('۵۰۰');
+  assert.doesNotMatch(lastText(), /نتایج جستجو/, 'numeric input in Stars prompt is not a search');
+  assert.match(lastText(), /استارز/, 'numeric input opens the custom Stars product');
+  assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'Stars prompt consumed');
+  // Both flags armed + non-numeric text: legacy stale state resolves to search.
+  __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`search-wait:${uid}`, 1);
+  await msg('دولینگو');
+  assert.match(lastText(), /نتایج جستجو/, 'non-numeric text with search armed runs as search');
+  // Stars prompt alone + non-numeric text stays in the prompt with an
+  // error; search resumes only after leaving the section or /start.
   __test.store.set(`stars-wait:${uid}`, 1);
   await msg('دولینگو');
-  assert.match(lastText(), /نتایج جستجو/, 'product name overrides stale Stars prompt');
-  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/);
-  assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'Stars prompt dropped by search text');
-  __test.store.set(`stars-wait:${uid}`, 1);
-  await msg('abc');
-  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/, 'non-numeric text does not error');
+  assert.match(lastText(), /حداقل ۵۰ استارز/, 'non-numeric text in Stars-only prompt errors, no search');
+  assert.equal(__test.store.get(`stars-wait:${uid}`), 1, 'Stars prompt stays armed after invalid text');
+  await msg('/start');
+  await msg('دولینگو');
+  assert.match(lastText(), /نتایج جستجو/, 'after /start plain text searches again');
   // A numeric amount under the minimum still errors with back/home buttons.
   __test.store.set(`stars-wait:${uid}`, 1);
   await msg('10');
