@@ -3,6 +3,10 @@
 export const MINI_APP_URL = 'https://app8979554001.tgcloud.ai/';
 // Home banner, served as a static asset next to the Mini App (dist/).
 export const HOME_BANNER_URL = `${MINI_APP_URL}menu-banner.jpg`;
+export const SUPPORT_BANNER_URL = `${MINI_APP_URL}support-banner.jpg`;
+export const TOPUP_BANNER_URL = `${MINI_APP_URL}topup-banner.jpg`;
+export const PROFILE_BANNER_URL = `${MINI_APP_URL}profile-banner.jpg`;
+export const CATALOG_BANNER_URL = `${MINI_APP_URL}catalog-banner.jpg`;
 export const SUPPORT_USERNAME = 'prmpli';
 // Martin's Telegram chat — gets a notification on successful Stars payments only.
 export const ADMIN_CHAT_ID = 7404680630;

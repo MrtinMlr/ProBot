@@ -28,7 +28,7 @@ export default async function (payload) {
   const lang = await getLang(user);
   const text = (payload.text ?? '').trim();
   const command = text.split(/\s+/)[0].split('@')[0].toLowerCase();
-  const send = (view) => api.sendMessage({ chat_id: chatId, ...view });
+  const send = (view) => view?.photo ? api.sendPhoto({ chat_id: chatId, ...view }) : api.sendMessage({ chat_id: chatId, ...view });
   const runSearch = async (query) => { await setLastSearchQuery(user.id, query); return send(await searchResultsView(query, searchProducts(query, 500), lang)); };
 
   const payment = payload.successful_payment;

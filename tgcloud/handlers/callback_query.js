@@ -98,7 +98,8 @@ export default async function (payload) {
   const editMessageText = async (view) => {
     const { chat_id, message_id, ...v } = view;
     if (v.photo) {
-      if (fromPhoto) return api.editMessageCaption({ chat_id, message_id, caption: v.caption, parse_mode: v.parse_mode, reply_markup: v.reply_markup });
+      // editMessageMedia swaps the banner image itself (home/catalog/
+      // profile/topup/support each have their own), not just the caption.
       try { return await api.editMessageMedia({ chat_id, message_id, media: { type: 'photo', media: v.photo, caption: v.caption, parse_mode: v.parse_mode }, reply_markup: v.reply_markup }); }
       catch { try { await api.deleteMessage({ chat_id, message_id }); } catch {} return api.sendPhoto({ chat_id, ...v }); }
     }

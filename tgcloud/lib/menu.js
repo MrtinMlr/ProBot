@@ -1,4 +1,4 @@
-import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL } from './config.js';
+import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL } from './config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman } from './rates.js';
@@ -129,9 +129,9 @@ const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt
 export function homeView(lang = 'fa', name = '') {
   const fa = lang === 'fa';
   const caption = fa
-    ? [`🐾 <b>پروبات</b>${name ? ` — سلام ${escHtml(name)} 👋` : ' 👋'}`, '',
+    ? [`<b>درود${name ? ` ${escHtml(name)}` : ''} به پروبات خوش اومدی 👋</b>`, '',
        '<blockquote><b>پروبات، فروشگاه اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی؛ فعال‌سازی سریع روی اکانت خودت، بدون نیاز به رمز عبور، با پرداخت دلاری توسط ما و قیمت شفاف به تومان. از کاتالوگ انتخاب کن، سفارش بده و بقیه‌ش با ما.</b></blockquote>'].join('\n')
-    : [`🐾 <b>ProBot</b>${name ? ` — Hi ${escHtml(name)} 👋` : ' 👋'}`, '',
+    : [`<b>Hello${name ? ` ${escHtml(name)}` : ''}, welcome to ProBot 👋</b>`, '',
        '<blockquote><b>ProBot — digital subscriptions and AI tools, activated fast on your own account with no password needed. We pay in USD for you, with transparent Toman pricing. Pick from the catalog, place your order, and leave the rest to us.</b></blockquote>'].join('\n');
   return { photo: HOME_BANNER_URL, caption, parse_mode: 'HTML', reply_markup: mainMenu(lang) };
 }
@@ -155,7 +155,7 @@ export function profileView(user, lang = 'fa', stats = {}) {
     (() => { const l = loyaltyFor(stats.spent ?? 0); return `🏅 ${lang==='fa'?'سطح وفاداری':'Loyalty level'}: ${lang==='fa'?l.fa:l.en}${l.bonusPercent?` (${lang==='fa'?'تخفیف':'bonus'} ${l.bonusPercent}٪)`:''}${l.next?`\n⬆️ ${lang==='fa'?`تا سطح ${l.next.fa}: ${money(l.toNext,0)} تومان خرید دیگر`:`${money(l.toNext,0)} Toman more to ${l.next.en}`}`:''}`; })(),
   ].join('\n');
   return {
-    text,
+    photo: PROFILE_BANNER_URL, caption: text.slice(0, 1024),
     reply_markup: {
       inline_keyboard: [
         [cb(s.addFunds, 'addfunds'), cb(s.pPurchases, 'purchases')],
@@ -184,7 +184,7 @@ export function addFundsView(lang = 'fa', balance = 0) {
   rows.push([cb(fa ? '✏️ مبلغ دلخواه' : '✏️ Custom amount', 'topup:custom', 'primary')]);
   rows.push([cb(s.pTopups, 'topups')]);
   rows.push(navRow(lang, 'profile'));
-  return { text: [s.addFundsTitle, '', `👛 ${fa ? 'موجودی کیف پول شما' : 'Your wallet balance'}: ${balText(balance, lang)}`, '', s.addFundsBody].join('\n'), reply_markup: { inline_keyboard: rows } };
+  return { photo: TOPUP_BANNER_URL, caption: [s.addFundsTitle, '', `👛 ${fa ? 'موجودی کیف پول شما' : 'Your wallet balance'}: ${balText(balance, lang)}`, '', s.addFundsBody].join('\n').slice(0,1024), reply_markup: { inline_keyboard: rows } };
 }
 export function topupCustomView(lang = 'fa') {
   const fa = lang === 'fa';
@@ -344,7 +344,7 @@ export function channelsView(lang = 'fa') {
 export function supportView(lang = 'fa') {
   const s = t(lang), fa = lang === 'fa';
   return {
-    text: [s.supportTitle, '', fa ? 'یکی از راه‌های زیر رو انتخاب کن:' : 'Choose one of the options below:'].join('\n'),
+    photo: SUPPORT_BANNER_URL, caption: [s.supportTitle, '', fa ? 'یکی از راه‌های زیر رو انتخاب کن:' : 'Choose one of the options below:'].join('\n'),
     reply_markup: { inline_keyboard: [
       [cb(fa ? '🤖 پیام به پشتیبانی ربات' : '🤖 Message bot support', 'ticket:new', 'success')],
       [{ text: fa ? '💬 پیام به اکانت پشتیبانی' : '💬 Message support account', url: `https://t.me/${SUPPORT_USERNAME}` }],
@@ -442,7 +442,7 @@ export function shopView(lang = 'fa', recentProducts = []) {
     rows.push([cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')]);
   rows.push([cb(fa?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(fa?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
   rows.push([cb(s.menuBtn, 'menu', 'success')]);
-  return { text: [s.shopTitle, '', s.shopBody].join('\n'), reply_markup: { inline_keyboard: rows } };
+  return { photo: CATALOG_BANNER_URL, caption: [s.shopTitle, '', s.shopBody].join('\n').slice(0,1024), reply_markup: { inline_keyboard: rows } };
 }
 
 export function shopGroupView(group, lang = 'fa') {
