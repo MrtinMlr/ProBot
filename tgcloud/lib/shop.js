@@ -37,9 +37,43 @@ export const SERVICE_MARGIN = 0.20;
 export const finalPriceUsd = (product) => Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
 // Toman prices always rounded to nearest 100,000 (e.g. 4,500,000).
 export const roundToman = (v) => v==null?null:Math.round(v/100000)*100000;
-// Discount codes: { CODE: percentOff } — empty until Martin adds codes.
+// Discount codes. Structure per code (all fields optional except percent):
+// { CODE: { percent, expiresAt: '2027-01-01' | epochMs, maxUses, perUserLimit, minUsd } }
+// A plain number is still accepted as percent for backward compatibility.
+// Empty until Martin adds codes.
 export const DISCOUNT_CODES = {};
-export const discountPercent = (code) => DISCOUNT_CODES[String(code??'').trim().toUpperCase()] ?? 0;
+export const normalizeDiscount = (entry) => entry == null ? null
+  : typeof entry === 'number' ? { percent: entry } : entry;
+export const discountEntry = (code) => normalizeDiscount(DISCOUNT_CODES[String(code??'').trim().toUpperCase()]);
+export const discountPercent = (code) => Math.min(90, Math.max(0, Number(discountEntry(code)?.percent) || 0));
+// Pure validation (expiry/minimum); usage limits are enforced against kv counters.
+export function validateDiscount(code, { now = Date.now(), priceUsd = null } = {}) {
+  const e = discountEntry(code);
+  if (!e || !(Number(e.percent) > 0)) return { ok: false, reason: 'invalid', percent: 0 };
+  const exp = e.expiresAt ? (typeof e.expiresAt === 'number' ? e.expiresAt : Date.parse(e.expiresAt)) : null;
+  if (exp && now > exp) return { ok: false, reason: 'expired', percent: 0 };
+  if (e.minUsd && priceUsd != null && priceUsd < e.minUsd) return { ok: false, reason: 'min', percent: 0, minUsd: e.minUsd };
+  return { ok: true, percent: Math.min(90, Number(e.percent)), entry: e };
+}
+const usesKey = (code) => `discount-uses:${String(code).trim().toUpperCase()}`;
+const userUsesKey = (code, uid) => `discount-uses:${String(code).trim().toUpperCase()}:${uid}`;
+// Check maxUses / perUserLimit without consuming.
+export async function checkDiscountLimits(code, userId) {
+  const e = discountEntry(code); if (!e) return { ok: false, reason: 'invalid' };
+  try {
+    if (e.maxUses && Number(await kv.get(usesKey(code)) || 0) >= e.maxUses) return { ok: false, reason: 'exhausted' };
+    if (e.perUserLimit && Number(await kv.get(userUsesKey(code, userId)) || 0) >= e.perUserLimit) return { ok: false, reason: 'perUser' };
+  } catch { return { ok: false, reason: 'error' }; }
+  return { ok: true };
+}
+// Consume one use (called when a code is successfully applied).
+export async function redeemDiscount(code, userId) {
+  try {
+    await kv.set(usesKey(code), Number(await kv.get(usesKey(code)) || 0) + 1);
+    await kv.set(userUsesKey(code, userId), Number(await kv.get(userUsesKey(code, userId)) || 0) + 1);
+    return true;
+  } catch { return false; }
+}
 
 const notifyKey = (categoryId, userId) => `shop-notify:${categoryId}:${userId}`;
 
@@ -153,3 +187,17 @@ export const SHOP_PRODUCTS = [
 export const shopProducts = (category, subcategory=null) => SHOP_PRODUCTS.filter(p=>
   subcategory ? p.subcategory===subcategory : p.category===category);
 export const shopProduct = (id) => SHOP_PRODUCTS.find(p=>p.id===id) ?? null;
+
+// ---- Search & popular ----
+const normText = (v) => String(v ?? '').toLowerCase()
+  .replace(/[ي]/g, 'ی').replace(/[ك]/g, 'ک').replace(/[‌\s_-]+/g, ' ').trim();
+export function searchProducts(query, limit = 20) {
+  const q = normText(query); if (!q) return [];
+  const tokens = q.split(' ').filter(Boolean);
+  return SHOP_PRODUCTS.filter((p) => {
+    const hay = normText(`${p.nameFa} ${p.nameEn} ${p.category} ${p.subcategory ?? ''} ${p.id}`);
+    return tokens.every((tok) => hay.includes(tok));
+  }).slice(0, limit);
+}
+export const POPULAR_PRODUCT_IDS = ['chatgpt-plus','claude-pro','tg-premium-12m','gemini','google-ai-pro','spotify-individual','netflix-standard','youtube-individual','midjourney-basic','canva-pro','perplexity-pro','cursor-plus','discord-nitro','grok-plus','capcut-pro'];
+export const popularProducts = () => POPULAR_PRODUCT_IDS.map((id) => shopProduct(id)).filter(Boolean);

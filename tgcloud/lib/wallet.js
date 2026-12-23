@@ -3,6 +3,7 @@ import { kv } from 'sdk';
 // Wallet: balance (toman) + top-up records, one kv entry per user.
 const key = (uid) => `wallet:${uid}`;
 const MAX_TOPUPS = 50;
+const MAX_LEDGER = 200;
 export const TOPUP_PRESETS = [500000, 1000000, 2000000, 5000000];
 export const TOPUP_MIN = 100000;
 export const TOPUP_MAX = 100000000;
@@ -20,11 +21,11 @@ export function randomId(prefix) {
 export async function getWallet(uid) {
   try {
     const v = await kv.get(key(uid));
-    if (v == null) return { balance: 0, topups: [] };
+    if (v == null) return { balance: 0, topups: [], ledger: [] };
     if (typeof v === 'object' && Number.isFinite(Number(v.balance)) && Array.isArray(v.topups))
-      return { balance: Number(v.balance), topups: v.topups };
-    return { balance: 0, topups: [], error: true };
-  } catch { return { balance: 0, topups: [], error: true }; }
+      return { balance: Number(v.balance), topups: v.topups, ledger: Array.isArray(v.ledger) ? v.ledger : [] };
+    return { balance: 0, topups: [], ledger: [], error: true };
+  } catch { return { balance: 0, topups: [], ledger: [], error: true }; }
 }
 // Global charge-id registry: one Telegram charge can credit exactly one record.
 export async function claimChargeId(chargeId, ref) {
@@ -36,8 +37,15 @@ export async function claimChargeId(chargeId, ref) {
     return true;
   } catch { return false; }
 }
+// Ledger: every balance change with before/after, reason and reference.
+export function addLedger(w, type, amountToman, ref = null, note = null) {
+  w.ledger = w.ledger ?? [];
+  w.ledger.unshift({ id: randomId('TX'), type, amountToman, balanceAfter: w.balance, ref, note, at: Date.now() });
+  w.ledger = w.ledger.slice(0, MAX_LEDGER);
+}
 async function saveWallet(uid, w) {
   w.topups = w.topups.slice(0, MAX_TOPUPS);
+  w.ledger = (w.ledger ?? []).slice(0, MAX_LEDGER);
   await kv.set(key(uid), w);
   return w;
 }
@@ -77,7 +85,7 @@ export async function createTopup(user, amountToman, usdTomanRate, stars) {
 export async function getTopup(uid, id) {
   return (await getWallet(uid)).topups.find((x) => x.id === id) ?? null;
 }
-const TOPUP_TRANSITIONS = { pending_payment: ['pending_payment', 'paid', 'cancelled', 'expired'], paid: ['paid'], cancelled: ['cancelled'], expired: ['expired'] };
+const TOPUP_TRANSITIONS = { pending_payment: ['pending_payment', 'paid', 'cancelled', 'expired'], paid: ['paid', 'refunded'], cancelled: ['cancelled'], expired: ['expired'], refunded: ['refunded'] };
 export async function updateTopup(uid, id, patch) {
   const w = await getWallet(uid);
   if (w.error) return null;
@@ -102,24 +110,27 @@ export async function creditTopup(uid, id, patch = {}) {
     return { topup: w.topups[i], balance: w.balance, credited: false, rejected: true };
   w.topups[i] = { ...w.topups[i], ...patch, status: 'paid', paidAt: Date.now() };
   w.balance += w.topups[i].amountToman;
+  addLedger(w, 'topup', w.topups[i].amountToman, id, patch.paymentMethod ?? null);
   await saveWallet(uid, w);
   return { topup: w.topups[i], balance: w.balance, credited: true };
 }
 // Deduct for a wallet purchase. Returns new balance or null if insufficient.
-export async function debitWallet(uid, amountToman) {
+export async function debitWallet(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid);
   if (w.error || w.balance < amountToman) return null;
   w.balance -= amountToman;
+  addLedger(w, 'purchase', -amountToman, ref);
   await saveWallet(uid, w);
   return w.balance;
 }
 
-export async function refundWallet(uid, amountToman) {
+export async function refundWallet(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid);
   if (w.error) return null;
   w.balance += amountToman;
+  addLedger(w, 'refund', amountToman, ref);
   await saveWallet(uid, w);
   return w.balance;
 }

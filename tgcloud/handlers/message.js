@@ -4,15 +4,18 @@ import {
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
+  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, compareView, watchlistView, ledgerView, maintenanceView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
-import { parseReferrer, recordStart, referralCount } from '../lib/referral.js';
-import { listOrders, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied } from '../lib/orders.js';
-import { shopProduct, discountPercent } from '../lib/shop.js';
+import { parseReferrer, recordStart, referralCount, referralStats, joinDate } from '../lib/referral.js';
+import { listOrders, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
+import { shopProduct, validateDiscount, checkDiscountLimits, redeemDiscount, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
+import { getCart, getCompare, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, clearSearchWaiting, getWatchWaiting, clearWatchWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance } from '../lib/extras.js';
+import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
 
 export default async function (payload) {
@@ -101,6 +104,11 @@ export default async function (payload) {
       '', fa ? 'سفارش ثبت شد و فعال‌سازی شروع می‌شود. برای پیگیری با پشتیبانی در تماس باش.' : 'Your order is confirmed and activation will start. Contact support to follow up.',
     ].join('\n'), reply_markup: mainMenu(lang) });
   }
+  registerKnownUser(user);
+  const isAdmin = user.id === ADMIN_CHAT_ID;
+  if (!isAdmin && await maintenanceOn() && !['/support','/info','/faq','/help','/channels'].includes(command) && !['support','info','help','channels'].includes(REPLY_ACTIONS[text] ?? '')) {
+    return send(maintenanceView(lang));
+  }
   const menu = () => send({ text: t(lang).welcome(user.first_name ?? ''), reply_markup: mainMenu(lang) });
 
   const views = {
@@ -113,10 +121,18 @@ export default async function (payload) {
     preorder: () => preorderView(lang),
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
-    profile: async () => { const [w, orders] = await Promise.all([getWallet(user.id), listOrders(user.id)]);
-      return profileView(user, lang, { balance: w.balance, orders: orders.length,
-        spent: orders.filter((o) => o.status === 'paid').reduce((a, o) => a + (o.priceToman ?? 0), 0) }); },
-    invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id)),
+    profile: async () => { const [w, orders, jd, fs] = await Promise.all([getWallet(user.id), listOrders(user.id), joinDate(user.id), firstSeen(user)]);
+      const paid = orders.filter((o) => o.status === 'paid');
+      return profileView(user, lang, { balance: w.balance, orders: orders.length, successfulOrders: paid.length, joinDate: jd ?? fs,
+        spent: paid.reduce((a, o) => a + (o.priceToman ?? 0), 0) }); },
+    invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id)),
+    faq: () => faqView(lang),
+    search: async () => { await setSearchWaiting(user.id); return searchPromptView(lang); },
+    popular: () => popularView(popularProducts(), lang),
+    cart: async () => cartView((await getCart(user.id)).map((id) => shopProduct(id)).filter(Boolean), lang, await getBalance(user.id)),
+    compare: async () => compareView((await getCompare(user.id)).map((id) => shopProduct(id)).filter(Boolean), lang),
+    watchlist: async () => watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang),
+    ledger: async () => { const w = await getWallet(user.id); return ledgerView(w.ledger ?? [], w.balance, lang); },
     channels: () => channelsView(lang),
     support: () => supportView(lang),
     settings: () => settingsView(lang),
@@ -124,7 +140,7 @@ export default async function (payload) {
   };
 
   const action = REPLY_ACTIONS[text];
-  if (action || command.startsWith('/')) { await clearPromoWaiting(user.id); await clearTopupWaiting(user.id); }
+  if (action || command.startsWith('/')) { await clearPromoWaiting(user.id); await clearTopupWaiting(user.id); await clearSearchWaiting(user.id); await clearWatchWaiting(user.id); }
   if (action === 'menu') return menu();
   if (action && views[action]) return send(await views[action]());
 
@@ -134,7 +150,70 @@ export default async function (payload) {
     '/preorder': 'preorder', '/apikey': 'apikey', '/info': 'info',
     '/profile': 'profile', '/invite': 'invite', '/channels': 'channels',
     '/support': 'support', '/settings': 'settings', '/help': 'help',
+    '/faq': 'faq', '/search': 'search', '/popular': 'popular', '/cart': 'cart',
+    '/compare': 'compare', '/watchlist': 'watchlist', '/ledger': 'ledger',
   };
+  if (command === '/track') {
+    const id = text.split(/\s+/)[1];
+    if (!id) { await setSearchWaiting(user.id); return send(trackPromptView(lang)); }
+    return send(trackOrderView(await getOrder(user.id, id), lang));
+  }
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/maintenance')) {
+    const arg = text.slice(command.length).trim();
+    if (command === '/maintenance') {
+      const on = /^(on|1|true|روشن)$/i.test(arg);
+      await setMaintenance(on);
+      return send({ text: on ? '🛠️ حالت تعمیر روشن شد.' : '✅ حالت تعمیر خاموش شد.' });
+    }
+    if (command === '/broadcast') {
+      if (!arg) return send({ text: 'استفاده: /broadcast متن پیام' });
+      const users = await listKnownUsers();
+      let sent = 0, failed = 0;
+      for (const u of users.slice(0, 500)) {
+        try { await api.sendMessage({ chat_id: u.id, text: arg }); sent++; } catch { failed++; }
+      }
+      return send({ text: `📣 پیام همگانی فرستاده شد: ${sent} موفق، ${failed} ناموفق (از ${Math.min(users.length, 500)} کاربر شناخته‌شده).` });
+    }
+    if (command === '/refund' || command === '/activate') {
+      const [orderId, uidRaw] = arg.split(/\s+/);
+      const all = await listAllOrders(500);
+      const summary = all.find((o) => o.id === orderId);
+      const uid = Number(uidRaw) || summary?.userId;
+      if (!orderId || !uid) return send({ text: `استفاده: ${command} ORDER_ID [USER_ID]` });
+      const order = await getOrder(uid, orderId);
+      if (!order) return send({ text: 'سفارش پیدا نشد.' });
+      if (command === '/activate') {
+        const updated = await updateOrder(uid, orderId, { activationStatus: 'activated', activatedAt: Date.now() });
+        try { await api.sendMessage({ chat_id: uid, text: `✅ سفارش ${orderId} فعال شد.` }); } catch {}
+        return send({ text: `✅ فعال‌سازی ${orderId} ثبت شد. وضعیت: ${updated?.activationStatus}` });
+      }
+      if (order.status !== 'paid') return send({ text: `فقط سفارش پرداخت‌شده قابل بازپرداخته. وضعیت فعلی: ${order.status}` });
+      const updated = await updateOrder(uid, orderId, { status: 'refunded', refundedAt: Date.now(), activationStatus: 'failed' });
+      let starsRefunded = false;
+      if (updated?.status === 'refunded' && order.paymentMethod === 'stars' && order.telegramPaymentChargeId) {
+        try { await api.refundStarPayment({ user_id: uid, telegram_payment_charge_id: order.telegramPaymentChargeId }); starsRefunded = true; } catch { /* fall back to wallet credit */ }
+      }
+      if (updated?.status === 'refunded' && !starsRefunded && order.priceToman) await refundWallet(uid, order.priceToman, orderId);
+      try { await api.sendMessage({ chat_id: uid, text: `↩️ مبلغ سفارش ${orderId} به کیف پولت برگشت.` }); } catch {}
+      return send({ text: `↩️ بازپرداخت ${orderId} انجام شد و به کیف پول مشتری برگشت.` });
+    }
+    const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
+    if (command === '/orders' || arg === 'orders') {
+      const lines = ['🧾 آخرین سفارش‌ها', ''];
+      for (const o of all.slice(0, 20)) lines.push(`${o.id} · ${o.nameFa} · $${o.priceUsd} · ${o.status} · کاربر ${o.userId}${o.username ? ' @' + o.username : ''}`);
+      if (!all.length) lines.push('سفارشی ثبت نشده.');
+      return send({ text: lines.join('\n') });
+    }
+    const paid = all.filter((o) => o.status === 'paid');
+    return send({ text: ['📊 آمار پروبات', '',
+      `👥 کاربران شناخته‌شده: ${users.length}`,
+      `🧾 کل سفارش‌ها: ${all.length}`,
+      `✅ پرداخت‌شده: ${paid.length}`,
+      `⏳ در انتظار پرداخت: ${all.filter((o) => o.status === 'pending_payment').length}`,
+      `↩️ بازپرداخت‌شده: ${all.filter((o) => o.status === 'refunded').length}`,
+      `💵 مجموع فروش پرداخت‌شده: $${paid.reduce((a, o) => a + (o.priceUsd ?? 0), 0).toFixed(2)}`,
+      '', 'دستورها: /orders · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off'].join('\n') });
+  }
   if (commands[command]) return send(await views[commands[command]]());
 
   if (!command.startsWith('/') && !action && await getTopupWaiting(user.id)) {
@@ -148,15 +227,38 @@ export default async function (payload) {
     if (!topup) return send({ text: lang==='fa' ? '❌ الان نمی‌تونم شارژ بسازم. یه کم دیگه تلاش کن.' : '❌ Could not create the top-up right now. Try again shortly.' });
     return send(topupInvoiceView(topup, lang, await getBalance(user.id)));
   }
+  if (!command.startsWith('/') && !action && await getWatchWaiting(user.id)) {
+    const asset = await getWatchWaiting(user.id);
+    await clearWatchWaiting(user.id);
+    const target = Number(text.replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g, ''));
+    if (!(target > 0)) return send({ text: lang==='fa' ? '❌ قیمت هدف معتبر نیست.' : '❌ Invalid target price.' });
+    await addWatch(user.id, asset, target);
+    return send(watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang));
+  }
+  if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
+    await clearSearchWaiting(user.id);
+    if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
+    return send(await searchResultsView(text, searchProducts(text), lang));
+  }
   if (!command.startsWith('/') && !action) {
     const promoProductId = await getPromoWaiting(user.id);
     if (promoProductId && shopProduct(promoProductId)) {
       await clearPromoWaiting(user.id);
-      const pct = discountPercent(text);
-      if (!pct) {
-        await send({ text: lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.' });
-        return send(await invoiceView(shopProduct(promoProductId), lang, 0, await getBalance(user.id)));
+      const product = shopProduct(promoProductId);
+      const check = validateDiscount(text, { priceUsd: finalPriceUsd(product) });
+      const limits = check.ok ? await checkDiscountLimits(text, user.id) : check;
+      if (!check.ok || !limits.ok) {
+        const reason = !check.ok ? check.reason : limits.reason;
+        const msg = { expired: lang==='fa'?'❌ این کد تخفیف منقضی شده.':'❌ This code has expired.',
+          exhausted: lang==='fa'?'❌ ظرفیت استفاده از این کد تموم شده.':'❌ This code is fully used.',
+          perUser: lang==='fa'?'❌ قبلاً از این کد استفاده کردی.':'❌ You already used this code.',
+          min: lang==='fa'?`❌ این کد برای خریدهای بالای $${check.minUsd} است.`:`❌ This code needs a purchase over $${check.minUsd}.`,
+        }[reason] ?? (lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.');
+        await send({ text: msg });
+        return send(await invoiceView(product, lang, 0, await getBalance(user.id)));
       }
+      const pct = check.percent;
+      await redeemDiscount(text, user.id);
       await setPromoApplied(user.id, promoProductId, pct);
       await send({ text: lang==='fa' ? `✅ کد تخفیف ${pct}٪ اعمال شد.` : `✅ ${pct}% discount applied.` });
       return send(await invoiceView(shopProduct(promoProductId), lang, pct, await getBalance(user.id)));

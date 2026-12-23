@@ -41,3 +41,25 @@ export async function referralCount(userId) {
     return 0;
   }
 }
+
+export async function referralStats(userId) {
+  const empty = { total: 0, last7: 0, last30: 0, today: 0 };
+  if (!userId) return empty;
+  try {
+    const rows = await db.select().from(users).where(eq(users.referredBy, userId)).all();
+    const now = Date.now();
+    const at = (r) => { const v = r.createdAt; return v instanceof Date ? v.getTime() : Number(v) > 1e12 ? Number(v) : Number(v) * 1000; };
+    return { total: rows.length,
+      today: rows.filter((r) => now - at(r) < 86400000).length,
+      last7: rows.filter((r) => now - at(r) < 7 * 86400000).length,
+      last30: rows.filter((r) => now - at(r) < 30 * 86400000).length };
+  } catch { return { ...empty, total: await referralCount(userId) }; }
+}
+export async function joinDate(userId) {
+  try {
+    const row = await db.select().from(users).where(eq(users.tgId, userId)).get();
+    if (!row?.createdAt) return null;
+    const v = row.createdAt;
+    return v instanceof Date ? v.getTime() : Number(v) > 1e12 ? Number(v) : Number(v) * 1000;
+  } catch { return null; }
+}

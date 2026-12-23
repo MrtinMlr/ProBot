@@ -41,11 +41,12 @@ export async function createOrder(user, product, usdTomanRate, opts={}) {
     priceToman: usdTomanRate ? roundToman(priceUsd * usdTomanRate) : null,
     paymentMethod: opts.paymentMethod ?? null,
     discount,
-    status: 'pending_payment',
+    status: 'pending_payment', activationStatus: 'not_started',
     createdAt: now, expiresAt: now + PENDING_TTL_MS,
   };
   orders.unshift(order);
   await kv.set(key(user.id), orders.slice(0, MAX_ORDERS));
+  await indexOrder(order);
   return order;
 }
 
@@ -64,7 +65,7 @@ export async function getOrder(userId, orderId) {
   return orders.find((o) => o.id === orderId) ?? null;
 }
 
-const ORDER_TRANSITIONS = { pending_payment: ['pending_payment', 'paid', 'cancelled', 'expired'], paid: ['paid'], cancelled: ['cancelled'], expired: ['expired'] };
+const ORDER_TRANSITIONS = { pending_payment: ['pending_payment', 'paid', 'cancelled', 'expired'], paid: ['paid', 'refunded'], cancelled: ['cancelled'], expired: ['expired'], refunded: ['refunded'] };
 export async function updateOrder(userId, orderId, patch) {
   let orders; try { orders = await loadOrdersStrict(userId); } catch { return null; }
   const i = orders.findIndex((o) => o.id === orderId);
@@ -73,5 +74,26 @@ export async function updateOrder(userId, orderId, patch) {
   const { priceUsd, priceToman, productId, userId: _u, ...safe } = patch;
   orders[i] = { ...orders[i], ...safe };
   await kv.set(key(userId), orders.slice(0, MAX_ORDERS));
+  await indexOrder(orders[i]);
   return orders[i];
+}
+
+// ---- Global order index for admin (summary only, newest first) ----
+const ADMIN_ORDERS_KEY = 'admin:orders';
+export async function indexOrder(order) {
+  try {
+    const v = await kv.get(ADMIN_ORDERS_KEY);
+    const list = Array.isArray(v) ? v : [];
+    const summary = { id: order.id, userId: order.userId, username: order.username ?? null,
+      nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman,
+      status: order.status, activationStatus: order.activationStatus ?? null,
+      paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null };
+    const i = list.findIndex((o) => o.id === order.id);
+    if (i >= 0) list[i] = summary; else list.unshift(summary);
+    await kv.set(ADMIN_ORDERS_KEY, list.slice(0, 500));
+  } catch { /* index is best-effort; per-user record stays source of truth */ }
+}
+export async function listAllOrders(limit = 50) {
+  try { const v = await kv.get(ADMIN_ORDERS_KEY); return Array.isArray(v) ? v.slice(0, limit) : []; }
+  catch { return []; }
 }

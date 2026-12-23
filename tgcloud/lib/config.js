@@ -8,3 +8,7 @@ export const CHANNELS = [
   { nameFa: 'پرولند — اخبار فناوری', nameEn: 'Proland — Tech news', username: 'prlnd' },
   { nameFa: 'پرامپلی — پرامپت‌های هوش مصنوعی', nameEn: 'Promply — AI prompts', username: 'Prmply' },
 ];
+// Maintenance toggle: set true here, or admin sends /maintenance on|off (kv override).
+export const MAINTENANCE_MODE = false;
+export const MAINTENANCE_MESSAGE_FA = '🛠️ پروبات موقتاً در حال تعمیر و به‌روزرسانیه. کمی بعد برگرد.';
+export const MAINTENANCE_MESSAGE_EN = '🛠️ ProBot is temporarily under maintenance. Please come back shortly.';

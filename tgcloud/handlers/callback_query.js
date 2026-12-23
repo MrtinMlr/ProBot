@@ -4,20 +4,27 @@ import {
   helpView, settingsView, shopView, shopCategoryView, shopAiHubView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
+  searchPromptView, popularView, trackOrderView, faqView, cartView, compareView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
-import { referralCount } from '../lib/referral.js';
+import { referralCount, referralStats, joinDate } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify } from '../lib/shop.js';
+import { shopCategory, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts } from '../lib/shop.js';
+import { getCart, addToCart, removeFromCart, clearCart, getCompare, toggleCompare, clearCompare, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor } from '../lib/extras.js';
+import { currentPrices } from '../lib/rates.js';
+import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
 import { getUsdToman } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, clearTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 
 async function profileStats(user) {
-  const [w, orders] = await Promise.all([getWallet(user.id), listOrders(user.id)]);
-  return { balance: w.balance, orders: orders.length,
-    spent: orders.filter((o) => o.status === 'paid').reduce((a, o) => a + (o.priceToman ?? 0), 0) };
+  const [w, orders, jd, fs] = await Promise.all([getWallet(user.id), listOrders(user.id), joinDate(user.id), firstSeen(user)]);
+  const paid = orders.filter((o) => o.status === 'paid');
+  return { balance: w.balance, orders: orders.length, successfulOrders: paid.length,
+    joinDate: jd ?? fs,
+    spent: paid.reduce((a, o) => a + (o.priceToman ?? 0), 0) };
 }
+const cartItems = async (uid) => (await getCart(uid)).map((id) => shopProduct(id)).filter(Boolean);
 async function makeTopup(user, amount) {
   const rate = await getUsdToman();
   const stars = rate ? starsForUsd(amount / rate) : null;
@@ -34,6 +41,11 @@ export default async function (payload) {
   if (!chatId || !messageId) return;
   const user = payload.from ?? {};
   let lang = await getLang(user);
+  registerKnownUser(user);
+  if (user.id !== ADMIN_CHAT_ID && await maintenanceOn() && !['support','info','faq','help','channels','menu','lang:toggle'].includes(data) && !data.startsWith('faq:')) {
+    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...maintenanceView(lang) }); } catch {}
+    return;
+  }
   if (data === 'lang:toggle') lang = await setLang(user.id, lang === 'fa' ? 'en' : 'fa');
 
   const views = {
@@ -50,11 +62,18 @@ export default async function (payload) {
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
     profile: async () => profileView(user, lang, await profileStats(user)),
-    invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id)),
+    invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id)),
     channels: () => channelsView(lang),
     support: () => supportView(lang),
     help: () => helpView(lang),
     settings: () => settingsView(lang),
+    faq: () => faqView(lang),
+    cart: async () => cartView(await cartItems(user.id), lang, await getBalance(user.id)),
+    compare: async () => compareView((await getCompare(user.id)).map((id) => shopProduct(id)).filter(Boolean), lang),
+    watchlist: async () => watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang),
+    ledger: async () => { const w = await getWallet(user.id); return ledgerView(w.ledger ?? [], w.balance, lang); },
+    'shop:search': async () => { await setSearchWaiting(user.id); return searchPromptView(lang); },
+    'shop:popular': () => popularView(popularProducts(), lang),
     'lang:toggle': () => settingsView(lang),
   };
   const make = views[data];
@@ -70,6 +89,44 @@ export default async function (payload) {
     return;
   }
   let view=null;
+  const faqM=/^faq:(\d+)$/.exec(data);
+  const trackM=/^track:([A-Za-z0-9-]+)$/.exec(data);
+  const cartAdd=/^cart:add:([a-z0-9_-]+)$/.exec(data);
+  const cartRemove=/^cart:remove:(\d+)$/.exec(data);
+  const cmpToggle=/^compare:toggle:([a-z0-9_-]+)$/.exec(data);
+  const watchAdd=/^watch:add:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
+  const watchRemove=/^watch:remove:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
+  if (faqM) view=faqView(lang, Number(faqM[1]));
+  else if (trackM) view=trackOrderView(await getOrder(user.id, trackM[1]), lang);
+  else if (cartAdd && shopProduct(cartAdd[1])) { await addToCart(user.id, cartAdd[1]); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
+  else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartView(await cartItems(user.id), lang, await getBalance(user.id)); }
+  else if (data==='cart:clear') { await clearCart(user.id); view=await cartView([], lang, await getBalance(user.id)); }
+  else if (data==='cart:checkout:wallet' || data==='cart:checkout:support') {
+    const items=await cartItems(user.id); const rate=await getUsdToman();
+    const { finalPriceUsd, roundToman } = await import('../lib/shop.js');
+    const totalToman=rate?roundToman(items.reduce((a,p)=>a+finalPriceUsd(p),0)*rate):null;
+    if (!items.length) view=await cartView([], lang, await getBalance(user.id));
+    else if (data==='cart:checkout:wallet' && (!totalToman || await getBalance(user.id) < totalToman)) view=await cartView(items, lang, await getBalance(user.id));
+    else {
+      const orders=[];
+      for (const p of items) { const o=await createOrder(user,p,rate,{paymentMethod:data.endsWith('wallet')?'wallet':'card'}); if(o) orders.push(o); }
+      if (data==='cart:checkout:wallet' && orders.length===items.length && totalToman) {
+        const bal=await debitWallet(user.id,totalToman,orders.map(o=>o.id).join(','));
+        if (bal!==null) for (const o of orders) await updateOrder(user.id,o.id,{status:'paid',paidAt:Date.now(),activationStatus:'activating'});
+        else for (const o of orders) await updateOrder(user.id,o.id,{status:'cancelled',cancelledAt:Date.now()});
+      }
+      await clearCart(user.id);
+      view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}`),'',
+        data.endsWith('wallet')?(lang==='fa'?'از کیف پول پرداخت شد و فعال‌سازی شروع می‌شود.':'Paid from wallet; activation will start.'):(lang==='fa'?'شماره سفارش‌ها رو به پشتیبانی بفرست تا پرداخت رو تکمیل کنی.':'Send the order IDs to support to complete payment.')].join('\n'),
+        reply_markup:{inline_keyboard:[[ {text:t(lang).purchases,callback_data:'purchases'} ],[ {text:t(lang).menuBtn,callback_data:'menu',style:'success'} ]]}};
+    }
+  }
+  else if (cmpToggle && shopProduct(cmpToggle[1])) { const list=await toggleCompare(user.id,cmpToggle[1]); view=await compareView(list.map(id=>shopProduct(id)).filter(Boolean),lang); }
+  else if (data==='compare:clear') { await clearCompare(user.id); view=await compareView([],lang); }
+  else if (watchAdd) { await setWatchWaiting(user.id,watchAdd[1]); view=watchTargetPromptView(watchAdd[1],lang); }
+  else if (watchRemove) { await removeWatch(user.id,watchRemove[1]); view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang); }
+  else if (data==='watch:check') view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang);
+  if (view) { try{await api.editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{} return; }
   const rm = /^rates:(refresh:)?([a-z]+)$/.exec(data ?? '');
   if (rm && RATE_CATEGORIES.includes(rm[2])) {
     try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...(await rateCategoryView(rm[2], lang, !!rm[1])) }); } catch { /* unchanged */ }
@@ -160,7 +217,8 @@ export default async function (payload) {
   }
   const ord=/^shop:order:([a-z0-9_-]+)$/.exec(data??'');
   if(ord && shopProduct(ord[1])){
-    view=await invoiceView(shopProduct(ord[1]),lang,0,await getBalance(user.id));
+    const stats=await profileStats(user);
+    view=await invoiceView(shopProduct(ord[1]),lang,loyaltyFor(stats.spent).bonusPercent,await getBalance(user.id));
     try{await api.editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
