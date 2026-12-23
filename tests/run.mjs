@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -920,6 +920,13 @@ await test('main menu layout + support three options', async () => {
   assert.equal(rows[1].length, 1); assert.equal(rows[1][0].callback_data, 'shop');
   const flat = rows.flat().map(b=>b.callback_data);
   assert.ok(!flat.includes('purchases')); assert.ok(!flat.includes('info'));
+  // Rates button is off home for now (code stays behind /rates); cart takes its place.
+  assert.ok(!flat.includes('rates')); assert.ok(flat.includes('cart'));
+  assert.equal(rows.at(-1)[1].callback_data, 'cart');
+  assert.equal(rows.at(-1)[1].text, '🛒 سبد خرید');
+  assert.ok(mainMenu('en').inline_keyboard.flat().some(b=>b.callback_data==='cart' && b.text==='🛒 Cart'));
+  // Bottom reply keyboard is removed, not recreated.
+  assert.deepEqual(replyKeyboard('fa'), { remove_keyboard: true });
   const prof = profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().map(b=>b.callback_data);
   assert.ok(prof.includes('purchases')); assert.ok(prof.includes('info'));
   // Profile sits on the right (second in the row renders right).
@@ -939,6 +946,8 @@ await test('main menu layout + support three options', async () => {
   assert.equal(home.parse_mode, 'HTML');
   assert.ok(home.caption.length > 150 && home.caption.length <= 1024);
   await messageHandler({ text: '/menu', chat: { id: 920, type: 'private' }, from: { id: 920, first_name: 'Martin' } });
+  const removal = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === 920).at(-1);
+  assert.deepEqual(removal.payload.reply_markup, { remove_keyboard: true }, 'home clears bottom reply keyboard');
   const photoMsg = __test.apiCalls.filter((c) => c.name === 'sendPhoto').at(-1);
   assert.match(photoMsg.payload.photo, /menu-banner\.jpg$/);
   // Photo section to photo section swaps the banner image itself.

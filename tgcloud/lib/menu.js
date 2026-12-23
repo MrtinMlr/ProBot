@@ -14,7 +14,7 @@ import { shopProduct } from './shop.js';
 export const STRINGS = {
   fa: {
     welcome: (name) => `سلام ${name} 👋\nبه پروبات خوش اومدی.\nاز منوی زیر انتخاب کن:`,
-    rates: '📈 نرخ‌ها', catalog: '🛍 کاتالوگ / فروشگاه', profile: '👤 پروفایل', addFunds: '➕ افزایش اعتبار',
+    rates: '📈 نرخ‌ها', cart: '🛒 سبد خرید', catalog: '🛍 کاتالوگ / فروشگاه', profile: '👤 پروفایل', addFunds: '➕ افزایش اعتبار',
     purchases: '🧾 خریدهای من', info: 'ℹ️ اطلاعات', support: '🆘 پشتیبانی',
     // legacy / secondary labels kept for commands and reply keyboard
     shop: '🛍 فروشگاه', credit: '💳 اعتبار من', invite: '🎁 معرفی به دوستان',
@@ -58,7 +58,7 @@ export const STRINGS = {
   },
   en: {
     welcome: (name) => `Hi ${name} 👋\nWelcome to ProBot.\nChoose from the menu below:`,
-    rates: '📈 Rates', catalog: '🛍 Catalog / Shop', profile: '👤 Profile', addFunds: '➕ Add funds',
+    rates: '📈 Rates', cart: '🛒 Cart', catalog: '🛍 Catalog / Shop', profile: '👤 Profile', addFunds: '➕ Add funds',
     purchases: '🧾 My purchases', info: 'ℹ️ Information', support: '🆘 Support',
     shop: '🛍 Shop', credit: '💳 My credit', invite: '🎁 Invite friends',
     channels: '📣 Channels', help: 'ℹ️ Help', settings: '⚙️ Settings',
@@ -103,7 +103,6 @@ export const STRINGS = {
 
 export const t = (lang) => STRINGS[lang] ?? STRINGS.fa;
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
-const rk = (text, style) => ({ text, ...(style ? { style } : {}) });
 // Consistent bottom navigation for every section that needs a back
 // button: blue Back on the left, green Home on the right (array order
 // [back, home] renders that way in both RTL and LTR Telegram clients).
@@ -119,7 +118,8 @@ export function mainMenu(lang = 'fa') {
   if (MINI_APP_URL) rows.push([{ text: s.miniApp, web_app: { url: MINI_APP_URL } }]);
   rows.push([cb(s.catalog, 'shop', 'success')]);
   rows.push([cb(s.addFunds, 'addfunds', 'success'), cb(s.profile, 'profile', 'success')]);
-  rows.push([cb(s.support, 'support', 'success'), cb(s.rates, 'rates', 'primary')]);
+  // Rates stay available via /rates; home shows the cart instead for now.
+  rows.push([cb(s.support, 'support', 'success'), cb(s.cart, 'cart', 'primary')]);
   return { inline_keyboard: rows };
 }
 
@@ -472,19 +472,11 @@ export function creditView(lang = 'fa') {
   return { text: [s.creditTitle, '', s.creditBody].join('\n'), reply_markup: backMenu(lang, 'profile') };
 }
 
-// Persistent bottom keyboard mirroring the main menu grid.
-export function replyKeyboard(lang = 'fa') {
-  const s = t(lang);
-  return {
-    keyboard: [
-      [rk(s.catalog, 'success')],
-      [rk(s.addFunds, 'success'), rk(s.profile, 'success')],
-      [rk(s.support, 'success'), rk(s.rates, 'primary')],
-    ],
-    resize_keyboard: true,
-    is_persistent: true,
-    input_field_placeholder: lang === 'fa' ? 'از منو انتخاب کن…' : 'Choose from the menu…',
-  };
+// Bottom reply keyboard is disabled for now. Returning ReplyKeyboardRemove
+// clears the persistent keyboard already shown on users' phones; the old
+// labels below stay mapped so taps sent before removal still route.
+export function replyKeyboard() {
+  return { remove_keyboard: true };
 }
 
 export const REPLY_ACTIONS = Object.fromEntries(

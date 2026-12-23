@@ -154,7 +154,16 @@ export default async function (payload) {
   if (!isAdmin && await maintenanceOn() && !['/support','/info','/faq','/help','/channels','/status'].includes(command) && !['support','info','help','channels'].includes(REPLY_ACTIONS[text] ?? '')) {
     return send(maintenanceView(lang));
   }
-  const menu = () => api.sendPhoto({ chat_id: chatId, ...homeView(lang, user.first_name ?? '') });
+  const menu = async () => {
+    // Clear any persistent bottom reply keyboard left on the phone. The
+    // removal only applies on a newly sent message, so send a throwaway
+    // one and delete it right away before the home photo.
+    try {
+      const removal = await api.sendMessage({ chat_id: chatId, text: '⌨️', reply_markup: replyKeyboard() });
+      if (removal?.message_id) await api.deleteMessage({ chat_id: chatId, message_id: removal.message_id });
+    } catch { /* home must still open */ }
+    return api.sendPhoto({ chat_id: chatId, ...homeView(lang, user.first_name ?? '') });
+  };
 
   const views = {
     rates: () => ratesView(lang),
