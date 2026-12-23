@@ -4,94 +4,292 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ProBot</title>
+<meta name="theme-color" content="#6366f1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
-  --bg:var(--tg-theme-bg-color,#0f1115);--text:var(--tg-theme-text-color,#f5f7fa);
-  --hint:var(--tg-theme-hint-color,#9aa4b2);--btn:var(--tg-theme-button-color,#2ea6ff);
-  --btntext:var(--tg-theme-button-text-color,#fff);--sec:var(--tg-theme-secondary-bg-color,#1a1e26);
-  --link:var(--tg-theme-link-color,#2ea6ff);
-  --card:color-mix(in srgb,var(--sec) 88%,var(--bg));--line:color-mix(in srgb,var(--hint) 22%,transparent);
-  --grad:linear-gradient(135deg,#2ea6ff,#7c5cff 55%,#ff5c8a);--ok:#22c55e;--bad:#ef4444;--gold:#f5b301;
-  --r:18px;--shadow:0 10px 30px rgba(0,0,0,.18);
+  --bg:var(--tg-theme-bg-color,#0e1016);
+  --surface:var(--tg-theme-section-bg-color,var(--tg-theme-secondary-bg-color,#171b24));
+  --sec:var(--tg-theme-secondary-bg-color,#171b24);
+  --text:var(--tg-theme-text-color,#f4f6fb);
+  --hint:var(--tg-theme-hint-color,#98a2b3);
+  --btn:var(--tg-theme-button-color,#3b82f6);
+  --btntext:var(--tg-theme-button-text-color,#fff);
+  --link:var(--tg-theme-link-color,#60a5fa);
+  --card:color-mix(in srgb,var(--surface) 92%,transparent);
+  --card2:color-mix(in srgb,var(--surface) 78%,var(--bg));
+  --line:color-mix(in srgb,var(--hint) 18%,transparent);
+  --soft:color-mix(in srgb,var(--btn) 12%,transparent);
+  --grad:linear-gradient(135deg,#38bdf8 0%,#6366f1 48%,#a855f7 78%,#ec4899 115%);
+  --grad-btn:linear-gradient(135deg,var(--btn),color-mix(in srgb,var(--btn) 55%,#8b5cf6));
+  --ok:#22c55e;--bad:#f43f5e;--gold:#f59e0b;--pink:#ec4899;
+  --r:22px;
+  --shadow:0 18px 40px -18px rgba(0,0,0,.45);
+  --shadow-sm:0 8px 24px -12px rgba(0,0,0,.35);
+  --ease:cubic-bezier(.32,.72,0,1);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--text);padding-bottom:96px}
-header{position:sticky;top:0;z-index:20;padding:14px 16px 10px;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:"Vazirmatn","Inter",system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;
+  background:var(--bg);color:var(--text);padding-bottom:108px;line-height:1.7;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(560px 340px at 88% -8%,color-mix(in srgb,var(--btn) 26%,transparent),transparent 65%),
+    radial-gradient(520px 380px at -12% 26%,rgba(168,85,247,.18),transparent 65%),
+    radial-gradient(460px 320px at 105% 78%,rgba(236,72,153,.12),transparent 65%),
+    var(--bg)}
+::selection{background:color-mix(in srgb,var(--btn) 45%,transparent)}
+button{font-family:inherit}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--btn);outline-offset:2px}
+.ic{width:20px;height:20px;flex:none}
+.ic-star{width:13px;height:13px;color:var(--gold);fill:currentColor;vertical-align:-2px}
+
+/* header */
+header{position:sticky;top:0;z-index:30;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;
+  background:color-mix(in srgb,var(--bg) 78%,transparent);
+  -webkit-backdrop-filter:blur(20px) saturate(1.5);backdrop-filter:blur(20px) saturate(1.5);
+  border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:12px;max-width:680px;margin:auto}
-.logo{width:44px;height:44px;border-radius:14px;background:var(--grad);display:grid;place-items:center;font-size:22px;box-shadow:var(--shadow)}
-h1{font-size:19px;margin:0}.sub{color:var(--hint);font-size:12.5px;margin-top:2px}
-.ratepill{margin-inline-start:auto;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 12px;font-size:12px;color:var(--hint)}
-.ratepill b{display:block;color:var(--text);font-size:14px}
-main{padding:14px;max-width:680px;margin:auto}
-.hero{border-radius:22px;padding:18px;background:var(--grad);color:#fff;box-shadow:var(--shadow);margin-bottom:14px}
-.hero h2{margin:0 0 6px;font-size:20px}.hero p{margin:0;opacity:.92;font-size:13.5px;line-height:1.9}
-.hero .row{margin-top:14px}
-input,textarea,select{width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);font:inherit;outline:none}
-input:focus,textarea:focus,select:focus{border-color:var(--btn)}
-.searchwrap{position:relative}.searchwrap span{position:absolute;inset-inline-start:14px;top:50%;transform:translateY(-50%)}
-.searchwrap input{padding-inline-start:42px}
-.chips{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
-.chip{white-space:nowrap;border:1px solid var(--line);border-radius:999px;padding:9px 15px;background:var(--card);color:var(--text);font:inherit;font-size:13.5px;cursor:pointer;transition:.15s}
-.chip.on{background:var(--btn);border-color:var(--btn);color:var(--btntext);font-weight:700}
-.filters{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:10px 0 4px}
-.filters select{padding:10px;font-size:13px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
-@media(max-width:380px){.grid{grid-template-columns:1fr}.filters{grid-template-columns:1fr 1fr}}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:0 4px 16px rgba(0,0,0,.06)}
-.pcard{position:relative;display:flex;flex-direction:column;gap:6px;transition:.15s}
-.pcard:active{transform:scale(.985)}
-.pcard h3{margin:0;font-size:15px;line-height:1.6;padding-inline-end:34px}
-.fav{position:absolute;top:10px;inset-inline-end:10px;width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--bg);font-size:17px;cursor:pointer;color:var(--hint)}
-.fav.on{color:#ff5c8a;border-color:#ff5c8a}
-.price{font-weight:800;font-size:16.5px}.usd{color:var(--hint);font-size:12px;line-height:1.8}
-.sold{color:var(--gold);font-size:12px;font-weight:700}
-.row{display:flex;gap:8px;margin-top:10px}.row>*{flex:1}
-button.act,button.ghost,button.danger{border:0;border-radius:13px;padding:12px 10px;font:inherit;font-weight:700;cursor:pointer;transition:.15s}
-button.act{background:var(--btn);color:var(--btntext)}button.ghost{background:var(--bg);color:var(--link);border:1px solid var(--line)}
-button.danger{background:var(--bad);color:#fff}
-button:disabled{opacity:.55;pointer-events:none}
-button:active{transform:scale(.97)}
-nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;right:12px;max-width:680px;margin:auto;display:flex;gap:2px;background:color-mix(in srgb,var(--sec) 92%,transparent);backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:22px;padding:7px;z-index:20;box-shadow:var(--shadow)}
-nav button{flex:1;border:0;background:none;color:var(--hint);font:inherit;font-size:11px;padding:7px 0;border-radius:16px;cursor:pointer}
-nav button.on{color:var(--btntext);background:var(--btn);font-weight:800}
-nav .ic{display:block;font-size:19px;margin-bottom:2px}
+.logo{position:relative;width:47px;height:47px;border-radius:15px;background:var(--grad);
+  display:grid;place-items:center;box-shadow:0 12px 26px -10px rgba(99,102,241,.75),inset 0 1px 0 rgba(255,255,255,.45);overflow:hidden}
+.logo::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.35) 48%,transparent 62%);transform:translateX(-120%);animation:shine 4.5s var(--ease) infinite}
+@keyframes shine{55%,100%{transform:translateX(120%)}}
+.logo svg{width:25px;height:25px;fill:#fff;filter:drop-shadow(0 2px 5px rgba(0,0,0,.3))}
+.eyebrow{font-family:"Inter",sans-serif;font-size:9.5px;font-weight:800;letter-spacing:.34em;color:var(--link);line-height:1}
+h1{font-size:18.5px;font-weight:900;margin:1px 0 0;line-height:1.35}
+.sub{color:var(--hint);font-size:11.5px;line-height:1.5}
+.ratepill{margin-inline-start:auto;display:flex;align-items:center;gap:9px;background:var(--card);
+  border:1px solid var(--line);border-radius:16px;padding:7px 13px;box-shadow:var(--shadow-sm);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.ratepill .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(34,197,94,.5);animation:pulse 2.2s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+.ratepill small{display:block;font-size:10px;color:var(--hint);line-height:1.4}
+.ratepill b{display:block;font-size:13.5px;font-weight:800;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+main{padding:18px 16px 6px;max-width:680px;margin:auto}
+main>*{animation:fadeUp .5s var(--ease) both}
+main>*:nth-child(2){animation-delay:.05s}main>*:nth-child(3){animation-delay:.1s}
+main>*:nth-child(4){animation-delay:.15s}main>*:nth-child(5){animation-delay:.2s}
+@keyframes fadeUp{from{opacity:0;transform:translateY(14px)}}
+
+/* hero */
+.hero{position:relative;overflow:hidden;border-radius:26px;padding:22px 20px;color:#fff;margin-bottom:16px;
+  background:
+    radial-gradient(340px 220px at 108% -30%,rgba(255,255,255,.38),transparent 60%),
+    radial-gradient(300px 240px at -14% 115%,rgba(236,72,153,.55),transparent 62%),
+    linear-gradient(135deg,#0ea5e9 0%,#6366f1 52%,#9333ea 100%);
+  box-shadow:0 24px 44px -20px rgba(99,102,241,.8),inset 0 1px 0 rgba(255,255,255,.4)}
+.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;border:1.5px solid rgba(255,255,255,.22);pointer-events:none}
+.hero::before{width:190px;height:190px;inset-inline-start:-70px;top:-95px}
+.hero::after{width:120px;height:120px;inset-inline-start:-28px;top:-52px}
+.hero>*{position:relative;z-index:1}
+.hero h2{margin:0 0 5px;font-size:21px;font-weight:900;line-height:1.55}
+.hero p{margin:0;opacity:.94;font-size:13.5px;line-height:2}
+.hero .row{margin-top:16px}
+.hero button.ghost{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);color:#fff;
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+.hero button.ghost:active{background:rgba(255,255,255,.28)}
+
+/* inputs */
+input,textarea,select{width:100%;padding:13.5px 16px;border:1px solid var(--line);border-radius:16px;
+  background:var(--card);color:var(--text);font:inherit;font-size:14px;outline:none;transition:.2s var(--ease);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text) 4%,transparent)}
+input::placeholder,textarea::placeholder{color:color-mix(in srgb,var(--hint) 78%,transparent)}
+input:focus,textarea:focus,select:focus{border-color:var(--btn);box-shadow:0 0 0 4px color-mix(in srgb,var(--btn) 20%,transparent)}
+select{appearance:none;-webkit-appearance:none;padding-inline-end:34px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2398a2b3' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:left 13px center}
+.searchwrap{position:relative}
+.searchwrap>svg{position:absolute;inset-inline-start:15px;top:50%;transform:translateY(-50%);width:19px;height:19px;color:var(--hint);pointer-events:none}
+.searchwrap input{padding-inline-start:45px;border-radius:18px;padding-block:14.5px}
+
+/* chips & filters */
+.chips{display:flex;gap:8px;overflow-x:auto;padding:14px 2px 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.chips::-webkit-scrollbar{display:none}
+.chip{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;border:1px solid var(--line);
+  border-radius:999px;padding-block:7px;padding-inline:9px 14px;background:var(--card);color:var(--text);
+  font:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:.2s var(--ease)}
+.chip:active{transform:scale(.96)}
+.chip.on{background:var(--grad-btn);border-color:transparent;color:#fff;font-weight:800;
+  box-shadow:0 10px 22px -10px color-mix(in srgb,var(--btn) 85%,transparent)}
+.chip-ic{width:21px;height:21px;border-radius:7px;background:var(--g,var(--grad));color:#fff;
+  display:grid;place-items:center;font-family:"Inter",sans-serif;font-size:10px;font-weight:800;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+.chip-svg{width:16px;height:16px}
+.chip.on .chip-ic{background:rgba(255,255,255,.22)}
+.filters{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 0 2px}
+.filters select{padding:10.5px 12px;padding-inline-end:30px;font-size:12.5px;border-radius:14px}
+
+/* cards & products */
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+@media(max-width:339px){.grid{grid-template-columns:1fr}}
+.card{position:relative;background:linear-gradient(165deg,color-mix(in srgb,var(--surface) 96%,var(--text) 2%),var(--card2));
+  border:1px solid var(--line);border-radius:var(--r);padding:17px;box-shadow:var(--shadow-sm)}
+.card h3{font-size:15.5px;font-weight:800}
+.pcard{display:flex;flex-direction:column;gap:7px;padding:15px;overflow:hidden;animation:fadeUp .55s var(--ease) both;transition:transform .25s var(--ease),box-shadow .25s}
+.pcard::before{content:"";position:absolute;inset-inline:18px;top:0;height:1px;
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--btn) 65%,transparent),transparent)}
+.grid .pcard:nth-child(2){animation-delay:.05s}.grid .pcard:nth-child(3){animation-delay:.1s}
+.grid .pcard:nth-child(4){animation-delay:.15s}.grid .pcard:nth-child(5){animation-delay:.2s}
+.grid .pcard:nth-child(6){animation-delay:.25s}.grid .pcard:nth-child(7){animation-delay:.3s}
+.grid .pcard:nth-child(8){animation-delay:.35s}
+@media(hover:hover){.pcard:hover{transform:translateY(-3px);box-shadow:var(--shadow)}}
+.pcard:active{transform:scale(.98)}
+.ptop{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:3px}
+.plogo{position:relative;width:49px;height:49px;border-radius:15px;background:var(--g,var(--grad));
+  display:grid;place-items:center;color:#fff;font-family:"Inter",sans-serif;font-size:16px;font-weight:800;
+  letter-spacing:.02em;box-shadow:0 12px 22px -11px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.45);overflow:hidden;flex:none}
+.plogo::after{content:"";position:absolute;inset:0;background:linear-gradient(160deg,rgba(255,255,255,.32),transparent 46%)}
+.plogo.sm{width:42px;height:42px;border-radius:13px;font-size:14px}
+.plogo.lg{width:57px;height:57px;border-radius:17px;font-size:19px}
+.fav{width:35px;height:35px;border-radius:50%;border:1px solid var(--line);background:var(--card2);
+  display:grid;place-items:center;cursor:pointer;color:var(--hint);transition:.2s var(--ease);padding:0}
+.fav svg{width:17px;height:17px}
+.fav:active{transform:scale(.88)}
+.fav.on{color:var(--pink);border-color:color-mix(in srgb,var(--pink) 45%,transparent);
+  background:color-mix(in srgb,var(--pink) 13%,transparent)}
+.fav.on svg{fill:currentColor;animation:pop .35s var(--ease)}
+@keyframes pop{40%{transform:scale(1.35)}}
+.pcard h3{margin:0;font-size:14.5px;line-height:1.75;min-height:3.5em;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pmeta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.dur{font-size:11px;font-weight:700;color:var(--link);background:var(--soft);
+  border:1px solid color-mix(in srgb,var(--btn) 22%,transparent);padding:2.5px 9px;border-radius:999px}
+.sold{display:inline-flex;align-items:center;gap:4px;color:var(--gold);font-size:11px;font-weight:800;
+  background:color-mix(in srgb,var(--gold) 13%,transparent);padding:2.5px 9px;border-radius:999px}
+.sold svg{width:12px;height:12px;fill:currentColor}
+.price{font-weight:900;font-size:17.5px;line-height:1.5;font-variant-numeric:tabular-nums;margin-top:2px}
+.price .cur{font-size:11px;font-weight:700;color:var(--hint)}
+.usd{color:var(--hint);font-size:11.5px;line-height:1.95}
+.row{display:flex;gap:8px;margin-top:11px}.row>*{flex:1}
+.pcard .row{margin-top:auto;padding-top:8px}
+button.act,button.ghost,button.danger{border:0;border-radius:14px;padding:12px 10px;font:inherit;
+  font-size:13.5px;font-weight:800;cursor:pointer;transition:.2s var(--ease);
+  display:inline-flex;align-items:center;justify-content:center;gap:7px}
+button.act svg,button.ghost svg,button.danger svg{width:16px;height:16px}
+button.act{background:var(--grad-btn);color:#fff;
+  box-shadow:0 13px 26px -13px color-mix(in srgb,var(--btn) 90%,transparent),inset 0 1px 0 rgba(255,255,255,.35)}
+button.ghost{background:var(--soft);color:var(--link);border:1px solid color-mix(in srgb,var(--btn) 20%,transparent)}
+button.danger{background:linear-gradient(135deg,#f43f5e,#dc2626);color:#fff;
+  box-shadow:0 13px 26px -13px rgba(244,63,94,.8),inset 0 1px 0 rgba(255,255,255,.3)}
+button:disabled{opacity:.42;filter:grayscale(.55);pointer-events:none;box-shadow:none}
+button:active{transform:scale(.965)}
+
+/* bottom nav */
+nav{position:fixed;bottom:calc(12px + env(safe-area-inset-bottom));left:14px;right:14px;max-width:652px;
+  margin:auto;display:flex;gap:3px;padding:7px;z-index:30;border-radius:26px;
+  background:color-mix(in srgb,var(--surface) 84%,transparent);
+  -webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);
+  border:1px solid var(--line);box-shadow:0 24px 48px -18px rgba(0,0,0,.55),inset 0 1px 0 color-mix(in srgb,var(--text) 7%,transparent)}
+nav button{position:relative;flex:1;border:0;background:none;color:var(--hint);font:inherit;
+  font-size:10.5px;font-weight:650;padding:8px 0 7px;border-radius:19px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:3px;transition:.25s var(--ease)}
+nav button svg{width:21.5px;height:21.5px;transition:.25s var(--ease)}
+nav button.on{color:#fff;background:var(--grad-btn);font-weight:800;
+  box-shadow:0 13px 26px -12px color-mix(in srgb,var(--btn) 90%,transparent),inset 0 1px 0 rgba(255,255,255,.35)}
+nav button.on svg{transform:translateY(-1px) scale(1.06)}
+.navbadge{position:absolute;top:4px;inset-inline-end:calc(50% - 21px);min-width:18px;height:18px;
+  padding:0 5px;border-radius:999px;background:var(--bad);color:#fff;font-size:10px;font-weight:900;
+  display:grid;place-items:center;border:2px solid var(--surface);line-height:1}
+
+/* lists, kv, badges */
 .list{display:flex;flex-direction:column;gap:12px}
-.kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:14px}
-.kv:last-child{border:0}.muted{color:var(--hint);font-size:13px;line-height:1.9}
-pre{white-space:pre-wrap;font:inherit;line-height:2;margin:0}
-.badge{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--bg);border:1px solid var(--line);font-size:12px;font-weight:700}
-.badge.ok{color:var(--ok)}.badge.wait{color:var(--gold)}.badge.bad{color:var(--bad)}
-.empty{text-align:center;color:var(--hint);padding:44px 16px;line-height:2}
-.empty .big{font-size:44px;display:block;margin-bottom:8px}
-.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.statgrid .card{text-align:center;color:var(--hint);font-size:13px}
-.statgrid b{font-size:20px;display:block;color:var(--text);margin-bottom:4px}
-.balance{font-size:30px;font-weight:900;margin:6px 0}
-.progress{height:9px;border-radius:99px;background:var(--bg);overflow:hidden;margin-top:8px}
-.progress i{display:block;height:100%;background:var(--grad);border-radius:99px;transition:width .4s}
-.skel{border-radius:var(--r);height:150px;background:linear-gradient(100deg,var(--card) 40%,color-mix(in srgb,var(--hint) 18%,var(--card)) 50%,var(--card) 60%);background-size:200% 100%;animation:sh 1.2s infinite}
-@keyframes sh{to{background-position:-200% 0}}
-.overlay{position:fixed;inset:0;background:rgba(0,0,0,.5);backdrop-filter:blur(3px);z-index:40;display:none;align-items:flex-end;justify-content:center}
-.overlay.show{display:flex}
-.sheet{background:var(--bg);width:100%;max-width:680px;border-radius:26px 26px 0 0;padding:12px 18px calc(20px + env(safe-area-inset-bottom));animation:up .25s ease;max-height:88vh;overflow:auto}
-@keyframes up{from{transform:translateY(40px);opacity:0}}
-.grab{width:44px;height:5px;border-radius:99px;background:var(--line);margin:2px auto 14px}
-.sheet h3{margin:0 0 4px;font-size:17px}
-.method{display:flex;align-items:center;gap:12px;width:100%;text-align:start;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px;color:var(--text);font:inherit;cursor:pointer}
-.method .ic{font-size:24px}.method b{display:block}.method small{color:var(--hint)}
-.method:active{border-color:var(--btn)}
-.toast{position:fixed;bottom:108px;left:50%;transform:translateX(-50%) translateY(10px);background:#111827;color:#fff;padding:12px 18px;border-radius:14px;opacity:0;transition:.25s;pointer-events:none;max-width:92%;text-align:center;z-index:60;box-shadow:var(--shadow);font-size:14px;line-height:1.8}
-.toast.show{opacity:.97;transform:translateX(-50%)}
-.spin{width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--btn);border-radius:50%;animation:sp .7s linear infinite;display:inline-block;vertical-align:-4px}
+.card-head{display:flex;align-items:center;gap:13px;margin-bottom:9px}
+.card-head h3{margin:0;line-height:1.65}
+.kv{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:8.5px 0;
+  border-bottom:1px dashed var(--line);font-size:13.5px}
+.kv>span:first-child{color:var(--hint)}
+.kv svg{width:17px;height:17px}
+.kv b{font-weight:800;font-variant-numeric:tabular-nums;text-align:end}
+.kv:last-child{border:0}
+.muted{color:var(--hint);font-size:12.5px;line-height:2}
+pre{white-space:pre-wrap;font:inherit;font-size:14px;line-height:2.15;margin:0;font-variant-numeric:tabular-nums}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:3.5px 11px;border-radius:999px;
+  background:var(--card2);border:1px solid var(--line);font-size:11.5px;font-weight:800;white-space:nowrap}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.badge.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);border-color:color-mix(in srgb,var(--ok) 28%,transparent)}
+.badge.wait{color:var(--gold);background:color-mix(in srgb,var(--gold) 12%,transparent);border-color:color-mix(in srgb,var(--gold) 28%,transparent)}
+.badge.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 11%,transparent);border-color:color-mix(in srgb,var(--bad) 26%,transparent)}
+.empty{text-align:center;color:var(--hint);padding:46px 20px;line-height:2;border:1.5px dashed var(--line);
+  border-radius:26px;background:color-mix(in srgb,var(--surface) 55%,transparent)}
+.empty .big{width:74px;height:74px;margin:0 auto 14px;border-radius:24px;display:grid;place-items:center;
+  color:var(--link);background:var(--soft);border:1px solid color-mix(in srgb,var(--btn) 20%,transparent)}
+.empty .big svg{width:33px;height:33px}
+.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.statgrid .card{text-align:center;color:var(--hint);font-size:12.5px;padding:19px 12px}
+.statgrid b{font-size:22px;font-weight:900;display:block;color:var(--text);margin-bottom:3px;font-variant-numeric:tabular-nums}
+.balance{font-size:33px;font-weight:900;margin:4px 0;line-height:1.45;font-variant-numeric:tabular-nums}
+.balance .cur{font-size:14px;font-weight:700;opacity:.85}
+.progress{height:10px;border-radius:99px;background:var(--card2);border:1px solid var(--line);overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;background:var(--grad);border-radius:99px;transition:width .7s var(--ease);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+.profile-head{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+.profile-head h3{margin:0;line-height:1.6}
+h3.sec{display:flex;align-items:center;gap:10px;margin:24px 2px 13px;font-size:16px;font-weight:900}
+h3.sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line),transparent)}
+.sec-ic{width:33px;height:33px;border-radius:11px;display:grid;place-items:center;color:var(--link);
+  background:var(--soft);border:1px solid color-mix(in srgb,var(--btn) 20%,transparent);flex:none}
+.sec-ic svg{width:17.5px;height:17.5px}
+
+/* skeleton */
+.skel{border-radius:var(--r);height:196px;border:1px solid var(--line);
+  background:linear-gradient(100deg,var(--card) 38%,color-mix(in srgb,var(--hint) 17%,var(--card)) 50%,var(--card) 62%);
+  background-size:220% 100%;animation:sh 1.25s linear infinite}
+@keyframes sh{to{background-position:-220% 0}}
+
+/* sheet & methods */
+.overlay{position:fixed;inset:0;background:rgba(5,8,16,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  z-index:40;display:none;align-items:flex-end;justify-content:center;opacity:0;transition:opacity .25s}
+.overlay.show{display:flex;opacity:1}
+.sheet{background:linear-gradient(180deg,color-mix(in srgb,var(--surface) 72%,var(--bg)),var(--bg));
+  width:100%;max-width:680px;border-radius:30px 30px 0 0;padding:12px 19px calc(22px + env(safe-area-inset-bottom));
+  border-top:1px solid var(--line);box-shadow:0 -24px 60px rgba(0,0,0,.45);
+  animation:up .42s var(--ease);max-height:89vh;overflow:auto;overscroll-behavior:contain}
+@keyframes up{from{transform:translateY(64px);opacity:.4}}
+.grab{width:46px;height:5px;border-radius:99px;background:color-mix(in srgb,var(--hint) 42%,transparent);margin:2px auto 16px}
+.sheet h3{margin:0 0 4px;font-size:17.5px;font-weight:900}
+.method{display:flex;align-items:center;gap:13px;width:100%;text-align:start;background:var(--card);
+  border:1px solid var(--line);border-radius:19px;padding:13px 15px;margin-top:10px;color:var(--text);
+  font:inherit;cursor:pointer;transition:.2s var(--ease);box-shadow:var(--shadow-sm)}
+.method::after{content:"‹";margin-inline-start:auto;color:var(--hint);font-size:22px;line-height:1;font-weight:300}
+.method:active{transform:scale(.98);border-color:color-mix(in srgb,var(--btn) 55%,transparent)}
+.method .ic{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;color:#fff;flex:none;
+  background:var(--grad);box-shadow:inset 0 1px 0 rgba(255,255,255,.42),0 11px 20px -11px rgba(0,0,0,.6)}
+.method .ic svg{width:22px;height:22px}
+.method[data-m="wallet"] .ic{background:linear-gradient(135deg,#8b5cf6,#6366f1)}
+.method[data-m="stars"] .ic{background:linear-gradient(135deg,#f59e0b,#f97316)}
+.method[data-m="card"] .ic{background:linear-gradient(135deg,#0ea5e9,#2563eb)}
+.method[data-m="usdt"] .ic{background:linear-gradient(135deg,#10b981,#059669)}
+.method[data-m="ton"] .ic{background:linear-gradient(135deg,#38bdf8,#0284c7)}
+.method[data-m="trx"] .ic{background:linear-gradient(135deg,#f43f5e,#dc2626)}
+.method b{display:block;font-size:14.5px;font-weight:800;line-height:1.6}
+.method small{color:var(--hint);font-size:11.5px}
+
+/* toast & spinner */
+.toast{position:fixed;bottom:calc(104px + env(safe-area-inset-bottom));left:50%;
+  transform:translateX(-50%) translateY(12px) scale(.97);
+  background:rgba(13,17,28,.92);color:#fff;padding:13px 19px;border-radius:17px;opacity:0;
+  transition:.32s var(--ease);pointer-events:none;max-width:92%;text-align:center;z-index:60;
+  box-shadow:0 22px 44px -16px rgba(0,0,0,.65);border:1px solid rgba(255,255,255,.13);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);font-size:13.5px;font-weight:650;line-height:1.85}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.spin{width:18px;height:18px;border:2.5px solid var(--line);border-top-color:var(--btn);
+  border-radius:50%;animation:sp .7s linear infinite;display:inline-block;vertical-align:-4px}
 @keyframes sp{to{transform:rotate(360deg)}}
-h3.sec{margin:20px 2px 10px;font-size:16px}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
 </style>
 </head>
 <body>
 <header><div class="brand">
-  <div class="logo">🚀</div>
-  <div><h1>پروبات</h1><div class="sub">فروشگاه اشتراک و ابزار دیجیتال</div></div>
-  <div class="ratepill">دلار آزاد<b id="ratePill">…</b></div>
+  <div class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.2 1.8 4.6 13.4h6.2L9.3 22.2l8.7-11.7h-6.3l1.5-8.7z"/></svg></div>
+  <div><div class="eyebrow">PROBOT</div><h1>پروبات</h1><div class="sub">فروشگاه اشتراک و ابزار دیجیتال</div></div>
+  <div class="ratepill"><span class="dot"></span><span><small>دلار آزاد</small><b id="ratePill">…</b></span></div>
 </div></header>
 <main id="app"></main>
 <nav id="nav"></nav>
@@ -103,6 +301,53 @@ tg?.ready(); tg?.expand();
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('fa-IR');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const ICONS={
+  home:'<path d="m3.5 10.5 8.5-7 8.5 7"/><path d="M5.5 9v11.5h13V9"/><path d="M9.5 20.5v-6h5v6"/>',
+  bag:'<path d="M5.5 8h13l-1 12.5h-11L5.5 8z"/><path d="M9 10V6.5a3 3 0 0 1 6 0V10"/>',
+  cart:'<circle cx="9.5" cy="20" r="1.5"/><circle cx="17.5" cy="20" r="1.5"/><path d="M3 3.5h2.2l2.4 12h10.2l1.9-8.5H6.1"/>',
+  spark:'<path d="M12 3.5 13.9 8.6 19 10.5l-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9L12 3.5z"/><path d="M18.6 15.8l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8.8-2.1z"/>',
+  user:'<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c1.4-3.7 4.4-5.3 7.5-5.3s6.1 1.6 7.5 5.3"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.6-4.6"/>',
+  heart:'<path d="M12 20.3C7.1 16.4 3.6 13.2 3.6 9.6 3.6 7 5.5 5 7.9 5c1.7 0 3.2.9 4.1 2.3C12.9 5.9 14.4 5 16.1 5c2.4 0 4.3 2 4.3 4.6 0 3.6-3.5 6.8-8.4 10.7z"/>',
+  flame:'<path d="M12 3.2s4.9 4.5 4.9 8.8a4.9 4.9 0 0 1-9.8 0c0-1.9.9-3.4 1.9-4.9.3 1.2 1 2 1.9 2.5C10.6 7.1 11 5.1 12 3.2z"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  star:'<path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8L12 3.6z"/>',
+  wallet:'<path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9z"/><path d="M15.5 12.5h.01" stroke-width="3"/>',
+  card:'<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M6.5 15h4"/>',
+  coins:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v10M14.8 9.3c-.5-.9-1.5-1.3-2.8-1.3-1.6 0-2.8.9-2.8 2.1 0 2.8 5.6 1.5 5.6 4 0 1.2-1.2 2.1-2.8 2.1-1.3 0-2.4-.6-3-1.6"/>',
+  gem:'<path d="M7 3.5h10L20.5 8 12 20.5 3.5 8 7 3.5z"/><path d="M3.5 8h17M12 20.5 8.6 8 12 3.5 15.4 8 12 20.5z"/>',
+  refresh:'<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20.2 3.2v4.8h-4.8"/>',
+  chart:'<path d="M4 4v16h16"/><path d="M8 16.5v-4M12.5 16.5V8M17 16.5v-6.5"/>',
+  receipt:'<path d="M6 3.5h12V20l-2-1.4L14 20l-2-1.4L10 20l-2-1.4L6 20V3.5z"/><path d="M9 8h6M9 12h6"/>',
+  trash:'<path d="M4.5 6.5h15M9.5 6V4h5v2M6.5 6.5l.8 13h9.4l.8-13M10 10.5v5M14 10.5v5"/>',
+  repeat:'<path d="m17 3.5 3.5 3.5L17 10.5"/><path d="M20.5 7H8a4.5 4.5 0 0 0-4.5 4.5"/><path d="m7 20.5-3.5-3.5L7 13.5"/><path d="M3.5 17H16a4.5 4.5 0 0 0 4.5-4.5"/>',
+  help:'<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4A2.6 2.6 0 1 1 12 12.6V14"/><path d="M12 17.2h.01" stroke-width="3"/>',
+  alert:'<path d="M12 4 21.5 20h-19L12 4z"/><path d="M12 10v4.5M12 17.3h.01" stroke-width="2.6"/>',
+  gift:'<rect x="4" y="10.5" width="16" height="9.5" rx="1.5"/><path d="M12 10.5V20M4 14.5h16M12 10.5c-4.5 0-5.5-1.6-5.5-3.2C6.5 5.6 8 4.6 9.3 5.2c1.5.7 2.7 3 2.7 5.3zm0 0c4.5 0 5.5-1.6 5.5-3.2 0-1.7-1.5-2.7-2.8-2.1-1.5.7-2.7 3-2.7 5.3z"/>',
+  sliders:'<path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="17" r="2.2"/>',
+  mega:'<path d="m4 11 14-6v13L4 13.5V11z"/><path d="M7 13v5a2 2 0 0 0 4 0v-3.8M18 8.5a4.5 4.5 0 0 1 0 6"/>',
+  medal:'<circle cx="12" cy="14.5" r="5.5"/><path d="m8.8 9.8-2.3-6h4L12 8l1.5-4.2h4l-2.3 6"/><path d="m12 11.8 1 2 2.2.3-1.6 1.6.4 2.2-2-1-2 1 .4-2.2-1.6-1.6 2.2-.3 1-2z"/>',
+  check:'<path d="m4.5 12.5 5 5 10-11"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.5 2"/>',
+};
+const icon=(n,cls='')=>`<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||''}</svg>`;
+const PALETTES=[
+  'linear-gradient(135deg,#10b981,#047857)','linear-gradient(135deg,#f97316,#dc2626)',
+  'linear-gradient(135deg,#0ea5e9,#2563eb)','linear-gradient(135deg,#8b5cf6,#6d28d9)',
+  'linear-gradient(135deg,#ec4899,#be185d)','linear-gradient(135deg,#f59e0b,#ea580c)',
+  'linear-gradient(135deg,#14b8a6,#0f766e)','linear-gradient(135deg,#6366f1,#4338ca)',
+  'linear-gradient(135deg,#e11d48,#9f1239)','linear-gradient(135deg,#0891b2,#155e75)',
+  'linear-gradient(135deg,#65a30d,#3f6212)','linear-gradient(135deg,#d946ef,#a21caf)'];
+const seedHash=(v)=>{let h=0;for(const c of String(v||''))h=(h*31+c.charCodeAt(0))>>>0;return h;};
+const paletteFor=(seed)=>PALETTES[seedHash(seed)%PALETTES.length];
+function initialsOf(name){
+  const words=String(name||'?').replace(/[^A-Za-z0-9 ]/g,' ').split(/\s+/).filter(Boolean);
+  if(!words.length) return 'P';
+  return (words.length>1?words[0][0]+words[1][0]:words[0].slice(0,2)).toUpperCase();
+}
+const plogo=(p,cls='')=>`<span class="plogo ${cls}" style="--g:${paletteFor(p?.id||p?.nameEn||p?.nameFa)}" aria-hidden="true">${esc(initialsOf(p?.nameEn||p?.nameFa))}</span>`;
+const initialTile=(name)=>`<span class="chip-ic" style="--g:${paletteFor(name)}" aria-hidden="true">${esc(initialsOf(name)[0])}</span>`;
 let S = null, tab = 'home', cat = 'popular', products = [], rateCat = 'currency', adminData = null;
 let busy = false, filter = { duration:'', sort:'', maxUsd:'' };
 
@@ -125,10 +370,10 @@ async function guard(fn){
   try{ await fn(); }catch(e){ toast(e.message); }
   finally{ busy=false; btns.forEach((b,i)=>{ if(b.isConnected) b.disabled=prior[i]; }); }
 }
-const TABS=[['home','🏠','خانه'],['shop','🛍','فروشگاه'],['cart','🧺','سبد'],['services','✨','سرویس‌های من'],['profile','👤','پروفایل']];
+const TABS=[['home','home','خانه'],['shop','bag','فروشگاه'],['cart','cart','سبد'],['services','spark','سرویس‌های من'],['profile','user','پروفایل']];
 function renderNav(){
   const cartCount=S?.cart?.items?.length||0;
-  $('#nav').innerHTML=TABS.map(([id,ic,label])=>`<button class="${tab===id?'on':''}" onclick="go('${id}')"><span class="ic">${ic}${id==='cart'&&cartCount?`<sup style="color:var(--bad);font-weight:900">${fmt(cartCount)}</sup>`:''}</span>${label}</button>`).join('');
+  $('#nav').innerHTML=TABS.map(([id,ic,label])=>`<button class="${tab===id?'on':''}" onclick="go('${id}')">${icon(ic)}${id==='cart'&&cartCount?`<span class="navbadge">${fmt(cartCount)}</span>`:''}<span>${label}</span></button>`).join('');
 }
 function go(id){ tab=id; renderNav(); render(); window.scrollTo({top:0}); }
 function skeletons(n=6){ return `<div class="grid">${'<div class="skel"></div>'.repeat(n)}</div>`; }
@@ -142,22 +387,22 @@ async function refresh(){
 
 function productCard(p){
   return `<div class="card pcard">
-  <button class="fav ${p.favorite?'on':''}" aria-label="علاقه‌مندی" onclick="toggleFav('${p.id}',this)">${p.favorite?'♥':'♡'}</button>
+  <div class="ptop">${plogo(p)}<button class="fav ${p.favorite?'on':''}" aria-label="علاقه‌مندی" onclick="toggleFav('${p.id}',this)">${icon('heart')}</button></div>
   <h3>${esc(p.nameFa)}</h3>
-  ${p.sold?`<div class="sold">🔥 ${fmt(p.sold)} فروش موفق</div>`:''}
-  <div class="price">${p.available?fmt(p.priceToman)+' تومان':'ناموجود'}</div>
-  <div class="usd">$${p.priceUsd} · ⭐ ${fmt(p.stars)} استارز<br>قیمت نهایی با کارمزد · ${p.duration==='year'?'یک سال':'یک ماه'}</div>
+  <div class="pmeta"><span class="dur">${p.duration==='year'?'اشتراک یک‌ساله':'اشتراک یک‌ماهه'}</span>${p.sold?`<span class="sold">${icon('flame')} ${fmt(p.sold)} فروش موفق</span>`:''}</div>
+  <div class="price">${p.available?fmt(p.priceToman)+' <span class="cur">تومان</span>':'ناموجود'}</div>
+  <div class="usd">$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)} استارز<br>قیمت نهایی با کارمزد فعال‌سازی</div>
   <div class="row"><button class="act" ${p.available?'':'disabled'} onclick="openBuy('${p.id}')">خرید</button>
-  <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">+ سبد</button></div></div>`;
+  <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div></div>`;
 }
 function viewShop(){
-  const cats=[{id:'popular',icon:'🔥',name:'محبوب‌ها'},{id:'favorites',icon:'♥',name:'علاقه‌مندی‌ها'},...S.categories];
-  return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن ✨</h2>
+  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},...S.categories];
+  return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن</h2>
   <p>پرداخت دلاری توسط ما انجام می‌شه؛ تو فقط پلن رو انتخاب کن و با کیف پول، استارز یا کریپتو پرداخت کن.</p>
-  <div class="row"><button class="ghost" onclick="go('profile')">👛 موجودی: ${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</button>
-  <button class="ghost" onclick="go('services')">✨ سرویس‌های من</button></div></div>
-  <div class="searchwrap"><span>🔎</span><input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"></div>
-  <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickCat('${c.id}')">${c.icon} ${esc(c.name)}</button>`).join('')}</div>
+  <div class="row"><button class="ghost" onclick="go('profile')">${icon('wallet')} موجودی: ${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</button>
+  <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button></div></div>
+  <div class="searchwrap">${icon('search')}<input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"></div>
+  <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickCat('${c.id}')">${c.svg?icon(c.svg,'chip-svg'):initialTile(c.name)} ${esc(c.name)}</button>`).join('')}</div>
   <div class="filters">
     <select onchange="setFilter('duration',this.value)">
       <option value="">همه مدت‌ها</option><option value="month" ${filter.duration==='month'?'selected':''}>ماهانه</option><option value="year" ${filter.duration==='year'?'selected':''}>سالانه</option></select>
@@ -166,8 +411,8 @@ function viewShop(){
     <select onchange="setFilter('maxUsd',this.value)">
       <option value="">هر قیمتی</option><option value="10" ${filter.maxUsd==='10'?'selected':''}>تا $۱۰</option><option value="30" ${filter.maxUsd==='30'?'selected':''}>تا $۳۰</option><option value="100" ${filter.maxUsd==='100'?'selected':''}>تا $۱۰۰</option></select>
   </div>
-  ${S.maintenance?'<div class="card">🛠 فروشگاه موقتاً در حال تعمیره.</div>':''}
-  <div class="grid">${products.map(productCard).join('')||'<div class="empty"><span class="big">🔍</span>محصولی با این فیلتر پیدا نشد.</div>'}</div>
+  ${S.maintenance?'<div class="card">فروشگاه موقتاً در حال تعمیره.</div>':''}
+  <div class="grid">${products.map(productCard).join('')||'<div class="empty"><span class="big">'+icon('search')+'</span>محصولی با این فیلتر پیدا نشد.</div>'}</div>
   <p class="muted">خدمت فعال‌سازی اشتراک: قیمت رسمی + ۲۰٪ کارمزد، با نرخ دلار بازار آزاد و رند تومانی.</p>`;
 }
 let catalogSeq = 0;
@@ -188,7 +433,7 @@ async function toggleFav(id,btn){
   try{ const r=await call('favorite:toggle',{productId:id});
     S.profile.favorites=r.favorites;
     products.forEach(p=>{ if(p.id===id) p.favorite=r.favorite; });
-    if(btn){ btn.textContent=r.favorite?'♥':'♡'; btn.classList.toggle('on',r.favorite); }
+    if(btn){ btn.innerHTML=icon('heart'); btn.classList.toggle('on',r.favorite); }
     if(cat==='favorites' && !r.favorite) loadCatalog();
     toast(r.favorite?'به علاقه‌مندی‌ها اضافه شد ♥':'از علاقه‌مندی‌ها حذف شد');
   }catch(e){ toast(e.message); }
@@ -201,25 +446,25 @@ async function addCart(id){ await guard(async()=>{
 function openSheet(html){ $('#sheet').innerHTML='<div class="grab"></div>'+html; $('#overlay').classList.add('show'); }
 function closeSheet(){ $('#overlay').classList.remove('show'); }
 const METHODS=[
-  ['wallet','👛','کیف پول','پرداخت فوری از موجودی'],
-  ['stars','⭐','استارز تلگرام','پرداخت رسمی داخل تلگرام'],
-  ['card','💳','کارت‌به‌کارت','از طریق پشتیبانی'],
-  ['usdt','🟢','تتر USDT','از طریق پشتیبانی'],
-  ['ton','💎','تون TON','از طریق پشتیبانی'],
-  ['trx','🔴','ترون TRX','از طریق پشتیبانی'],
+  ['wallet','wallet','کیف پول','پرداخت فوری از موجودی'],
+  ['stars','star','استارز تلگرام','پرداخت رسمی داخل تلگرام'],
+  ['card','card','کارت‌به‌کارت','از طریق پشتیبانی'],
+  ['usdt','coins','تتر USDT','از طریق پشتیبانی'],
+  ['ton','gem','تون TON','از طریق پشتیبانی'],
+  ['trx','coins','ترون TRX','از طریق پشتیبانی'],
 ];
 function openBuy(id){
   const p=products.find(x=>x.id===id) || S.popular.find(x=>x.id===id);
   if(!p) return;
-  openSheet(`<h3>${esc(p.nameFa)}</h3>
+  openSheet(`<div class="card-head">${plogo(p,'lg')}<div><h3>${esc(p.nameFa)}</h3><div class="muted">${p.duration==='year'?'اشتراک یک‌ساله':'اشتراک یک‌ماهه'} · فعال‌سازی روی اکانت شما</div></div></div>
   <div class="kv"><span>مبلغ قابل پرداخت</span><b>${fmt(p.priceToman)} تومان</b></div>
-  <div class="kv"><span>دلاری / استارز</span><b>$${p.priceUsd} · ⭐ ${fmt(p.stars)}</b></div>
+  <div class="kv"><span>دلاری / استارز</span><b>$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)}</b></div>
   <div class="kv"><span>موجودی کیف پول</span><b>${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</b></div>
-  <div class="row"><input id="promoCode" placeholder="🎁 کد تخفیف (اگه داری)" autocomplete="off">
+  <div class="row"><input id="promoCode" placeholder="کد تخفیف (اگه داری)" autocomplete="off">
   <button class="ghost" onclick="applyPromo('${p.id}')">اعمال کد</button></div>
   <p class="muted" id="promoMsg"></p>
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
-  ${METHODS.map(([m,ic,t,d])=>`<button class="method" onclick="buy('${p.id}','${m}')"><span class="ic">${ic}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
+  ${METHODS.map(([m,ic,t,d])=>`<button class="method" data-m="${m}" onclick="buy('${p.id}','${m}')"><span class="ic">${icon(ic)}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
 }
 async function applyPromo(id){ await guard(async()=>{
@@ -241,47 +486,47 @@ async function buy(id,method){ await guard(async()=>{
 function viewHome(){
   const p=S.profile, active=(p.services||[]).filter(x=>x.serviceStatus==='active').length;
   const pending=(p.services||[]).filter(x=>x.serviceStatus==='pending_activation').length;
-  return `<div class="hero"><h2>سلام ${esc(p.user.firstName||'')} 👋</h2>
-  <p>موجودی کیف پول: <b>${p.balance==null?'⚠️ نامشخص':fmt(p.balance)+' تومان'}</b> · سرویس فعال: ${fmt(active)}${pending?` · در انتظار فعال‌سازی: ${fmt(pending)}`:''}</p>
-  <div class="row"><button class="ghost" onclick="go('shop')">🛍 فروشگاه</button>
-  <button class="ghost" onclick="go('services')">✨ سرویس‌های من</button>
-  <button class="ghost" onclick="go('profile')">👛 افزایش اعتبار</button></div></div>
-  <h3 class="sec">📈 نرخ‌ها</h3>${viewRates()}
-  <h3 class="sec">🔥 محبوب‌ها</h3>
+  return `<div class="hero"><h2>سلام ${esc(p.user.firstName||'')}</h2>
+  <p>موجودی کیف پول: <b>${p.balance==null?'نامشخص':fmt(p.balance)+' تومان'}</b> · سرویس فعال: ${fmt(active)}${pending?` · در انتظار فعال‌سازی: ${fmt(pending)}`:''}</p>
+  <div class="row"><button class="ghost" onclick="go('shop')">${icon('bag')} فروشگاه</button>
+  <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button>
+  <button class="ghost" onclick="go('profile')">${icon('wallet')} افزایش اعتبار</button></div></div>
+  <h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
+  <h3 class="sec"><span class="sec-ic">${icon('flame')}</span>محبوب‌ها</h3>
   <div class="grid">${S.popular.slice(0,4).map(productCard).join('')}</div>
-  ${p.orders?.length?`<h3 class="sec">🧾 آخرین سفارش</h3><div class="list">${orderCard(p.orders[0])}</div>`:''}`;
+  ${p.orders?.length?`<h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>آخرین سفارش</h3><div class="list">${orderCard(p.orders[0])}</div>`:''}`;
 }
 let serviceFilter='all';
 function setServiceFilter(v){ serviceFilter=v; render(); }
 function viewServices(){
   const p=S.profile;
-  if(p.ordersError) return '<div class="empty"><span class="big">⚠️</span>سرویس‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
+  if(p.ordersError) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سرویس‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   const all=p.services||[];
-  const filters=[['all','همه'],['active','✅ فعال'],['pending_activation','⏳ در انتظار فعال‌سازی'],['ended','پایان‌یافته']];
+  const filters=[['all','همه'],['active','فعال'],['pending_activation','در انتظار فعال‌سازی'],['ended','پایان‌یافته']];
   const list=all.filter(x=>serviceFilter==='all'||x.serviceStatus===serviceFilter||(serviceFilter==='ended'&&['refunded','failed'].includes(x.serviceStatus)));
-  const stLabel={active:'✅ فعال',pending_activation:'⏳ در انتظار فعال‌سازی',refunded:'↩️ بازپرداخت‌شده',failed:'❌ ناموفق'};
+  const stLabel={active:'فعال',pending_activation:'در انتظار فعال‌سازی',refunded:'بازپرداخت‌شده',failed:'ناموفق'};
   return `<div class="chips">${filters.map(([id,l])=>`<button class="chip ${serviceFilter===id?'on':''}" onclick="setServiceFilter('${id}')">${l}</button>`).join('')}</div>
-  ${list.length?`<div class="list">${list.map(o=>`<div class="card"><h3 style="margin:0 0 8px">${esc(o.nameFa)}</h3>
+  ${list.length?`<div class="list">${list.map(o=>`<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
     <div class="kv"><span>وضعیت سرویس</span><span class="badge ${o.serviceStatus==='active'?'ok':o.serviceStatus==='pending_activation'?'wait':'bad'}">${stLabel[o.serviceStatus]||esc(o.serviceStatus)}</span></div>
     <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
     <div class="kv"><span>مبلغ</span><b>${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
     <div class="muted">خرید: ${new Date(o.createdAt).toLocaleString('fa-IR')}${o.paidAt?' · پرداخت: '+new Date(o.paidAt).toLocaleString('fa-IR'):''}</div>
-    <div class="row">${o.productId?`<button class="act" onclick="addCart('${o.productId}')">🔁 تمدید / خرید دوباره</button>`:''}
-    <button class="ghost" onclick="toast('برای پشتیبانی این سرویس به @${esc(p.support)} پیام بده و شماره سفارش رو بفرست.')">🆘 گزارش مشکل</button></div></div>`).join('')}</div>`
-  :'<div class="empty"><span class="big">✨</span>هنوز سرویسی نداری؛ از فروشگاه اولین اشتراکت رو فعال کن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="go(\'shop\')">رفتن به فروشگاه</button></div>'}
-  <h3 class="sec">🧾 همه سفارش‌ها</h3>${viewOrders()}`;
+    <div class="row">${o.productId?`<button class="act" onclick="addCart('${o.productId}')">${icon('repeat')} تمدید / خرید دوباره</button>`:''}
+    <button class="ghost" onclick="toast('برای پشتیبانی این سرویس به @${esc(p.support)} پیام بده و شماره سفارش رو بفرست.')">${icon('help')} گزارش مشکل</button></div></div>`).join('')}</div>`
+  :'<div class="empty"><span class="big">'+icon('spark')+'</span>هنوز سرویسی نداری؛ از فروشگاه اولین اشتراکت رو فعال کن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="go(\'shop\')">رفتن به فروشگاه</button></div>'}
+  <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>همه سفارش‌ها</h3>${viewOrders()}`;
 }
 function viewCart(){
   const c=S.cart;
-  if(c.error) return '<div class="empty"><span class="big">⚠️</span>سبد خرید موقتاً قابل خواندن نیست؛ خالی فرضش نکردیم.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
-  if(!c.items.length) return '<div class="empty"><span class="big">🧺</span>سبد خرید خالیه.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="go(\'shop\')">رفتن به فروشگاه</button></div>';
-  return `<div class="list">${c.items.map(i=>`<div class="card"><h3 style="margin:0 0 6px">${esc(i.nameFa)}</h3>
-  <div class="price">${fmt(i.priceToman)} تومان</div><div class="usd">$${i.priceUsd}</div>
-  <div class="row"><button class="ghost" onclick="removeCart(${i.index})">🗑 حذف</button></div></div>`).join('')}</div>
+  if(c.error) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سبد خرید موقتاً قابل خواندن نیست؛ خالی فرضش نکردیم.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
+  if(!c.items.length) return '<div class="empty"><span class="big">'+icon('cart')+'</span>سبد خرید خالیه.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="go(\'shop\')">رفتن به فروشگاه</button></div>';
+  return `<div class="list">${c.items.map(i=>`<div class="card"><div class="card-head">${plogo(i,'sm')}<h3>${esc(i.nameFa)}</h3></div>
+  <div class="price">${fmt(i.priceToman)} <span class="cur">تومان</span></div><div class="usd">$${i.priceUsd}</div>
+  <div class="row"><button class="ghost" onclick="removeCart(${i.index})">${icon('trash')} حذف</button></div></div>`).join('')}</div>
   <div class="card" style="margin-top:12px">
   <div class="kv"><span>مجموع سبد</span><b>${fmt(c.totalToman)} تومان</b></div>
   <div class="kv"><span>موجودی کیف پول</span><b>${c.balance==null?'نامشخص':fmt(c.balance)+' تومان'}</b></div>
-  ${c.balance!=null&&c.totalToman!=null&&c.balance<c.totalToman?'<p class="muted">⚠️ موجودی برای همه سبد کافی نیست؛ اول افزایش اعتبار بده.</p>':''}
+  ${c.balance!=null&&c.totalToman!=null&&c.balance<c.totalToman?'<p class="muted">موجودی برای همه سبد کافی نیست؛ اول افزایش اعتبار بده.</p>':''}
   <div class="row"><button class="act" onclick="checkout()">پرداخت همه با کیف پول</button>
   <button class="ghost" onclick="clearCart()">خالی کردن</button></div></div>`;
 }
@@ -293,28 +538,28 @@ async function checkout(){ await guard(async()=>{
 function viewWallet(){
   const p=S.profile;
   return `<div class="hero"><div style="opacity:.9;font-size:13px">موجودی کیف پول</div>
-  <div class="balance">${p.balance==null?'⚠️ نامشخص':fmt(p.balance)+' تومان'}</div>
+  <div class="balance">${p.balance==null?'نامشخص':fmt(p.balance)+' <span class="cur">تومان</span>'}</div>
   ${p.walletError?'<p>موجودی موقتاً قابل خواندن نیست؛ کمی بعد دوباره تلاش کن.</p>':'<p>با موجودی کیف پول می‌تونی فوری و بدون معطلی خرید کنی.</p>'}
-  ${p.walletLocked?'<p>🔒 کیف پولت قفله؛ با پشتیبانی در تماس باش.</p>':''}</div>
-  <h3 class="sec">افزایش اعتبار</h3>
+  ${p.walletLocked?'<p>کیف پولت قفله؛ با پشتیبانی در تماس باش.</p>':''}</div>
+  <h3 class="sec"><span class="sec-ic">${icon('plus')}</span>افزایش اعتبار</h3>
   <div class="grid">${S.topupPresets.map(a=>`<button class="act" onclick="openTopup(${a})">${fmt(a)} تومان</button>`).join('')}</div>
   <div class="row"><input id="customAmt" inputmode="numeric" placeholder="مبلغ دلخواه (تومان) — حداقل ۱۰۰٬۰۰۰">
   <button class="act" onclick="openTopup(Number(document.getElementById('customAmt').value.replace(/[^0-9]/g,'')))">شارژ</button></div>
-  <h3 class="sec">گردش حساب</h3>
+  <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>گردش حساب</h3>
   <div class="list">${p.ledger.map(l=>`<div class="card">
-    <div class="kv"><span>${{topup:'➕ شارژ',purchase:'🛒 خرید',refund:'↩️ بازپرداخت'}[l.type]||esc(l.type)}${l.ref?' · '+esc(l.ref):''}</span>
+    <div class="kv"><span style="display:inline-flex;align-items:center;gap:7px;color:var(--text);font-weight:700">${icon({topup:'plus',purchase:'bag',refund:'repeat'}[l.type]||'receipt')} ${{topup:'شارژ',purchase:'خرید',refund:'بازپرداخت'}[l.type]||esc(l.type)}${l.ref?' · '+esc(l.ref):''}</span>
     <b style="color:${l.amountToman>=0?'var(--ok)':'var(--bad)'}">${l.amountToman>=0?'+':'−'}${fmt(Math.abs(l.amountToman))}</b></div>
     <div class="muted">موجودی بعدش: ${fmt(l.balanceAfter)} تومان · ${new Date(l.at).toLocaleString('fa-IR')}</div></div>`).join('')
-    ||'<div class="empty"><span class="big">📒</span>هنوز تراکنشی ثبت نشده.</div>'}</div>`;
+    ||'<div class="empty"><span class="big">'+icon('receipt')+'</span>هنوز تراکنشی ثبت نشده.</div>'}</div>`;
 }
 function openTopup(amount){
   if(!amount||amount<100000) return toast('مبلغ شارژ حداقل ۱۰۰٬۰۰۰ تومانه.');
   openSheet(`<h3>افزایش اعتبار</h3>
   <div class="kv"><span>مبلغ شارژ</span><b>${fmt(amount)} تومان</b></div>
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
-  <button class="method" onclick="topup(${amount},'stars')"><span class="ic">⭐</span><span><b>استارز تلگرام</b><small>شارژ فوری و خودکار</small></span></button>
-  <button class="method" onclick="topup(${amount},'card')"><span class="ic">💳</span><span><b>کارت‌به‌کارت</b><small>از طریق پشتیبانی</small></span></button>
-  <button class="method" onclick="topup(${amount},'usdt')"><span class="ic">🟢</span><span><b>کریپتو</b><small>تتر / تون / ترون از طریق پشتیبانی</small></span></button>
+  <button class="method" data-m="stars" onclick="topup(${amount},'stars')"><span class="ic">${icon('star')}</span><span><b>استارز تلگرام</b><small>شارژ فوری و خودکار</small></span></button>
+  <button class="method" data-m="card" onclick="topup(${amount},'card')"><span class="ic">${icon('card')}</span><span><b>کارت‌به‌کارت</b><small>از طریق پشتیبانی</small></span></button>
+  <button class="method" data-m="usdt" onclick="topup(${amount},'usdt')"><span class="ic">${icon('coins')}</span><span><b>کریپتو</b><small>تتر / تون / ترون از طریق پشتیبانی</small></span></button>
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
 }
 async function topup(amount,method){ await guard(async()=>{
@@ -324,12 +569,12 @@ async function topup(amount,method){ await guard(async()=>{
   else toast(`درخواست شارژ ${r.topup.id} ثبت شد؛ به پشتیبانی @${r.support} پیام بده.`);
 }); }
 
-const STATUS={pending_payment:['⏳ در انتظار پرداخت','wait'],processing:['🔄 در حال فعال‌سازی','wait'],
-  fulfilled:['✅ فعال شده','ok'],paid:['✅ پرداخت‌شده','ok'],cancelled:['❌ لغوشده','bad'],
-  refunded:['↩️ بازپرداخت‌شده','bad'],expired:['⌛ منقضی‌شده','bad'],failed:['❌ ناموفق','bad']};
+const STATUS={pending_payment:['در انتظار پرداخت','wait'],processing:['در حال فعال‌سازی','wait'],
+  fulfilled:['فعال شده','ok'],paid:['پرداخت‌شده','ok'],cancelled:['لغوشده','bad'],
+  refunded:['بازپرداخت‌شده','bad'],expired:['منقضی‌شده','bad'],failed:['ناموفق','bad']};
 function orderCard(o,admin=false){
   const st=STATUS[o.fulfillmentStatus||o.status]||[o.status,''];
-  return `<div class="card"><h3 style="margin:0 0 8px">${esc(o.nameFa)}</h3>
+  return `<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
   <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
   <div class="kv"><span>مبلغ</span><b>${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
   ${o.discount?`<div class="kv"><span>تخفیف اعمال‌شده</span><b>${fmt(o.discount)}٪</b></div>`:''}
@@ -341,38 +586,47 @@ function orderCard(o,admin=false){
   <div class="muted">${new Date(o.createdAt).toLocaleString('fa-IR')}</div></div>`;
 }
 function viewOrders(){
-  if(S.profile.ordersError) return '<div class="empty"><span class="big">⚠️</span>سفارش‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
+  if(S.profile.ordersError) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سفارش‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   const o=S.profile.orders;
   return o.length?`<div class="list">${o.map(x=>orderCard(x)).join('')}</div>`
-    :'<div class="empty"><span class="big">🧾</span>هنوز سفارشی ثبت نشده.</div>';
+    :'<div class="empty"><span class="big">'+icon('receipt')+'</span>هنوز سفارشی ثبت نشده.</div>';
 }
 function viewRates(){
-  const cats=[['currency','💵 ارز'],['gold','🥇 طلا'],['crypto','🪙 کریپتو'],['forex','💱 فارکس']];
-  return `<div class="chips">${cats.map(([id,l])=>`<button class="chip ${rateCat===id?'on':''}" onclick="loadRates('${id}')">${l}</button>`).join('')}</div>
+  const cats=[['currency','coins','ارز'],['gold','medal','طلا'],['crypto','gem','کریپتو'],['forex','refresh','فارکس']];
+  return `<div class="chips">${cats.map(([id,ic,l])=>`<button class="chip ${rateCat===id?'on':''}" onclick="loadRates('${id}')">${icon(ic,'chip-svg')} ${l}</button>`).join('')}</div>
   <div class="card"><pre id="ratesText"><span class="spin"></span> در حال گرفتن نرخ…</pre></div>
-  <div class="row"><button class="ghost" onclick="loadRates(rateCat,true)">🔄 به‌روزرسانی نرخ</button></div>`;
+  <div class="row"><button class="ghost" onclick="loadRates(rateCat,true)">${icon('refresh')} به‌روزرسانی نرخ</button></div>`;
 }
-async function loadRates(c,force=false){ rateCat=c; render();
-  try{ const r=await call('rates',{category:c,force}); const el=$('#ratesText'); if(el) el.textContent=r.text; }
-  catch(e){ const el=$('#ratesText'); if(el) el.textContent=e.message; } }
+let ratesRendering=false, ratesFetching='', ratesSeq=0;
+async function loadRates(c,force=false){ rateCat=c;
+  // render() on home calls loadRates again: guard against infinite recursion
+  // and duplicate fetches, keep only the newest response.
+  if(!ratesRendering){ ratesRendering=true; try{ render(); }finally{ ratesRendering=false; } }
+  const key=c+(force?':f':'');
+  if(ratesFetching===key) return;
+  ratesFetching=key; const seq=++ratesSeq;
+  try{ const r=await call('rates',{category:c,force}); if(seq!==ratesSeq) return;
+    const el=$('#ratesText'); if(el) el.textContent=r.text; }
+  catch(e){ if(seq!==ratesSeq) return; const el=$('#ratesText'); if(el) el.textContent=e.message; }
+  finally{ if(ratesFetching===key) ratesFetching=''; } }
 function viewProfile(){
   const p=S.profile, l=p.loyalty;
   const pct=l.next?Math.min(100,Math.round((p.spentToman/(l.minSpent+l.toNext||1))*100)):100;
-  return `<div class="card"><h3 style="margin:0 0 8px">${esc(p.user.firstName||'کاربر پروبات')} ${p.user.username?'@'+esc(p.user.username):''}</h3>
+  return `<div class="card"><div class="profile-head">${plogo({nameEn:p.user.firstName||'ProBot',id:p.user.id},'lg')}<div><h3>${esc(p.user.firstName||'کاربر پروبات')}</h3><div class="muted">${p.user.username?'@'+esc(p.user.username):'کاربر پروبات'}</div></div></div>
   <div class="kv"><span>شناسه تلگرام</span><b>${p.user.id}</b></div>
-  <div class="kv"><span>موجودی کیف پول</span><b>${p.balance==null?'⚠️ نامشخص':fmt(p.balance)+' تومان'}</b></div>
+  <div class="kv"><span>موجودی کیف پول</span><b>${p.balance==null?'نامشخص':fmt(p.balance)+' تومان'}</b></div>
   <div class="kv"><span>سفارش موفق</span><b>${fmt(p.paidCount)}</b></div>
   <div class="kv"><span>مجموع خرج</span><b>${fmt(p.spentToman)} تومان</b></div>
   <div class="kv"><span>علاقه‌مندی‌ها</span><b>${fmt((p.favorites||[]).length)} محصول</b></div>
   <div class="kv"><span>معرفی موفق</span><b>${fmt(p.referrals)}</b></div>
   <div class="kv"><span>عضویت</span><b>${p.joinedAt?new Date(p.joinedAt).toLocaleDateString('fa-IR'):'—'}</b></div></div>
-  <div class="card" style="margin-top:12px"><h3 style="margin:0">🏅 سطح وفاداری: ${esc(l.fa)}</h3>
+  <div class="card" style="margin-top:12px"><h3 style="margin:0;display:flex;align-items:center;gap:8px">${icon('medal')} سطح وفاداری: ${esc(l.fa)}</h3>
   <p class="muted">${l.bonusPercent?`تخفیف ${fmt(l.bonusPercent)}٪ روی همه خریدها به‌صورت خودکار اعمال می‌شه.`:'با خرید بیشتر، تخفیف خودکار روی سفارش‌ها می‌گیری.'}
-  ${l.next?`<br>تا سطح ${esc(l.next.fa)}: ${fmt(l.toNext)} تومان خرید دیگر (${fmt(l.next.bonusPercent)}٪ تخفیف)`:'<br>بالاترین سطح رو داری 🎉'}</p>
+  ${l.next?`<br>تا سطح ${esc(l.next.fa)}: ${fmt(l.toNext)} تومان خرید دیگر (${fmt(l.next.bonusPercent)}٪ تخفیف)`:'<br>بالاترین سطح رو داری'}</p>
   <div class="progress"><i style="width:${pct}%"></i></div></div>
   <p class="muted">پشتیبانی: @${esc(p.support)} · رمز اکانتت رو هیچ‌وقت اینجا نفرست.</p>
-  ${p.isAdmin?'<div class="row"><button class="act" onclick="go(\'admin\')">🛠 پنل ادمین</button></div>':''}
-  <h3 class="sec">👛 کیف پول</h3>${viewWallet()}`;
+  ${p.isAdmin?'<div class="row"><button class="act" onclick="go(\'admin\')">'+icon('sliders')+' پنل ادمین</button></div>':''}
+  <h3 class="sec"><span class="sec-ic">${icon('wallet')}</span>کیف پول</h3>${viewWallet()}`;
 }
 function viewAdmin(){
   if(!adminData) return skeletons(4);
@@ -381,12 +635,12 @@ function viewAdmin(){
   <div class="card"><b>${fmt(st.users)}</b>کاربر شناخته‌شده</div><div class="card"><b>${fmt(st.orders)}</b>کل سفارش</div>
   <div class="card"><b>${fmt(st.paid)}</b>پرداخت‌شده</div><div class="card"><b>${fmt(st.pending)}</b>در انتظار پرداخت</div>
   <div class="card"><b>${fmt(st.revenueToman)}</b>درآمد (تومان)</div><div class="card"><b>$${st.revenueUsd}</b>درآمد دلاری</div></div>
-  <div class="card" style="margin-top:12px"><div class="kv"><span>حالت تعمیر فروشگاه</span><b>${adminData.maintenance?'روشن 🛠':'خاموش'}</b></div>
+  <div class="card" style="margin-top:12px"><div class="kv"><span>حالت تعمیر فروشگاه</span><b>${adminData.maintenance?'روشن':'خاموش'}</b></div>
   <div class="row"><button class="act" onclick="adminMaintenance(${adminData.maintenance?'false':'true'})">${adminData.maintenance?'خاموش کردن تعمیر':'روشن کردن تعمیر'}</button></div></div>
-  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">📣 پیام همگانی</h3>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0;display:flex;align-items:center;gap:8px">${icon('mega')} پیام همگانی</h3>
   <textarea id="bc" rows="3" placeholder="متن پیام برای همه کاربران شناخته‌شده…"></textarea>
   <div class="row"><button class="act" onclick="adminBroadcast()">ارسال به همه</button></div></div>
-  <h3 class="sec">آخرین سفارش‌ها</h3>
+  <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>آخرین سفارش‌ها</h3>
   <div class="list">${adminData.orders.map(o=>orderCard(o,true)).join('')||'<div class="empty">سفارشی نیست.</div>'}</div>`;
 }
 async function loadAdmin(){ try{ adminData=await call('admin:stats'); }catch(e){ toast(e.message); } render(); }
@@ -422,7 +676,7 @@ function render(){
   if(tab==='admin'&&!adminData) loadAdmin();
 }
 $('#app').innerHTML=skeletons();
-refresh().catch(e=>{ $('#app').innerHTML=`<div class="empty"><span class="big">⚠️</span>${esc(e.message)}<br>
+refresh().catch(e=>{ $('#app').innerHTML=`<div class="empty"><span class="big">${icon('alert')}</span>${esc(e.message)}<br>
 <button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>`; });
 </script>
 </body>
