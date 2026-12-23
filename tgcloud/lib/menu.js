@@ -115,11 +115,11 @@ export const navRow = (lang = 'fa', back = 'profile') => [
 export function mainMenu(lang = 'fa') {
   const s = t(lang);
   const rows = [];
-  if (MINI_APP_URL) rows.push([{ text: s.miniApp, web_app: { url: MINI_APP_URL } }]);
+  if (MINI_APP_URL) rows.push([{ text: s.miniApp, web_app: { url: MINI_APP_URL }, style: 'primary' }]);
   rows.push([cb(s.catalog, 'shop', 'success')]);
   rows.push([cb(s.addFunds, 'addfunds', 'success'), cb(s.profile, 'profile', 'success')]);
   // Rates stay available via /rates; home shows the cart instead for now.
-  rows.push([cb(s.support, 'support', 'success'), cb(s.cart, 'cart', 'primary')]);
+  rows.push([cb(s.support, 'support', 'success'), cb(s.cart, 'cart', 'success')]);
   return { inline_keyboard: rows };
 }
 

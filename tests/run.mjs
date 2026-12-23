@@ -924,6 +924,8 @@ await test('main menu layout + support three options', async () => {
   assert.ok(!flat.includes('rates')); assert.ok(flat.includes('cart'));
   assert.equal(rows.at(-1)[1].callback_data, 'cart');
   assert.equal(rows.at(-1)[1].text, '🛒 سبد خرید');
+  assert.equal(rows.at(-1)[1].style, 'success', 'cart button is green');
+  assert.equal(rows[0][0].style, 'primary', 'mini app button is blue');
   assert.ok(mainMenu('en').inline_keyboard.flat().some(b=>b.callback_data==='cart' && b.text==='🛒 Cart'));
   // Bottom reply keyboard is removed, not recreated.
   assert.deepEqual(replyKeyboard('fa'), { remove_keyboard: true });
