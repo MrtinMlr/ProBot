@@ -3,7 +3,7 @@ import {
   t, mainMenu, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView, preorderView,
-  apiKeyView, infoView,
+  apiKeyView, infoView, topupInvoiceView, starsForUsd,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
@@ -12,6 +12,8 @@ import { listOrders, getPromoWaiting, clearPromoWaiting, getOrder, updateOrder }
 import { shopProduct, discountPercent } from '../lib/shop.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
+import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, clearTopupWaiting } from '../lib/wallet.js';
+import { getUsdToman } from '../lib/rates.js';
 
 export default async function (payload) {
   const chatId = payload?.chat?.id;
@@ -23,6 +25,32 @@ export default async function (payload) {
   const send = (view) => api.sendMessage({ chat_id: chatId, ...view });
 
   const payment = payload.successful_payment;
+  if (payment && String(payment.invoice_payload ?? '').startsWith('TU-') && payment.currency === 'XTR') {
+    const { topup, balance, credited } = await creditTopup(user.id, payment.invoice_payload, {
+      paymentMethod: 'stars', stars: payment.total_amount,
+      telegramPaymentChargeId: payment.telegram_payment_charge_id ?? null,
+      providerPaymentChargeId: payment.provider_payment_charge_id ?? null,
+    });
+    const fa = lang === 'fa';
+    if (topup && credited) {
+      try {
+        await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
+          '⭐ شارژ موفق کیف پول با استارز', '',
+          `🧾 شماره شارژ: ${topup.id}`,
+          `💵 مبلغ شارژ: ${topup.amountToman.toLocaleString('en-US')} تومان`,
+          `⭐ مبلغ: ${payment.total_amount} Stars`,
+          `👤 مشتری: ${user.username ? '@' + user.username : (user.first_name ?? '—')}`,
+          `🆔 شناسه مشتری: ${user.id}`,
+        ].join('\n') });
+      } catch { /* admin unreachable must not break customer confirmation */ }
+    }
+    return send({ text: [
+      fa ? '✅ پرداخت استارز با موفقیت انجام شد!' : '✅ Stars payment successful!',
+      ...(topup ? ['', `🧾 ${fa?'شماره شارژ':'Top-up ID'}: ${topup.id}`,
+        `💵 ${fa?'مبلغ شارژ':'Top-up amount'}: ${topup.amountToman.toLocaleString('en-US')} ${fa?'تومان':'Toman'}`,
+        `👛 ${fa?'موجودی کیف پول':'Wallet balance'}: ${balance.toLocaleString('en-US')} ${fa?'تومان':'Toman'}`] : []),
+    ].join('\n'), reply_markup: mainMenu(lang) });
+  }
   if (payment) {
     const orderId = payment.invoice_payload;
     let order = orderId ? await getOrder(user.id, orderId) : null;
@@ -63,14 +91,16 @@ export default async function (payload) {
   const views = {
     rates: () => ratesView(lang),
     shop: () => shopView(lang),
-    addfunds: () => addFundsView(lang),
+    addfunds: async () => addFundsView(lang, await getBalance(user.id)),
     purchases: async () => purchasesView(await listOrders(user.id), lang),
-    topups: () => topupsView(lang),
+    topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
     promo: () => promoView(lang),
     preorder: () => preorderView(lang),
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
-    profile: () => profileView(user, lang),
+    profile: async () => { const [w, orders] = await Promise.all([getWallet(user.id), listOrders(user.id)]);
+      return profileView(user, lang, { balance: w.balance, orders: orders.length,
+        spent: orders.filter((o) => o.status === 'paid').reduce((a, o) => a + (o.priceToman ?? 0), 0) }); },
     invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id)),
     channels: () => channelsView(lang),
     support: () => supportView(lang),
@@ -79,7 +109,7 @@ export default async function (payload) {
   };
 
   const action = REPLY_ACTIONS[text];
-  if (action || command.startsWith('/')) await clearPromoWaiting(user.id);
+  if (action || command.startsWith('/')) { await clearPromoWaiting(user.id); await clearTopupWaiting(user.id); }
   if (action === 'menu') return menu();
   if (action && views[action]) return send(await views[action]());
 
@@ -92,6 +122,16 @@ export default async function (payload) {
   };
   if (commands[command]) return send(await views[commands[command]]());
 
+  if (!command.startsWith('/') && !action && await getTopupWaiting(user.id)) {
+    const amount = parseAmount(text);
+    if (!amount) return send({ text: lang==='fa'
+      ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل ۱۰۰٬۰۰۰.'
+      : '❌ Invalid amount. Send a number in Toman, minimum 100,000.' });
+    await clearTopupWaiting(user.id);
+    const rate = await getUsdToman();
+    const topup = await createTopup(user, amount, rate, rate ? starsForUsd(amount / rate) : null);
+    return send(topupInvoiceView(topup, lang, await getBalance(user.id)));
+  }
   if (!command.startsWith('/') && !action) {
     const promoProductId = await getPromoWaiting(user.id);
     if (promoProductId && shopProduct(promoProductId)) {
@@ -99,10 +139,10 @@ export default async function (payload) {
       const pct = discountPercent(text);
       if (!pct) {
         await send({ text: lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.' });
-        return send(await invoiceView(shopProduct(promoProductId), lang));
+        return send(await invoiceView(shopProduct(promoProductId), lang, 0, await getBalance(user.id)));
       }
       await send({ text: lang==='fa' ? `✅ کد تخفیف ${pct}٪ اعمال شد.` : `✅ ${pct}% discount applied.` });
-      return send(await invoiceView(shopProduct(promoProductId), lang, pct));
+      return send(await invoiceView(shopProduct(promoProductId), lang, pct, await getBalance(user.id)));
     }
   }
   if (command === '/start' || command === '/menu') {

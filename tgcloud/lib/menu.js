@@ -23,7 +23,7 @@ export const STRINGS = {
     pApiKey: '🔑 کلید API',
     none: '—',
     addFundsTitle: '➕ افزایش اعتبار',
-    addFundsBody: 'افزایش اعتبار هنوز فعال نشده. به‌زودی اینجا می‌تونی موجودیت رو شارژ کنی.',
+    addFundsBody: 'مبلغ شارژ رو انتخاب کن یا مبلغ دلخواه بفرست:',
     purchasesTitle: '🧾 خریدهای من', purchasesEmpty: 'هنوز سفارشی ثبت نشده.',
     orderBtn: '🛒 ثبت سفارش', orderConfirmBtn: '✅ تأیید سفارش', orderCancelBtn: '❌ انصراف',
     orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل ۲۰٪ کارمزد خدمت ماست.',
@@ -49,7 +49,7 @@ export const STRINGS = {
     helpBody: ['/start — منوی اصلی', '/shop — کاتالوگ / فروشگاه', '/profile — پروفایل', '/credit — افزایش اعتبار', '/purchases — خریدهای من', '/invite — لینک معرفی', '/channels — کانال‌ها', '/support — پشتیبانی', '/rates — نرخ‌ها', '/settings — تنظیمات', '', 'از دکمه‌های منو هم می‌تونی استفاده کنی.'].join('\n'),
     settingsTitle: '⚙️ تنظیمات', langBtn: '🌐 زبان: فارسی', langSwitch: 'Switch to English', langChanged: 'زبان به فارسی تغییر کرد ✅',
     shopTitle: '🛍 کاتالوگ / فروشگاه', shopBody: 'فعال‌سازی اشتراک با پرداخت دلاری توسط ما. یه دسته رو انتخاب کن:', shopRefresh: '🔄 به‌روزرسانی', shopRefreshed: 'به‌روز شد ✅', shopComingSoon: 'این بخش به‌زودی باز می‌شه. هنوز محصولی برای فروش نیست.', shopNotify: '🔔 وقتی باز شد خبرم کن', shopNotified: '✅ خبرت می‌کنیم', shopNotifyOff: '🔕 دیگه خبرم نکن', shopBack: '🔙 بازگشت به فروشگاه',
-    creditTitle: '💳 اعتبار من', creditBody: 'اعتبار تو اینجا نمایش داده می‌شه. هنوز چیزی ثبت نشده.',
+    creditTitle: '💳 اعتبار من', creditBody: 'موجودی کیف پولت اینجاست. برای شارژ از افزایش اعتبار استفاده کن.',
     unknown: 'متوجه نشدم. از منوی زیر انتخاب کن یا /help رو بزن.',
   },
   en: {
@@ -66,7 +66,7 @@ export const STRINGS = {
     pApiKey: '🔑 API key',
     none: '—',
     addFundsTitle: '➕ Add funds',
-    addFundsBody: 'Adding funds is not enabled yet. Soon you will be able to top up your balance here.',
+    addFundsBody: 'Choose a top-up amount or enter a custom amount:',
     purchasesTitle: '🧾 My purchases', purchasesEmpty: 'No orders yet.',
     orderBtn: '🛒 Place order', orderConfirmBtn: '✅ Confirm order', orderCancelBtn: '❌ Cancel',
     orderConfirmTitle: '🛒 Confirm order', feeNote: 'Final price includes our 20% service fee.',
@@ -92,7 +92,7 @@ export const STRINGS = {
     helpBody: ['/start — Main menu', '/shop — Catalog / Shop', '/profile — Profile', '/credit — Add funds', '/purchases — My purchases', '/invite — Invite link', '/channels — Channels', '/support — Support', '/rates — Rates', '/settings — Settings', '', 'You can also use the menu buttons.'].join('\n'),
     settingsTitle: '⚙️ Settings', langBtn: '🌐 Language: English', langSwitch: 'تغییر به فارسی', langChanged: 'Language changed to English ✅',
     shopTitle: '🛍 Catalog / Shop', shopBody: 'Subscription activation service — we pay in USD for you. Pick a category:', shopRefresh: '🔄 Refresh', shopRefreshed: 'Refreshed ✅', shopComingSoon: 'This section opens soon. Nothing is for sale yet.', shopNotify: '🔔 Notify me when it opens', shopNotified: "✅ We'll notify you", shopNotifyOff: "🔕 Don't notify me", shopBack: '🔙 Back to shop',
-    creditTitle: '💳 My credit', creditBody: 'Your credit will be shown here. Nothing recorded yet.',
+    creditTitle: '💳 My credit', creditBody: 'Your wallet balance is here. Use Add funds to top up.',
     unknown: "I didn't get that. Choose from the menu below or tap /help.",
   },
 };
@@ -117,16 +117,16 @@ export function backMenu(lang = 'fa') {
   return { inline_keyboard: [[cb(t(lang).menuBtn, 'menu', 'success')]] };
 }
 
-export function profileView(user, lang = 'fa') {
+export function profileView(user, lang = 'fa', stats = {}) {
   const s = t(lang);
   const text = [
     s.profileTitle, '',
     `🆔 ${s.telegramId}: ${user?.id ?? s.none}`,
     `✏️ ${s.username}: ${user?.username ? '@' + user.username : s.none}`,
     '',
-    `💳 ${s.balance}: ${s.zeroMoney}`,
-    `📊 ${s.spent}: ${s.zeroMoney}`,
-    `🧾 ${s.orders}: ${s.zero}`,
+    `💳 ${s.balance}: ${money(stats.balance ?? 0, 0)} ${lang==='fa'?'تومان':'Toman'}`,
+    `📊 ${s.spent}: ${money(stats.spent ?? 0, 0)} ${lang==='fa'?'تومان':'Toman'}`,
+    `🧾 ${s.orders}: ${stats.orders ?? 0}`,
   ].join('\n');
   return {
     text,
@@ -151,7 +151,75 @@ const simpleView = (title, body, lang) => ({
     ],
   },
 });
-export const addFundsView = (lang = 'fa') => simpleView(t(lang).addFundsTitle, t(lang).addFundsBody, lang);
+export function addFundsView(lang = 'fa', balance = 0) {
+  const s = t(lang), fa = lang === 'fa';
+  const rows = [];
+  const presets = [500000, 1000000, 2000000, 5000000];
+  for (let i = 0; i < presets.length; i += 2)
+    rows.push(presets.slice(i, i + 2).map((a) => cb(`💳 ${money(a, 0)} ${fa ? 'تومان' : 'Toman'}`, `topup:amount:${a}`, 'success')));
+  rows.push([cb(fa ? '✏️ مبلغ دلخواه' : '✏️ Custom amount', 'topup:custom', 'primary')]);
+  rows.push([cb(s.pTopups, 'topups'), cb(s.menuBtn, 'menu', 'success')]);
+  return { text: [s.addFundsTitle, '', `👛 ${fa ? 'موجودی کیف پول شما' : 'Your wallet balance'}: ${money(balance, 0)} ${fa ? 'تومان' : 'Toman'}`, '', s.addFundsBody].join('\n'), reply_markup: { inline_keyboard: rows } };
+}
+export function topupCustomView(lang = 'fa') {
+  const fa = lang === 'fa';
+  return { text: fa ? '✏️ مبلغ شارژ رو به تومان بفرست (حداقل ۱۰۰٬۰۰۰):' : '✏️ Send the top-up amount in Toman (minimum 100,000):',
+    reply_markup: { inline_keyboard: [[cb(fa ? '❌ انصراف' : '❌ Cancel', 'addfunds', 'danger')]] } };
+}
+export function topupInvoiceView(topup, lang = 'fa', balance = 0) {
+  const fa = lang === 'fa';
+  const lines = [fa ? '🧾 پیش‌فاکتور افزایش اعتبار' : '🧾 Top-up invoice', '━━━━━━━━━━━━━━━', '',
+    `🧾 ${fa ? 'شماره شارژ' : 'Top-up ID'}: ${topup.id}`,
+    `💵 ${fa ? 'مبلغ شارژ' : 'Top-up amount'}: ${money(topup.amountToman, 0)} ${fa ? 'تومان' : 'Toman'}${topup.amountUsd ? ` · $${money(topup.amountUsd)}` : ''}`,
+    `👛 ${fa ? 'موجودی فعلی کیف پول' : 'Current wallet balance'}: ${money(balance, 0)} ${fa ? 'تومان' : 'Toman'}`, '',
+    fa ? '👇 روش پرداخت رو انتخاب کن:' : '👇 Choose a payment method:'];
+  const rows = PAYMENT_METHODS.filter((m) => m.id !== 'wallet').map((m) => {
+    let label = fa ? m.fa : m.en;
+    if (m.id === 'stars' && topup.stars) label += ` (${topup.stars} ⭐)`;
+    if (m.id === 'usdt' && topup.amountUsd) label += `: ${money(topup.amountUsd)}`;
+    return [cb(label, `topup:pay:${m.id}:${topup.id}`, m.style)];
+  });
+  rows.push([cb(fa ? '❌ انصراف و بازگشت' : '❌ Cancel', 'addfunds', 'danger')]);
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: rows } };
+}
+export function topupStarsView(topup, lang = 'fa') {
+  const fa = lang === 'fa', stars = topup.stars ?? 0;
+  const text = [fa ? '🧾 فاکتور پرداخت با استارز تلگرام (Telegram Stars)' : '🧾 Telegram Stars payment invoice', '━━━━━━━━━━━━━━━', '',
+    `➕ ${fa ? 'افزایش اعتبار' : 'Wallet top-up'}: ${money(topup.amountToman, 0)} ${fa ? 'تومان' : 'Toman'}`,
+    `🧾 ${fa ? 'شماره شارژ' : 'Top-up ID'}: ${topup.id}`,
+    `⭐ ${fa ? 'تعداد استارز' : 'Stars'}: ${stars} Stars`, '',
+    fa ? '💡 بلافاصله پس از پرداخت استارز، موجودی کیف پولت شارژ می‌شود.' : '💡 Right after you pay with Stars, your wallet is credited.', '',
+    fa ? '👇 برای پرداخت روی دکمه زیر کلیک کنید:' : '👇 Tap the button below to pay:'].join('\n');
+  return { text, reply_markup: { inline_keyboard: [
+    [cb(fa ? `⭐ پرداخت ${stars} Stars` : `⭐ Pay ${stars} Stars`, `topup:stars:pay:${topup.id}`, 'success')],
+    [cb(fa ? '🔄 استعلام وضعیت پرداخت' : '🔄 Check payment status', `topup:stars:status:${topup.id}`, 'primary')],
+    [cb(fa ? '❌ لغو شارژ' : '❌ Cancel top-up', `topup:stars:cancel:${topup.id}`, 'danger')],
+  ] } };
+}
+export function topupStatusView(topup, lang = 'fa', balance = null) {
+  const fa = lang === 'fa', s = t(lang);
+  const status = !topup ? (fa ? 'شارژ پیدا نشد.' : 'Top-up not found.')
+    : topup.status === 'paid' ? s.statusPaid : topup.status === 'cancelled' ? s.statusCancelled : s.statusPending;
+  const text = [fa ? '⭐ وضعیت شارژ کیف پول' : '⭐ Wallet top-up status', '',
+    ...(topup ? [`🧾 ${topup.id}`, `💵 ${money(topup.amountToman, 0)} ${fa ? 'تومان' : 'Toman'}`] : []),
+    `⭐ ${s.orderStatus}: ${status}`,
+    ...(balance !== null ? [`👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${money(balance, 0)} ${fa ? 'تومان' : 'Toman'}`] : [])].join('\n');
+  return { text, reply_markup: { inline_keyboard: [[cb(s.addFunds, 'addfunds'), cb(s.menuBtn, 'menu', 'success')]] } };
+}
+export function topupInstructionsView(topup, method, lang = 'fa') {
+  const fa = lang === 'fa', s = t(lang);
+  const m = PAYMENT_METHODS.find((x) => x.id === method);
+  const text = [fa ? '✅ درخواست شارژ ثبت شد' : '✅ Top-up request created', '',
+    `🧾 ${fa ? 'شماره شارژ' : 'Top-up ID'}: ${topup.id}`,
+    `💵 ${fa ? 'مبلغ شارژ' : 'Top-up amount'}: ${money(topup.amountToman, 0)} ${fa ? 'تومان' : 'Toman'}${topup.amountUsd ? ` · $${money(topup.amountUsd)}` : ''}`,
+    `⭐ ${s.orderStatus}: ${s.statusPending}`, '',
+    fa ? `برای تکمیل پرداخت با «${m ? m.fa : method}»، شماره شارژ رو به پشتیبانی @${SUPPORT_USERNAME} بفرست تا اطلاعات پرداخت رو بگیری. بعد از پرداخت، موجودی کیف پولت شارژ می‌شه.`
+       : `To complete payment via ${m ? m.en : method}, send your top-up ID to support @${SUPPORT_USERNAME} for payment details. Your wallet will be credited after payment.`].join('\n');
+  return { text, reply_markup: { inline_keyboard: [
+    [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
+    [cb(s.pTopups, 'topups'), cb(s.menuBtn, 'menu', 'success')],
+  ] } };
+}
 export function purchasesView(orders = [], lang = 'fa') {
   const s = t(lang), fa = lang === 'fa';
   if (!orders.length) return simpleView(s.purchasesTitle, s.purchasesEmpty, lang);
@@ -163,7 +231,14 @@ export function purchasesView(orders = [], lang = 'fa') {
   }
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: [[cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]] } };
 }
-export const topupsView = (lang = 'fa') => simpleView(t(lang).topupsTitle, t(lang).topupsEmpty, lang);
+export function topupsView(topups = [], lang = 'fa', balance = 0) {
+  const s = t(lang), fa = lang === 'fa';
+  const lines = [s.topupsTitle, '', `👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${money(balance, 0)} ${fa ? 'تومان' : 'Toman'}`, ''];
+  if (!topups.length) lines.push(s.topupsEmpty);
+  for (const x of topups) lines.push(`🧾 ${x.id}`, `💵 ${money(x.amountToman, 0)} ${fa ? 'تومان' : 'Toman'}${x.stars ? ` · ${x.stars} ⭐` : ''}`,
+    `⭐ ${s.orderStatus}: ${x.status === 'paid' ? s.statusPaid : x.status === 'cancelled' ? s.statusCancelled : s.statusPending}`, '');
+  return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: [[cb(s.addFunds, 'addfunds', 'success')], [cb(s.profile, 'profile'), cb(s.menuBtn, 'menu', 'success')]] } };
+}
 export const promoView = (lang = 'fa') => simpleView(t(lang).promoTitle, t(lang).promoBody, lang);
 export const preorderView = (lang = 'fa') => simpleView(t(lang).preorderTitle, t(lang).preorderEmpty, lang);
 export const apiKeyView = (lang = 'fa') => simpleView(t(lang).apiKeyTitle, t(lang).apiKeyBody, lang);
@@ -344,7 +419,7 @@ export const STAR_USD = 0.013;
 export const starsForUsd = (usd) => Math.max(1, Math.ceil(usd / STAR_USD));
 export const starsApprox = starsForUsd;
 const durationOf = (p, fa) => /1 year/i.test(p.nameEn) ? (fa?'یک سال':'1 year') : (fa?'یک ماه':'1 month');
-export async function invoiceView(p, lang='fa', discount=0){
+export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const fa=lang==='fa', rate=await getUsdToman();
   const usd=Math.round(finalPriceUsd(p)*(1-discount/100)*100)/100;
   const toman=rate?roundToman(usd*rate):null;
@@ -353,15 +428,16 @@ export async function invoiceView(p, lang='fa', discount=0){
     `⏳ ${fa?'مدت اعتبار':'Duration'}: ${durationOf(p,fa)}`,
     `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}$${money(usd)}`,
     ...(discount?[`🏷️ ${fa?'تخفیف اعمال شد':'Discount applied'}: ${discount}٪`]:[]),
-    `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: 0 ${fa?'تومان':'Toman'}`,'',
+    `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: ${money(walletBalance,0)} ${fa?'تومان':'Toman'}`,'',
     `⭐ ${t(lang).feeNote}`,'',
     fa?'👇 جهت پرداخت یا اعمال کد تخفیف، یکی از گزینه‌های زیر را انتخاب نمایید:':'👇 Choose a payment method or apply a discount code:'];
   const rows=PAYMENT_METHODS.map(m=>{
     let label=fa?m.fa:m.en;
     if(m.id==='stars') label+=` (${starsApprox(usd)} ⭐)`;
     if(m.id==='usdt') label+=`: ${money(usd)}`;
-    if(m.id==='wallet') label=fa?'👛 موجودی کیف پول ناکافی است (۰ تومان)':'👛 Wallet balance insufficient (0)';
-    return [cb(label,`shop:pay:${m.id}:${p.id}${discount?`:${discount}`:''}`,m.id==='wallet'?'danger':m.style)];
+    const enough = m.id==='wallet' && toman && walletBalance >= toman;
+    if(m.id==='wallet' && !enough) label=fa?`👛 موجودی کیف پول ناکافی است (${money(walletBalance,0)} تومان)`:`👛 Wallet balance insufficient (${money(walletBalance,0)})`;
+    return [cb(label,`shop:pay:${m.id}:${p.id}${discount?`:${discount}`:''}`,m.id==='wallet'?(enough?'success':'danger'):m.style)];
   });
   rows.push([cb(fa?'🎁 ثبت کد تخفیف':'🎁 Enter discount code',`shop:promo:${p.id}`,'primary')]);
   rows.push([cb(fa?'❌ انصراف و بازگشت':'❌ Cancel',`shop:product:${p.id}`,'danger')]);
@@ -375,15 +451,17 @@ export function promoPromptView(p, lang='fa'){
 export function paymentInstructionsView(order, method, lang='fa'){
   const fa=lang==='fa', s=t(lang);
   const m=PAYMENT_METHODS.find(x=>x.id===method);
-  const extra = method==='wallet'
-    ? (fa?'موجودی کیف پولت صفره؛ اول از «افزایش اعتبار» شارژ کن یا یه روش دیگه انتخاب کن.':'Your wallet balance is zero; top up first or pick another method.')
+  const extra = method==='wallet' && order.status==='paid'
+    ? (fa?'✅ از موجودی کیف پولت پرداخت شد و سفارش ثبت شد. فعال‌سازی شروع می‌شود.':'✅ Paid from your wallet balance. Activation will start.')
+    : method==='wallet'
+    ? (fa?'موجودی کیف پولت کافی نیست؛ اول از «افزایش اعتبار» شارژ کن یا یه روش دیگه انتخاب کن.':'Your wallet balance is insufficient; top up first or pick another method.')
     : (fa?`برای تکمیل پرداخت با «${m?m.fa:method}»، شماره سفارش رو به پشتیبانی @${SUPPORT_USERNAME} بفرست تا اطلاعات پرداخت رو بگیری.\nرمز عبور یا اطلاعات ورود اکانتت رو اینجا نفرست.`
          :`To complete payment via ${m?m.en:method}, send your order ID to support @${SUPPORT_USERNAME} for payment details.\nDo not send your account password or login details here.`);
   const text=[s.orderCreatedTitle,'',`🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
     `⭐ ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${order.priceToman?`${money(roundToman(order.priceToman),0)} ${fa?'تومان':'Toman'} · `:''}$${money(order.priceUsd)}`,
     ...(method==='stars'?[`⭐ ${fa?'استارز تقریبی':'Approx. Stars'}: ${starsApprox(order.priceUsd)} ⭐`]:[]),
-    `⭐ ${s.orderStatus}: ${s.statusPending}`,'',extra].join('\n');
+    `⭐ ${s.orderStatus}: ${order.status==='paid'?s.statusPaid:s.statusPending}`,'',extra].join('\n');
   return {text,reply_markup:{inline_keyboard:[
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     [cb(s.purchases,'purchases'),cb(s.menuBtn,'menu','success')],
