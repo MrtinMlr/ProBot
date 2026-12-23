@@ -12,7 +12,7 @@ import { parseReferrer, parseStartParam, recordStart, referralCount, referralSta
 import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
 import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
-import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView } from '../lib/extras.js';
+import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
@@ -29,6 +29,7 @@ export default async function (payload) {
   const text = (payload.text ?? '').trim();
   const command = text.split(/\s+/)[0].split('@')[0].toLowerCase();
   const send = (view) => api.sendMessage({ chat_id: chatId, ...view });
+  const runSearch = async (query) => { await setLastSearchQuery(user.id, query); return send(await searchResultsView(query, searchProducts(query, 500), lang)); };
 
   const payment = payload.successful_payment;
   if (payment && String(payment.invoice_payload ?? '').startsWith('TU-')) {
@@ -404,7 +405,7 @@ export default async function (payload) {
       if (await getSearchWaiting(user.id)) {
         await clearAllWaiting(user.id);
         if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
-        return send(await searchResultsView(text, searchProducts(text), lang));
+        return runSearch(text);
       }
       return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
     }
@@ -418,7 +419,7 @@ export default async function (payload) {
   if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
     await clearAllWaiting(user.id);
     if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
-    return send(await searchResultsView(text, searchProducts(text), lang));
+    return runSearch(text);
   }
   if (!command.startsWith('/') && !action && await getGiftWaiting(user.id)) {
     await clearAllWaiting(user.id);
@@ -501,7 +502,7 @@ export default async function (payload) {
   // No prompt is active (e.g. after /start or leaving a section): plain
   // text in a private chat is a product search by default.
   if (payload.chat.type === 'private' && text && !command.startsWith('/') && !action) {
-    return send(await searchResultsView(text, searchProducts(text), lang));
+    return runSearch(text);
   }
   if (payload.chat.type === 'private') {
     return send({ text: t(lang).unknown, reply_markup: mainMenu(lang) });

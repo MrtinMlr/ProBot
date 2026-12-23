@@ -4,13 +4,13 @@ import {
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory } from '../lib/shop.js';
-import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView } from '../lib/extras.js';
+import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts } from '../lib/shop.js';
+import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
@@ -120,6 +120,13 @@ export default async function (payload) {
       // keyboard; Telegram only swaps it on a newly sent message.
       await api.sendMessage({ chat_id: chatId, text: t(lang).langChanged, reply_markup: replyKeyboard(lang) });
     }
+    return;
+  }
+  const searchPageM = /^search:page:(\d+)$/.exec(data);
+  if (searchPageM) {
+    const query = await getLastSearchQuery(user.id);
+    const v = query ? await searchResultsView(query, searchProducts(query, 500), lang, Number(searchPageM[1])) : searchPromptView(lang);
+    try { await api.editMessageText({ chat_id: chatId, message_id: messageId, ...v }); } catch {}
     return;
   }
   let view=null;

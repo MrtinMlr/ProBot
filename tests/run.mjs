@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -22,7 +22,7 @@ import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listA
 import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
-import { validateDiscountForUser } from '../tgcloud/lib/shop.js';
+import { validateDiscountForUser, searchProducts } from '../tgcloud/lib/shop.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -778,6 +778,36 @@ await test('recently viewed: max 3 green full-width in catalog above cart/favori
   // handler records a view on product tap
   await callbackHandler({ id:'cbR', data:'shop:product:duolingo-super', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
   assert.equal((await getRecentViewed(uid))[0], 'duolingo-super');
+});
+
+await test('search: min 3 chars, max 10 per page, next/prev pagination', async () => {
+  const uid = 888;
+  const msg = (text) => messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid, first_name: 'M' }, text });
+  const last = () => __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1).payload;
+  await msg('ab');
+  assert.match(last().text, /حداقل سه کاراکتر/, 'under 3 chars shows the minimum message');
+  await msg('کل');
+  assert.match(last().text, /حداقل سه کاراکتر/, '2 Persian chars also rejected');
+  const products = SHOP_PRODUCTS.slice(0, 25);
+  const rowsOf = (v) => v.reply_markup.inline_keyboard;
+  const p0 = await searchResultsView('test', products, 'fa', 0);
+  assert.equal(rowsOf(p0).filter(r=>r[0].callback_data?.startsWith('shop:product:')).length, 10, 'page 1 shows max 10');
+  assert.deepEqual(rowsOf(p0).at(-2).map(b=>b.callback_data), ['search:page:1'], 'first page: full-width Next above Back/Home');
+  assert.equal(rowsOf(p0).at(-2).length, 1);
+  assert.deepEqual(rowsOf(p0).at(-1), navRow('fa', 'shop'));
+  const p1 = await searchResultsView('test', products, 'fa', 1);
+  assert.deepEqual(rowsOf(p1).at(-2).map(b=>b.callback_data), ['search:page:0','search:page:2'], 'middle page: Prev left, Next right');
+  const p2 = await searchResultsView('test', products, 'fa', 2);
+  assert.equal(rowsOf(p2).filter(r=>r[0].callback_data?.startsWith('shop:product:')).length, 5, 'last page remainder');
+  assert.deepEqual(rowsOf(p2).at(-2).map(b=>b.callback_data), ['search:page:1'], 'last page: only Prev');
+  // Handler flow: a broad query paginates via stored query callback.
+  assert.ok(searchProducts('pro', 500).length > 10, 'broad query has more than one page');
+  await msg('pro');
+  assert.match(last().text, /نتایج جستجو/);
+  assert.ok(rowsOf({reply_markup:last().reply_markup}).some(r=>r.some(b=>b.callback_data==='search:page:1')), 'next button present');
+  await callbackHandler({ id:'cbS', data:'search:page:1', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
+  const edited = __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === uid).at(-1).payload;
+  assert.match(edited.text, /صفحه 2/, 'tapping Next goes to page 2');
 });
 
 console.log(`TESTS PASS (${passed})`);

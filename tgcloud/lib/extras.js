@@ -67,6 +67,11 @@ const searchWaitKey = (uid) => `search-wait:${uid}`;
 export const setSearchWaiting = (uid) => setVal(searchWaitKey(uid), 1);
 export async function getSearchWaiting(uid) { try { return await kv.get(searchWaitKey(uid)); } catch { return null; } }
 export const clearSearchWaiting = (uid) => setVal(searchWaitKey(uid), null);
+// Last search query, so result pagination callbacks stay within Telegram's
+// 64-byte callback_data limit regardless of query length/language.
+const searchQueryKey = (uid) => `search-query:${uid}`;
+export const setLastSearchQuery = (uid, query) => setVal(searchQueryKey(uid), String(query).slice(0, 200));
+export async function getLastSearchQuery(uid) { try { const v = await kv.get(searchQueryKey(uid)); return typeof v === 'string' ? v : null; } catch { return null; } }
 
 // ---- Known users registry (admin stats / broadcast) ----
 const KNOWN_KEY = 'admin:known-users';

@@ -592,16 +592,33 @@ export const activationLabel = (status, lang = 'fa') => {
   return { not_started: fa ? 'شروع نشده' : 'Not started', activating: fa ? 'در حال فعال‌سازی' : 'Activating',
     activated: fa ? '✅ فعال شد' : '✅ Activated', failed: fa ? '❌ ناموفق' : '❌ Failed' }[status] ?? (fa ? 'شروع نشده' : 'Not started');
 };
+export const SEARCH_MIN_CHARS = 3;
+export const SEARCH_PAGE_SIZE = 10;
 export function searchPromptView(lang = 'fa') {
   const fa = lang === 'fa';
-  return { text: fa ? '🔎 اسم محصول رو بفرست (مثلاً: کلاد، اسپاتیفای، ChatGPT):' : '🔎 Send a product name (e.g. Claude, Spotify, ChatGPT):',
+  return { text: fa ? '🔎 اسم محصول رو بفرست (حداقل ۳ کاراکتر؛ مثلاً: کلاد، اسپاتیفای، ChatGPT):' : '🔎 Send a product name (at least 3 characters; e.g. Claude, Spotify, ChatGPT):',
     reply_markup: { inline_keyboard: [navRow(lang, 'shop')] } };
 }
-export async function searchResultsView(query, products, lang = 'fa') {
+export async function searchResultsView(query, products, lang = 'fa', page = 0) {
   const fa = lang === 'fa';
+  if ([...String(query ?? '').trim()].length < SEARCH_MIN_CHARS)
+    return { text: fa ? '🔎 حداقل سه کاراکتر باید بنویسی تا جستجو کنم.' : '🔎 Type at least 3 characters to search.',
+      reply_markup: { inline_keyboard: [[cb(fa ? '🔎 جستجوی دوباره' : '🔎 Search again', 'shop:search', 'primary')], navRow(lang, 'shop')] } };
   if (!products.length) return { text: fa ? `🔎 برای «${query}» محصولی پیدا نشد.` : `🔎 No products found for "${query}".`,
     reply_markup: { inline_keyboard: [[cb(fa ? '🔎 جستجوی دوباره' : '🔎 Search again', 'shop:search', 'primary')], navRow(lang, 'shop')] } };
-  const v = await shopProductListView(fa ? `🔎 نتایج جستجو برای «${query}» (${products.length})` : `🔎 Results for "${query}" (${products.length})`, products, lang, 'shop');
+  const pg = paginate(products, page, SEARCH_PAGE_SIZE);
+  const title = fa ? `🔎 نتایج جستجو برای «${query}» (${products.length})${pg.totalPages > 1 ? ` · صفحه ${pg.page + 1} از ${pg.totalPages}` : ''}`
+    : `🔎 Results for "${query}" (${products.length})${pg.totalPages > 1 ? ` · page ${pg.page + 1} of ${pg.totalPages}` : ''}`;
+  const v = await shopProductListView(title, pg.items, lang, 'shop');
+  if (pg.totalPages > 1) {
+    const prev = cb(fa ? '⬅️ قبلی' : '⬅️ Prev', `search:page:${pg.page - 1}`, 'primary');
+    const next = cb(fa ? 'بعدی ➡️' : 'Next ➡️', `search:page:${pg.page + 1}`, 'primary');
+    // Above Back/Home: first page a full-width Next; middle pages Prev
+    // left / Next right; last page only Prev.
+    const row = pg.hasPrev && pg.hasNext ? [prev, next] : pg.hasNext ? [next] : [prev];
+    const rows = v.reply_markup.inline_keyboard;
+    rows.splice(rows.length - 1, 0, row);
+  }
   return v;
 }
 export async function popularView(products, lang = 'fa') {
