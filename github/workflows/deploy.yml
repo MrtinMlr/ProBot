@@ -1,0 +1,24 @@
+name: Deploy ProBot
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Inject admin chat id from secret
+        env:
+          ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
+        run: |
+          test -n "$ADMIN_CHAT_ID"
+          sed -i -E "s/export const ADMIN_CHAT_ID = [0-9]+;/export const ADMIN_CHAT_ID = ${ADMIN_CHAT_ID};/" tgcloud/lib/config.js
+          grep -q "ADMIN_CHAT_ID = ${ADMIN_CHAT_ID};" tgcloud/lib/config.js
+      - run: npx tgcloud push
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
