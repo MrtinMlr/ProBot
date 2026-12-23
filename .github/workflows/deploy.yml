@@ -47,24 +47,54 @@ jobs:
         env:
           ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+          CARDGOZAR_API_KEY: ${{ secrets.CARDGOZAR_API_KEY }}
         shell: bash
         run: |
           if [[ ! "$ADMIN_CHAT_ID" =~ ^[0-9]+$ ]]; then
             echo "::error::ADMIN_CHAT_ID must be configured as a numeric GitHub Actions secret."
             exit 1
           fi
-          if [[ -z "$TGCLOUD_TOKEN" ]]; then
-            echo "::error::TGCLOUD_TOKEN is missing from GitHub Actions secrets."
+          if [[ ! "$TGCLOUD_TOKEN" =~ ^app[0-9]+:.+ ]]; then
+            echo "::error::TGCLOUD_TOKEN must be the Telegram Serverless token in app<id>:<secret> format (not the bot token)."
             exit 1
           fi
-      - name: Inject admin chat id
-        env:
-          ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
+          if [[ -z "$CARDGOZAR_API_KEY" ]]; then
+            echo "::error::CARDGOZAR_API_KEY is missing from GitHub Actions secrets. Refusing to deploy, because it would overwrite the live card-to-card key with an empty one."
+            exit 1
+          fi
+      - name: Check banner images are in the repo
         shell: bash
         run: |
-          sed -i -E "s/export const ADMIN_CHAT_ID = [0-9]+;/export const ADMIN_CHAT_ID = ${ADMIN_CHAT_ID};/" tgcloud/lib/config.js
-          grep -q "ADMIN_CHAT_ID = ${ADMIN_CHAT_ID};" tgcloud/lib/config.js
-      - name: Deploy
-        run: npx tgcloud push
+          # The banner images live in dist/ next to the Mini App. They are
+          # binary files, so they must be uploaded to the repo once (GitHub
+          # web upload into dist/). Without them a repo deploy would replace
+          # the live static site and the banners would disappear, so stop.
+          missing=0
+          for f in menu-banner.jpg support-banner.jpg topup-banner.jpg \
+                   profile-banner.jpg catalog-banner.jpg orders-banner.png; do
+            if [[ ! -s "dist/$f" ]]; then
+              echo "::error::dist/$f is missing from the repo. Upload the banner images into dist/ before using Actions deploy."
+              missing=1
+            fi
+          done
+          exit $missing
+      - name: Inject admin chat id and CardGozar key
         env:
-          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+          ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
+          CARDGOZAR_API_KEY: ${{ secrets.CARDGOZAR_API_KEY }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+          p = pathlib.Path('tgcloud/lib/config.js')
+          s = p.read_text()
+          s, n1 = re.subn(r'export const ADMIN_CHAT_ID = [0-9]+;',
+                          f"export const ADMIN_CHAT_ID = {os.environ['ADMIN_CHAT_ID']};", s)
+          s, n2 = re.subn(r"export const CARDGOZAR_API_KEY = '[^']*';",
+                          "export const CARDGOZAR_API_KEY = '" + os.environ['CARDGOZAR_API_KEY'] + "';", s)
+          if n1 != 1 or n2 != 1:
+              sys.exit('config.js injection failed: expected exactly one ADMIN_CHAT_ID and one CARDGOZAR_API_KEY line')
+          p.write_text(s)
+          print('Injected ADMIN_CHAT_ID and CARDGOZAR_API_KEY into the deploy copy of config.js')
+          PY
+      - name: Sync snapshot from Telegram Serverless
