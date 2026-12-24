@@ -9,7 +9,6 @@ import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, co
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
-import { listConfigPlans, listConfigServers, createConfigOrder, listConfigOrders, getConfigOrder, confirmConfigPayment, rejectConfigOrder, fulfillConfigOrder, listConfigServices, getConfigSecret, saveConfigPlan, disableConfigPlan, saveConfigServer, revokeConfigService, restoreConfigService, renewConfigService } from '../lib/config_store.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
 import { listJournal, listNotificationQueue, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
 import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listUserGiftCards, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
@@ -51,7 +50,6 @@ async function profile(user) {
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets: await listUserTickets(user.id).catch(()=>[]),
     joinedAt: joined, referrals: refs, referralStats: refStats, referralList: await listReferrals(user.id).catch(() => []), referralEvents: await listReferralEvents(user.id).catch(() => []), referralCodes: await listReferralCodes(user.id).catch(() => []),
     loyalty: loyaltyFor(spent), support: SUPPORT_USERNAME,
-    configServices: await listConfigServices(user.id).catch(() => []), configOrders: (await listConfigOrders({ userId: user.id }).catch(() => [])).map(o => ({ ...o, configSecret: undefined })),
     vip: await vipStatus(user.id, spent).catch(() => null), spin: await spinStatus(user.id).catch(() => null), myGiftCards: await listUserGiftCards(user.id).catch(() => []),
   };
 }
@@ -85,7 +83,7 @@ export default async function (input, ctx) {
   registerKnownUser(user);
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear','config:order','config:renew','config:get'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
@@ -102,7 +100,7 @@ export default async function (input, ctx) {
       const [prof, cart, sold] = await Promise.all([profile(user), cartState(user, rate), soldCounts()]);
       return {
         ok: true, maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags(),
-        categories: SHOP_CATEGORIES, groups: SHOP_GROUPS, subcategories: aiHubSubcategories(), telegramSubcategories: TELEGRAM_SUBCATEGORIES, configPlans: await listConfigPlans(), configServers: await listConfigServers(),
+        categories: SHOP_CATEGORIES, groups: SHOP_GROUPS, subcategories: aiHubSubcategories(), telegramSubcategories: TELEGRAM_SUBCATEGORIES,
         popular: popularProducts().map((p) => pub(p, rate, sold, prof.favorites)),
         profile: prof, cart, topupPresets: TOPUP_PRESETS,
         systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }),
@@ -110,7 +108,6 @@ export default async function (input, ctx) {
     }
     case 'catalog': {
       const q = String(input.query ?? '').trim().slice(0, 80);
-      if (input.category === 'configs') return { ok: true, configPlans: await listConfigPlans(), configServers: await listConfigServers() };
       let list;
       if (q) list = searchProducts(q, 60);
       else if (input.category === 'popular') list = popularProducts();
@@ -132,33 +129,7 @@ export default async function (input, ctx) {
       const withRatings = await Promise.all(pg.items.map(async (p) => ({ ...p, _rating: await productReviews(p.id).catch(() => null) })));
       return { ok: true, usdToman: rate, products: withRatings.map((p) => pub(p, rate, sold, favorites)), page: pg.page, totalPages: pg.totalPages, total: pg.total };
     }
-    case 'config:plans':
-      return { ok: true, plans: await listConfigPlans(), servers: await listConfigServers() };
-    case 'config:order': {
-      const order = await createConfigOrder(user, String(input.planId ?? ''), String(input.idempotencyKey ?? '').slice(0, 80) || null, { variantId: String(input.variantId ?? 'default') });
-      if (!order) throw new EndpointError('پلن کانفیگ پیدا نشد یا ظرفیت آن تکمیل شده است.');
-      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🛡 سفارش کانفیگ جدید\n🧾 ${order.id}\n👤 ${order.username ? '@'+order.username : order.userId}\n💵 ${order.amount}` }); } catch {}
-      return { ok: true, order: { ...order, configSecret: undefined }, support: SUPPORT_USERNAME, profile: await profile(user) };
-    }
-    case 'config:services':
-      return { ok: true, services: (await listConfigServices(user.id)).map(s => ({ ...s, configSecret: undefined })) };
-    case 'config:get': {
-      const secret = await getConfigSecret(String(input.serviceId ?? ''), user.id);
-      if (!secret) throw new EndpointError('سرویس پیدا نشد یا دسترسی نداری.');
-      return { ok: true, config: secret };
-    }
-    case 'config:order:details': {
-      const order = await getConfigOrder(String(input.orderId ?? ''), user.id);
-      if (!order) throw new EndpointError('سفارش پیدا نشد.');
-      return { ok: true, order };
-    }
-    case 'config:renew': {
-      const order = await renewConfigService(user, String(input.serviceId ?? ''), String(input.planId ?? '') || null, String(input.idempotencyKey ?? '').slice(0, 80) || null);
-      if (!order) throw new EndpointError('این سرویس قابل تمدید نیست یا پلن انتخابی موجود نیست.');
-      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🔁 تمدید کانفیگ جدید\n🧾 ${order.id}\n👤 ${order.userId}\n🔗 سرویس قبلی: ${order.linkedServiceId}` }); } catch {}
-      return { ok: true, order, support: SUPPORT_USERNAME, profile: await profile(user) };
-    }
-        case 'rates': {
+    case 'rates': {
       const cat = RATE_CATEGORIES.includes(input.category) ? input.category : 'currency';
       const view = await rateCategoryView(cat, 'fa', !!input.force);
       return { ok: true, category: cat, text: view.text };
@@ -390,17 +361,7 @@ export default async function (input, ctx) {
     case 'profile':
       return { ok: true, profile: await profile(user), cart: await cartState(user, rate) };
 
-    case 'admin:vpn:plans': return { ok: true, plans: await listConfigPlans({ includeInactive: true }), servers: await listConfigServers({ includeInactive: true }) };
-    case 'admin:vpn:plan:save': { const plan = await saveConfigPlan(input.plan ?? input, user.id); if (!plan) throw new EndpointError('اطلاعات پلن معتبر نیست.'); return { ok: true, plan }; }
-    case 'admin:vpn:plan:disable': { const plan = await disableConfigPlan(String(input.planId ?? '')); if (!plan) throw new EndpointError('پلن پیدا نشد.'); return { ok: true, plan }; }
-    case 'admin:vpn:server:save': { const server = await saveConfigServer(input.server ?? input); if (!server) throw new EndpointError('اطلاعات سرور معتبر نیست.'); return { ok: true, server }; }
-    case 'admin:vpn:service:revoke': { const service = await revokeConfigService(String(input.serviceId ?? ''), user.id); if (!service) throw new EndpointError('سرویس پیدا نشد یا قبلاً غیرفعال شده است.'); return { ok: true, service }; }
-    case 'admin:vpn:service:restore': { const service = await restoreConfigService(String(input.serviceId ?? '')); if (!service) throw new EndpointError('بازیابی سرویس ممکن نیست.'); return { ok: true, service }; }
-    case 'admin:vpn:orders': return { ok: true, orders: (await listConfigOrders()).map(o => ({ ...o, configSecret: undefined })) };
-    case 'admin:vpn:payment:confirm': { const order = await confirmConfigPayment(String(input.orderId ?? ''), user.id); if (!order) throw new EndpointError('سفارش در وضعیت قابل تأیید نیست.'); return { ok: true, order }; }
-    case 'admin:vpn:order:reject': { const order = await rejectConfigOrder(String(input.orderId ?? ''), user.id); if (!order) throw new EndpointError('رد سفارش ممکن نیست.'); return { ok: true, order }; }
-    case 'admin:vpn:order:fulfill': { const result = await fulfillConfigOrder(String(input.orderId ?? ''), input.config, user.id); if (result.error) throw new EndpointError(result.error === 'INVALID_CONFIG' ? 'لینک کانفیگ معتبر نیست.' : 'وضعیت سفارش برای تحویل مناسب نیست.'); return { ok: true, order: result.order, service: result.service }; }
-        // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
+    // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
       const [users, orders, journalRows, queue] = await Promise.all([listKnownUsers(), listAllOrders(2000), listJournal(50), listNotificationQueue(50)]);
       const paid = orders.filter((o) => o.status === 'paid');
@@ -413,7 +374,7 @@ export default async function (input, ctx) {
           revenueToman: paid.reduce((s, o) => s + (o.priceToman || 0), 0),
           revenueUsd: Math.round(paid.reduce((s, o) => s + (o.priceUsd || 0), 0) * 100) / 100,
         },
-        orders: orders.slice(0, 100).map(orderPub), configOrders: (await listConfigOrders()).slice(0, 100), configPlans: await listConfigPlans({ includeInactive: true }), configServers: await listConfigServers({ includeInactive: true }), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
+        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
       };
     }
     case 'admin:activate':
