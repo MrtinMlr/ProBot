@@ -31,6 +31,10 @@ const codeSuffix = () => randomId('X').replace(/[^A-Z0-9]/gi, '').slice(-8).toUp
 const catalogBtn = { inline_keyboard: [[{ text: '🛍 مشاهده کاتالوگ', callback_data: 'shop', style: 'success' }]] };
 
 async function lastPromoAt(uid) { return Number(await get(`marketing:last:${uid}`, 0)) || 0; }
+// Marketing opt-out (/stop): transactional messages are unaffected.
+export const isMarketingOptedOut = async (uid) => !!(await get(`marketing:optout:${uid}`, null));
+export const setMarketingOptOut = (uid, out) => set(`marketing:optout:${uid}`, out ? 1 : null);
+const stableSuffix = (seed) => { let h = 2166136261; for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h.toString(36).toUpperCase().padStart(7, '0').slice(-7); };
 async function markPromo(uid, now) { await set(`marketing:last:${uid}`, now); }
 
 // Seed interest timestamps for cart/favorites/recent items that predate
@@ -49,7 +53,7 @@ export async function runAbandonedNudges(now = Date.now()) {
   for (const u of users) {
     const uid = u.id;
     if (!uid || uid === ADMIN_CHAT_ID) continue;
-    if (await isBlacklisted(uid)) continue;
+    if (await isBlacklisted(uid) || await isMarketingOptedOut(uid)) continue;
     const before = Object.keys(await getInterests(uid)).length;
     await seedInterests(uid, now);
     if (Object.keys(await getInterests(uid)).length > before) seeded++;
@@ -80,6 +84,7 @@ export async function runAbandonedNudges(now = Date.now()) {
       `🏷️ ${code}`,
       '',
       'موقع خرید توی پیش‌فاکتور «ثبت کد تخفیف» رو بزن و کد رو وارد کن. کد فقط برای خودته، یک‌بارمصرفه و ۳ روز اعتبار داره.',
+      '', 'برای لغو پیام‌های تبلیغاتی /stop رو بفرست.',
     ].join('\n');
     const markup = { inline_keyboard: [
       [{ text: `🧩 ${product.nameFa}`, callback_data: `shop:product:${productId}`, style: 'success' }],
@@ -95,27 +100,39 @@ export async function runAbandonedNudges(now = Date.now()) {
 }
 
 export async function runPromoBroadcast(now = Date.now()) {
-  const state = await get('marketing:broadcast', null);
-  if (!state?.lastAt) {
+  let state = await get('marketing:broadcast', null);
+  if (!state?.lastAt && !state?.pending?.length) {
     // First run after deploy only starts the clock: first promo goes out
     // one interval later, not as a surprise blast on deploy day.
     await set('marketing:broadcast', { lastAt: now });
-    return { sent: 0, started: true };
+    return { sent: 0, started: true, pending: 0 };
   }
-  if (now - state.lastAt < BROADCAST_INTERVAL_MS) return { sent: 0, dueInMs: BROADCAST_INTERVAL_MS - (now - state.lastAt) };
-  const users = await listKnownUsers();
+  // A campaign with pending recipients always continues (queue-full or
+  // enqueue failures must not lose people); the 3-day clock (lastAt) only
+  // advances when every recipient has been enqueued.
+  if (!state.pending?.length) {
+    if (now - state.lastAt < BROADCAST_INTERVAL_MS) return { sent: 0, pending: 0, dueInMs: BROADCAST_INTERVAL_MS - (now - state.lastAt) };
+    const users = await listKnownUsers();
+    const pending = [];
+    for (const u of users) {
+      if (!u.id || u.id === ADMIN_CHAT_ID) continue;
+      if (await isBlacklisted(u.id) || await isMarketingOptedOut(u.id)) continue;
+      if (now - await lastPromoAt(u.id) < MARKETING_MIN_GAP_MS) continue;
+      pending.push(u.id);
+    }
+    state = { lastAt: state.lastAt, campaignId: `c${Math.floor(now / DAY)}-${stableSuffix(now)}`, pending, sent: 0 };
+    if (!await set('marketing:broadcast', state)) return { sent: 0, pending: pending.length, error: true };
+  }
   let sent = 0;
-  for (const u of users) {
-    const uid = u.id;
-    if (!uid || uid === ADMIN_CHAT_ID) continue;
-    if (await isBlacklisted(uid)) continue;
-    if (now - await lastPromoAt(uid) < MARKETING_MIN_GAP_MS) continue;
-    const code = `PROMO-${codeSuffix()}`;
+  const remaining = [];
+  for (const uid of state.pending) {
+    if (await isBlacklisted(uid) || await isMarketingOptedOut(uid)) continue; // dropped, not pending
+    const code = `PROMO-${stableSuffix(state.campaignId + ':' + uid)}`;
     const entry = await createPersonalDiscountCode({
       code, percent: BROADCAST_DISCOUNT_PERCENT, ownerId: uid,
-      expiresAt: now + 3 * DAY, source: { type: 'broadcast' },
+      expiresAt: now + 3 * DAY, source: { type: 'broadcast', campaignId: state.campaignId },
     });
-    if (!entry) continue;
+    if (!entry) { remaining.push(uid); continue; }
     const text = [
       '🎁 روی محصولات پروبات تخفیف گذاشتیم!',
       '',
@@ -123,20 +140,38 @@ export async function runPromoBroadcast(now = Date.now()) {
       `🏷️ ${code}`,
       '',
       'اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی با فعال‌سازی روی اکانت خودت و بدون نیاز به رمز عبور. موقع خرید توی پیش‌فاکتور «ثبت کد تخفیف» رو بزن و کد رو وارد کن؛ کد فقط برای خودته، یک‌بارمصرفه و ۳ روز اعتبار داره.',
+      '',
+      'برای لغو پیام‌های تبلیغاتی /stop رو بفرست.',
     ].join('\n');
-    const q = await enqueueNotification(uid, text, `promo-broadcast:${uid}:${Math.floor(now / DAY)}`, catalogBtn);
-    if (!q.ok) continue;
+    const q = await enqueueNotification(uid, text, `promo-broadcast:${state.campaignId}:${uid}`, catalogBtn);
+    if (!q.ok) { remaining.push(uid); continue; }
     await markPromo(uid, now);
     sent++;
   }
-  await set('marketing:broadcast', { lastAt: now, sent });
-  return { sent, users: users.length };
+  const done = remaining.length === 0;
+  await set('marketing:broadcast', done
+    ? { lastAt: now, sent: (state.sent ?? 0) + sent, campaignId: state.campaignId, pending: [] }
+    : { ...state, pending: remaining, sent: (state.sent ?? 0) + sent });
+  return { sent, pending: remaining.length, campaignId: state.campaignId };
 }
 
 export async function runMarketing(api, now = Date.now()) {
   if (await maintenanceOn()) return { skipped: 'maintenance' };
   const abandoned = await runAbandonedNudges(now);
-  const broadcast = await runPromoBroadcast(now);
-  const queue = api ? await processNotificationQueue(api, 50) : null;
+  let broadcast = null, queue = null;
+  // Drain the queue in batches and keep feeding a pending campaign into
+  // the freed space, so >1000 recipients are not stranded until tomorrow.
+  for (let round = 0; round < 12; round++) {
+    broadcast = await runPromoBroadcast(now);
+    if (!api) break;
+    let sent = 0, failed = 0, pending = 0;
+    for (let batch = 0; batch < 20; batch++) {
+      const r = await processNotificationQueue(api, 50);
+      sent += r.sent ?? 0; failed += r.failed ?? 0; pending = r.pending ?? 0;
+      if (!r.sent && !r.failed) break;
+    }
+    queue = { sent, failed, pending };
+    if (!broadcast.pending) break;
+  }
   return { abandoned, broadcast, queue };
 }

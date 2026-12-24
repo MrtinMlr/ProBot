@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { __test } from './sdk-stub.mjs';
+import { __test, kv } from './sdk-stub.mjs';
 import { rateCategoryView, fetchJsonWithRetry } from '../tgcloud/lib/rates.js';
 import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
 import {
@@ -25,9 +25,9 @@ import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
 import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, discountedToman, finalPriceUsd, roundToman } from '../tgcloud/lib/shop.js';
 import { getLang, setLang } from '../tgcloud/lib/user.js';
-import { createGiftCardFromWallet, listUserGiftCards } from '../tgcloud/lib/features.js';
+import { createGiftCardFromWallet, listUserGiftCards, recoverPendingGiftCards } from '../tgcloud/lib/features.js';
 import { recordInterest, registerKnownUser } from '../tgcloud/lib/extras.js';
-import { runAbandonedNudges, runPromoBroadcast } from '../tgcloud/lib/marketing.js';
+import { runAbandonedNudges, runPromoBroadcast, setMarketingOptOut, isMarketingOptedOut } from '../tgcloud/lib/marketing.js';
 import { infoView } from '../tgcloud/lib/menu.js';
 import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep, listNotificationQueue } from '../tgcloud/lib/reliability.js';
 
@@ -762,7 +762,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   assert.deepEqual(invalid.payload.reply_markup.inline_keyboard.at(-1), navRow('fa', 'shop:tgsub:tg-stars'));
 });
 
-await test('recently viewed: max 3 green full-width in catalog above cart/favorites', async () => {
+await test('recently viewed: max 2 green full-width in catalog above cart/favorites', async () => {
   const uid = 777;
   assert.deepEqual(await getRecentViewed(uid), []);
   await recordRecentView(uid, 'claude-pro');
@@ -770,19 +770,19 @@ await test('recently viewed: max 3 green full-width in catalog above cart/favori
   await recordRecentView(uid, 'chatgpt-plus');
   await recordRecentView(uid, 'spotify-individual');
   await recordRecentView(uid, 'claude-pro'); // re-view moves to front, deduped
-  assert.deepEqual(await getRecentViewed(uid), ['claude-pro','spotify-individual','chatgpt-plus']);
+  assert.deepEqual(await getRecentViewed(uid), ['claude-pro','spotify-individual']);
   await recordRecentView(uid, 'netflix-standard');
-  assert.deepEqual(await getRecentViewed(uid), ['netflix-standard','claude-pro','spotify-individual'], 'capped at 3');
+  assert.deepEqual(await getRecentViewed(uid), ['netflix-standard','claude-pro'], 'capped at 2');
   const recent = (await getRecentViewed(uid)).map(id=>shopProduct(id)).filter(Boolean);
   const rows = shopView('fa', recent).reply_markup.inline_keyboard;
   const idx = (data) => rows.findIndex(r=>r.some(b=>b.callback_data===data));
   const ent = idx('shop:group:entertainment'), cart = idx('cart');
   assert.ok(ent >= 0 && cart > ent);
   const recentRows = rows.slice(ent+1, cart);
-  assert.equal(recentRows.length, 3, 'three recent rows between entertainment and cart/favorites');
+  assert.equal(recentRows.length, 2, 'two recent rows between entertainment and cart/favorites');
   for (const r of recentRows) { assert.equal(r.length, 1, 'full width'); assert.equal(r[0].style, 'success', 'green'); }
   assert.deepEqual(recentRows.map(r=>r[0].callback_data),
-    ['shop:product:netflix-standard','shop:product:claude-pro','shop:product:spotify-individual']);
+    ['shop:product:netflix-standard','shop:product:claude-pro']);
   // handler records a view on product tap
   await callbackHandler({ id:'cbR', data:'shop:product:duolingo-super', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
   assert.equal((await getRecentViewed(uid))[0], 'duolingo-super');
@@ -1273,6 +1273,35 @@ await test('marketing: abandoned interest 10% after a day, promo broadcast every
   assert.equal((await validateDiscountForUser(promo.text.match(/PROMO-[A-Z0-9]+/)[0], 1605)).percent, 5);
 });
 
+await test('audit: AI right in catalog, marketing opt-out + pending campaign, gift dedupe + recovery', async () => {
+  const rows = shopView('fa').reply_markup.inline_keyboard;
+  const groupRow = rows.find((r) => r.some((b) => b.callback_data === 'shop:group:ai'));
+  assert.equal(groupRow.at(-1).callback_data, 'shop:group:ai', 'AI is second in row = right side in RTL');
+  // opt-out user receives no promo; campaign pending survives queue failure
+  await registerKnownUser({ id: 1701, username: 'optout' });
+  await setMarketingOptOut(1701, true);
+  assert.equal(await isMarketingOptedOut(1701), true);
+  const now = Date.now() + 10 * 86400000;
+  const r = await runPromoBroadcast(now);
+  const q = await listNotificationQueue(200);
+  assert.ok(!q.some((x) => x.chatId === 1701 && /PROMO-/.test(x.text)), 'opted-out user gets no promo');
+  assert.equal(r.pending, 0, 'campaign completes, clock advances only then');
+  // gift double-tap: concurrent same-amount creates exactly one card/debit
+  await creditWallet(1702, 500000, 'seed-1702');
+  const [a, b] = await Promise.all([createGiftCardFromWallet(1702, 200000), createGiftCardFromWallet(1702, 200000)]);
+  assert.equal([a, b].filter((x) => x.ok).length, 1, 'one card from double-tap');
+  assert.equal(await getBalance(1702), 300000, 'one debit only');
+  // recovery: pending card with a debit in ledger activates; without, cancels
+  await debitWallet(1702, 100000, 'gift-create:stuckpaid');
+  await kv.set('gift:stuckpaid', { amountToman: 100000, createdBy: 1702, source: 'user_wallet', status: 'pending_funding', createdAt: Date.now() - 3600000, expiresAt: Date.now() + 86400000 });
+  await kv.set('gift:stuckfree', { amountToman: 100000, createdBy: 1702, source: 'user_wallet', status: 'pending_funding', createdAt: Date.now() - 3600000, expiresAt: Date.now() + 86400000 });
+  const idx = await listGiftCards();
+  await kv.set('admin:gift-cards', [{ id: 'stuckpaid', status: 'pending_funding' }, { id: 'stuckfree', status: 'pending_funding' }, ...idx]);
+  const rec = await recoverPendingGiftCards();
+  assert.equal(rec.activated, 1, 'paid pending card activates');
+  assert.equal(rec.cancelled, 1, 'unpaid pending card cancels');
+  assert.equal((await kv.get('gift:stuckpaid')).status, 'active');
+});
 console.log(`TESTS PASS (${passed})`);
 
 

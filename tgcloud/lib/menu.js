@@ -433,11 +433,13 @@ export function shopView(lang = 'fa', recentProducts = []) {
     [cb(fa?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(fa?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')],
   ];
   const groups = SHOP_GROUPS;
+  // RTL: the second button in a row renders on the right, so each pair is
+  // reversed to put the first group (AI) on the right (Martin).
   for (let i = 0; i < groups.length; i += 2)
-    rows.push(groups.slice(i, i + 2).map((g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary')));
-  // Last viewed (max 3): full-width green rows below the groups
-  // (entertainment is the last group), above cart/favorites.
-  for (const p of (recentProducts ?? []).slice(0, 3))
+    rows.push(groups.slice(i, i + 2).reverse().map((g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary')));
+  // Last viewed (max 2): full-width green rows below the groups, above
+  // cart/favorites.
+  for (const p of (recentProducts ?? []).slice(0, 2))
     rows.push([cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')]);
   rows.push([cb(fa?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(fa?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
   rows.push([cb(s.menuBtn, 'menu', 'success')]);

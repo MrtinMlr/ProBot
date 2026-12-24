@@ -20,6 +20,7 @@ import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupW
 import { getUsdToman } from '../lib/rates.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting } from '../lib/waiting.js';
+import { setMarketingOptOut } from '../lib/marketing.js';
 import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listGiftCards, listUserGiftCards, setGiftWaiting, getGiftWaiting, setGiftCreateWaiting, getGiftCreateWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
 
 export default async function (payload) {
@@ -532,8 +533,13 @@ export default async function (payload) {
     await addWatch(user.id, asset, target);
     return send(watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang));
   }
+  if (command === '/stop') {
+    await setMarketingOptOut(user.id, true);
+    return send({ text: lang==='fa' ? '🔕 پیام‌های تبلیغاتی خاموش شد. پیام‌های سفارش و پرداخت همچنان می‌رسن. برای روشن‌کردن دوباره /start رو بفرست.' : '🔕 Marketing messages are off. Order and payment messages still arrive. Send /start to turn them back on.' });
+  }
   if (command === '/start' || command === '/menu') {
     if (command === '/start') {
+      await setMarketingOptOut(user.id, false);
       const { referrerId, productId } = parseStartParam(text);
       await recordStart(user, referrerId);
       if (productId && shopProduct(productId)) {

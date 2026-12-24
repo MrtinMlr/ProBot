@@ -1,6 +1,6 @@
 import { kv } from 'sdk';
 import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN_ACCOUNT_AGE_MS, REFERRAL_DAILY_REWARD_CAP, GIFT_CARD_MIN_TOMAN, GIFT_CARD_MAX_TOMAN, SPIN_PRIZES, VIP_DISCOUNT_PERCENT } from './config.js';
-import { creditWallet, debitWallet, refundWallet, getBalance, randomId, tehranDayStart } from './wallet.js';
+import { creditWallet, debitWallet, refundWallet, getBalance, getWallet, randomId, tehranDayStart } from './wallet.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
 import { withLock } from './reliability.js';
@@ -324,7 +324,20 @@ export const listGiftCards = () => getArr('admin:gift-cards');
 // idempotently by card ref, then activate. Any failure after the debit
 // refunds idempotently; a crash mid-way leaves a non-redeemable card and
 // a ledger ref admin can trace, never free money.
-export async function createGiftCardFromWallet(uid, amountToman, { expiresDays = 90 } = {}) {
+export async function createGiftCardFromWallet(uid, amountToman, opts = {}) {
+  // Per-user lock + dedupe: a double-tap (same amount within 10s, or the
+  // same explicit idempotencyKey) creates ONE card and ONE debit.
+  const l = await withLock(`gift-create:${uid}`, () => createGiftCardFromWalletInner(uid, amountToman, opts), { retries: 25 });
+  return l.ok ? l.value : { ok: false, code: 'ERROR' };
+}
+async function createGiftCardFromWalletInner(uid, amountToman, { expiresDays = 90, idempotencyKey = null } = {}) {
+  const amount0 = Number(amountToman);
+  if (uid && Number.isInteger(amount0)) {
+    const prior = await get(`gift-create-dedupe:${uid}`, null);
+    const key = idempotencyKey ? `k:${idempotencyKey}` : `a:${amount0}`;
+    if (prior && prior.key === key && Date.now() - prior.at < (idempotencyKey ? 86400000 : 10000))
+      return { ok: false, code: 'DUPLICATE', duplicate: true, balance: await getBalance(uid) };
+  }
   const amount = Number(amountToman);
   if (!uid || !Number.isInteger(amount) || amount < GIFT_CARD_MIN_TOMAN || amount > GIFT_CARD_MAX_TOMAN)
     return { ok: false, code: 'INVALID_AMOUNT' };
@@ -340,6 +353,11 @@ export async function createGiftCardFromWallet(uid, amountToman, { expiresDays =
     createdAt: Date.now(), expiresAt: Date.now() + Math.max(1, Number(expiresDays) || 90) * 86400000,
     status: 'pending_funding', redeemedBy: null, redeemedAt: null };
   if (!await set(`gift:${hash}`, card)) return { ok: false, code: 'ERROR' };
+  // Index the pending card too, so recovery can find and settle it if the
+  // process dies between debit and activation.
+  const pendingIndex = await getArr('admin:gift-cards');
+  pendingIndex.unshift({ id: hash, amountToman: amount, status: 'pending_funding', createdAt: card.createdAt, expiresAt: card.expiresAt, note: `user:${uid}` });
+  await set('admin:gift-cards', pendingIndex.slice(0, 500));
   const after = await debitWallet(uid, amount, `gift-create:${hash}`);
   if (after == null) { await set(`gift:${hash}`, { ...card, status: 'cancelled' });
     return { ok: false, code: 'INSUFFICIENT', balance: await getBalance(uid) }; }
@@ -354,6 +372,7 @@ export async function createGiftCardFromWallet(uid, amountToman, { expiresDays =
   const index = await getArr('admin:gift-cards');
   index.unshift({ id: hash, amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt, note: `user:${uid}` });
   await set('admin:gift-cards', index.slice(0, 500));
+  await set(`gift-create-dedupe:${uid}`, { key: idempotencyKey ? `k:${idempotencyKey}` : `a:${amount}`, at: Date.now() });
   await auditLog('gift.create.user', uid, { amountToman: amount }).catch(() => {});
   return { ok: true, code, amountToman: amount, balance: after, expiresAt: card.expiresAt };
 }
@@ -365,6 +384,30 @@ export async function listUserGiftCards(uid) {
     out.push({ ...x, status: live?.status ?? x.status, redeemedAt: live?.redeemedAt ?? null });
   }
   return out;
+}
+// Recovery for user gift cards stuck in pending_funding (crash between
+// debit and activation, or a failed compensating refund): if the wallet
+// ledger shows the debit and no refund, activate the card (the buyer paid
+// for it); otherwise cancel it. Idempotent; safe to run daily.
+export async function recoverPendingGiftCards(now = Date.now(), minAgeMs = 60000) {
+  const index = await getArr('admin:gift-cards');
+  let activated = 0, cancelled = 0, checked = 0;
+  for (const row of index) {
+    if (row.status !== 'pending_funding') continue;
+    const card = await get(`gift:${row.id}`, null);
+    if (!card || card.status !== 'pending_funding' || now - (card.createdAt ?? 0) < minAgeMs) continue;
+    checked++;
+    const w = card.createdBy ? await getWallet(card.createdBy) : { error: true, ledger: [] };
+    const debited = !w.error && (w.ledger ?? []).some((x) => x.type === 'purchase' && x.ref === `gift-create:${row.id}`);
+    const refunded = !w.error && (w.ledger ?? []).some((x) => x.ref === `gift-create-refund:${row.id}`);
+    const next = debited && !refunded ? 'active' : 'cancelled';
+    if (await set(`gift:${row.id}`, { ...card, status: next, recoveredAt: now })) {
+      row.status = next;
+      if (next === 'active') activated++; else cancelled++;
+    }
+  }
+  if (checked) await set('admin:gift-cards', index);
+  return { checked, activated, cancelled };
 }
 export const setGiftCreateWaiting = (uid) => set(`gift-create-wait:${uid}`, 1);
 export const getGiftCreateWaiting = (uid) => get(`gift-create-wait:${uid}`);
