@@ -63,10 +63,11 @@ export const shopCategory = (id) => SHOP_CATEGORIES.find((c) => c.id === id) ?? 
 // API keys live inside the AI group as its first full-width green button.
 export const SHOP_GROUPS = [
   { id: 'ai', icon: '🤖', name: 'AI', nameFa: 'هوش مصنوعی', brands: ['chatgpt','claude','gemini','grok','perplexity','cursor','lovable','antigravity','huggingface','muse','midjourney','kling','suno','elevenlabs','veo'] },
-  { id: 'social', icon: '🌐', name: 'Social', nameFa: 'شبکه اجتماعی', brands: ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch'] },
+  // Entertainment brands live at the end of Social (Martin, 2026-12-24);
+  // there is no separate Entertainment group.
+  { id: 'social', icon: '🌐', name: 'Social', nameFa: 'شبکه اجتماعی', brands: ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch','spotify','netflix','applemusic','youtubemusic','soundcloud'] },
   { id: 'tools', icon: '🛠️', name: 'Tools', nameFa: 'ابزارها', brands: ['notion','canva','duolingo','capcut','grammarly','tradingview','figma','inshot','adobe','microsoft365','googleone'] },
   { id: 'virtualnumbers', icon: '📱', name: 'Virtual Numbers', nameFa: 'شماره مجازی', brands: ['vn-usa','vn-germany','vn-turkey','vn-italy','vn-uk','vn-france','vn-netherlands','vn-uae','vn-canada','vn-spain'] },
-  { id: 'entertainment', icon: '🎬', name: 'Entertainment', nameFa: 'سرگرمی', brands: ['spotify','netflix','applemusic','youtubemusic','soundcloud'] },
 ];
 export const shopGroup = (id) => SHOP_GROUPS.find((g) => g.id === id) ?? null;
 export const groupOfBrand = (brandId) => SHOP_GROUPS.find((g) => g.brands.includes(brandId)) ?? null;

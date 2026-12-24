@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { __test, kv } from './sdk-stub.mjs';
 import { rateCategoryView, fetchJsonWithRetry, getTonUsd, getPricingRates } from '../tgcloud/lib/rates.js';
-import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
+import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, shopGroup, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
 import {
   getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
   claimChargeId, getBalance,
@@ -636,17 +636,18 @@ await test('UI: favorites replaces compare, no shop refresh, back/home nav every
 
 
 await test('catalog groups: API inside AI first green, groups -> brands -> plans, no orphan brand', async () => {
-  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers','entertainment']);
+  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers']);
   const shopBtns = shopView('fa').reply_markup.inline_keyboard.flat();
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:aihub'), 'API keys not on catalog top anymore');
-  for (const g of ['ai','social','tools','virtualnumbers','entertainment'])
+  for (const g of ['ai','social','tools','virtualnumbers'])
     assert.ok(shopBtns.some(b=>b.callback_data===`shop:group:${g}`), g);
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:chatgpt'), 'brands not flat in catalog');
   assert.deepEqual(brandsInGroup('ai').map(c=>c.id).slice(0,4), ['chatgpt','claude','gemini','grok']);
   for (const b of ['lovable','antigravity','huggingface','muse']) assert.ok(brandsInGroup('ai').some(c=>c.id===b), b);
-  assert.deepEqual(brandsInGroup('social').map(c=>c.id), ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch']);
+  assert.deepEqual(brandsInGroup('social').map(c=>c.id), ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch','spotify','netflix','applemusic','youtubemusic','soundcloud'], 'entertainment brands at end of social');
   assert.deepEqual(brandsInGroup('tools').map(c=>c.id), ['notion','canva','duolingo','capcut','grammarly','tradingview','figma','inshot','adobe','microsoft365','googleone']);
-  assert.deepEqual(brandsInGroup('entertainment').map(c=>c.id), ['spotify','netflix','applemusic','youtubemusic','soundcloud']);
+  assert.equal(shopGroup('entertainment'), null, 'no separate entertainment group');
+  assert.ok(!shopBtns.some(b=>b.callback_data==='shop:group:entertainment'));
   const grouped = new Set(SHOP_GROUPS.flatMap(g=>g.brands));
   for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category) || p.category==='aihub', `orphan ${p.id}`);
   assert.ok(groupProducts('ai').some(p=>p.id==='claude-pro'));
@@ -776,10 +777,10 @@ await test('recently viewed: max 2 green full-width in catalog above cart/favori
   const recent = (await getRecentViewed(uid)).map(id=>shopProduct(id)).filter(Boolean);
   const rows = shopView('fa', recent).reply_markup.inline_keyboard;
   const idx = (data) => rows.findIndex(r=>r.some(b=>b.callback_data===data));
-  const ent = idx('shop:group:entertainment'), cart = idx('cart');
+  const ent = idx('shop:group:virtualnumbers'), cart = idx('cart');
   assert.ok(ent >= 0 && cart > ent);
   const recentRows = rows.slice(ent+1, cart);
-  assert.equal(recentRows.length, 2, 'two recent rows between entertainment and cart/favorites');
+  assert.equal(recentRows.length, 2, 'two recent rows between last group and cart/favorites');
   for (const r of recentRows) { assert.equal(r.length, 1, 'full width'); assert.equal(r[0].style, 'success', 'green'); }
   assert.deepEqual(recentRows.map(r=>r[0].callback_data),
     ['shop:product:netflix-standard','shop:product:claude-pro']);
