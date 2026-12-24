@@ -520,7 +520,7 @@ async function buy(id,method){ await guard(async()=>{
   let targetUsername=null;
   if(p?.category==='telegram'){targetUsername=(document.getElementById('targetUsername')?.value||'').trim().replace(/^@/,'');
     if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(targetUsername))return toast('آیدی اکانت مقصد معتبر نیست.');
-    if(!confirm(`فعال‌سازی برای اکانت @${targetUsername} انجام می‌شه. آیدی رو دقیق بررسی کردی؟`))return;}
+}
   const r=await call('order:create',{productId:id,method,targetUsername});
   closeSheet();
   if(r.invoiceLink){ tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'پرداخت موفق ✅':'وضعیت پرداخت: '+st); refresh(); }); }

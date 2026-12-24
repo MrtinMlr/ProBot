@@ -554,14 +554,6 @@ export function telegramTargetPromptView(p,lang='fa',method=null,ownUsername=nul
  reply_markup:{inline_keyboard:[
   ...(method?[[cb(fa?`✅ برای همین اکانت فعال کن${own?` (@${own})`:''}`:`✅ Activate for this account${own?` (@${own})`:''}`,`shop:tgself:${method}:${p.id}`,'success')]]:[]),
   navRow(lang,`shop:order:${p.id}`)]}};}
-export function telegramTargetConfirmView(p,method,target,lang='fa'){const fa=lang==='fa';return{text:[
- fa?'✈️ تأیید اکانت مقصد':'✈️ Confirm target account','',
- `📦 ${fa?p.nameFa:p.nameEn}`,`👤 ${fa?'آیدی مقصد':'Target'}: @${target}`,'',
- fa?'⚠️ دوباره چک کن؛ بعد از پرداخت فعال‌سازی برای همین اکانت انجام می‌شه. آیدی اشتباه یا تغییر آیدی بعد از خرید ممکنه قابل برگشت نباشه.':'⚠️ Check again; after payment activation is for this account. A wrong or later-changed username may not be reversible.'].join('\n'),
- reply_markup:{inline_keyboard:[
-  [cb(fa?'✅ فعال‌سازی برای همین اکانت':'✅ Activate for this account',`shop:tgconfirm:${method}:${p.id}:${target}`,'success')],
-  [cb(fa?'✏️ اصلاح آیدی':"✏️ Edit username",`shop:pay:${method}:${p.id}`,'primary')],
-  navRow(lang,`shop:order:${p.id}`)]}};}
 export function paymentSuccessView(order,lang='fa'){const fa=lang==='fa';return{text:[
  fa?'✅ پرداخت با موفقیت انجام شد!':'✅ Payment successful!','',
  `🧾 ${fa?'شماره سفارش':'Order ID'}: ${order.id}`,

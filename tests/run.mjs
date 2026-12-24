@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, telegramTargetConfirmView, paymentSuccessView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -1515,9 +1515,15 @@ await test('telegram target username before payment + success support links + ne
   assert.equal(selfPrompt.reply_markup.inline_keyboard[0][0].callback_data,'shop:tgself:card:tg-stars-50');
   const fs2=await import('node:fs');
   assert.match(fs2.readFileSync(new URL('../dist/index.html',import.meta.url),'utf8'),/useOwnUsername/);
-  const confirm=telegramTargetConfirmView(prod,'card','target_user','fa');
-  assert.match(confirm.text,/@target_user/); assert.match(confirm.text,/قابل برگشت نباشه/);
-  assert.equal(confirm.reply_markup.inline_keyboard[0][0].text,'✅ فعال‌سازی برای همین اکانت');
+  // No second ID confirmation anywhere: own-account button and manual
+  // username both go straight to payment; Mini App has no confirm().
+  const cbSrc=fs2.readFileSync(new URL('../tgcloud/handlers/callback_query.js',import.meta.url),'utf8');
+  const msgSrc=fs2.readFileSync(new URL('../tgcloud/handlers/message.js',import.meta.url),'utf8');
+  const menuSrc=fs2.readFileSync(new URL('../tgcloud/lib/menu.js',import.meta.url),'utf8');
+  assert.ok(!menuSrc.includes('telegramTargetConfirmView'));
+  assert.ok(!msgSrc.includes('telegramTargetConfirmView'));
+  assert.ok(cbSrc.includes('pay && tgSelf'));
+  assert.ok(!fs2.readFileSync(new URL('../dist/index.html',import.meta.url),'utf8').includes('confirm(`فعال‌سازی'));
   const order=await createOrder({id:3001,username:'buyer'},prod,{usdToman:290000,tonUsd:0.73,tonToman:211700},{paymentMethod:'card',targetUsername:'@target_user'});
   assert.equal(order.targetUsername,'target_user');
   const success=paymentSuccessView({...order,status:'paid'},'fa');

@@ -4,12 +4,12 @@ import {
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, telegramTargetConfirmView, paymentSuccessView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct } from '../lib/shop.js';
+import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
@@ -490,24 +490,20 @@ export default async function (payload) {
     return;
   }
   const tgSelf=/^shop:tgself:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
-  if(tgSelf && isProductAvailable(shopProduct(tgSelf[2])) && isTelegramProduct(shopProduct(tgSelf[2]))){
-    if(user.id!==ADMIN_CHAT_ID && !await featureOn('shop')){
-      try{await editMessageText({chat_id:chatId,message_id:messageId,text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});}catch{} return;
-    }
-    const own=normalizeTelegramUsername(user.username);
-    if(!own){
-      const prompt=telegramTargetPromptView(shopProduct(tgSelf[2]),lang,tgSelf[1],null);
-      view={...prompt,text:(lang==='fa'?'❌ اکانتت یوزرنیم نداره؛ آیدی مقصد رو دستی وارد کن.':'❌ Your account has no username; enter the target username manually.')+'\n\n'+prompt.text};
-    }else{
-      await clearAllWaiting(user.id);
-      view=telegramTargetConfirmView(shopProduct(tgSelf[2]),tgSelf[1],own,lang);
-    }
+  // Legacy confirm buttons on old messages still work, but no new
+  // second-confirmation step is ever shown (Martin, 2026-12-24).
+  const tgConfirm=/^shop:tgconfirm:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+):([A-Za-z][A-Za-z0-9_]{4,31})$/.exec(data??'');
+  const pay=tgConfirm ? [data,tgConfirm[1],tgConfirm[2]]
+    : tgSelf && isProductAvailable(shopProduct(tgSelf[2])) && isTelegramProduct(shopProduct(tgSelf[2])) && normalizeTelegramUsername(user.username) ? [data,tgSelf[1],tgSelf[2]]
+    : /^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
+  const targetUsername=tgConfirm ? normalizeTelegramUsername(tgConfirm[3])
+    : pay && tgSelf ? normalizeTelegramUsername(user.username) : null;
+  if(tgSelf && !pay){
+    const prompt=telegramTargetPromptView(shopProduct(tgSelf[2]),lang,tgSelf[1],null);
+    view={...prompt,text:(lang==='fa'?'❌ اکانتت یوزرنیم نداره؛ آیدی مقصد رو دستی وارد کن.':'❌ Your account has no username; enter the target username manually.')+'\n\n'+prompt.text};
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}}
     return;
   }
-  const tgConfirm=/^shop:tgconfirm:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+):([A-Za-z][A-Za-z0-9_]{4,31})$/.exec(data??'');
-  const pay=tgConfirm ? [data,tgConfirm[1],tgConfirm[2]] : /^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
-  const targetUsername=tgConfirm ? normalizeTelegramUsername(tgConfirm[3]) : null;
   if(pay && user.id!==ADMIN_CHAT_ID && !await featureOn('shop')){
     try{await editMessageText({chat_id:chatId,message_id:messageId,text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});}catch{} return;
   }
@@ -518,7 +514,7 @@ export default async function (payload) {
     return;
   }
   if(pay && isProductAvailable(shopProduct(pay[2]))){
-    const rate=await getPricingRates();
+    const rate=isStarsProduct(shopProduct(pay[2])) ? null : await getPricingRates();
     let order;
     if(pay[1]==='wallet'){
       const r=await checkoutWallet(user,[pay[2]],rate,{targetUsername});
@@ -528,7 +524,8 @@ export default async function (payload) {
     } else {
       const info=await effectiveDiscountInfo(user.id,pay[2]);
       order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code,targetUsername});
-      if(!order) return;
+      if(!order){ view={text:lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};
+        try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}} return; }
       if(pay[1]==='card' && cardGozarConfigured()){
         const { record, error } = await attachCardGozarOrder(order,user);
         view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null);

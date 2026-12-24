@@ -4,14 +4,15 @@ import {
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetConfirmView, paymentSuccessView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, paymentSuccessView, paymentInstructionsView, starsInvoiceView, cardGozarOrderView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, normalizeTelegramUsername } from '../lib/orders.js';
-import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
-import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
+import { createOrder, listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, normalizeTelegramUsername } from '../lib/orders.js';
+import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet } from '../lib/checkout.js';
+import { cardGozarConfigured, createCardGozarInvoice } from '../lib/cardgozar.js';
+import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct } from '../lib/shop.js';
 import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
@@ -446,7 +447,33 @@ export default async function (payload) {
       const target=normalizeTelegramUsername(text); const product=shopProduct(tgWaiting?.productId);
       if(!product||!tgWaiting?.method){await clearAllWaiting(user.id);return send({text:lang==='fa'?'❌ محصول پیدا نشد؛ دوباره از فروشگاه انتخاب کن.':'❌ Product not found.',reply_markup:mainMenu(lang)});}
       if(!target)return send({text:lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و ۵ تا ۳۲ کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
-      await clearAllWaiting(user.id); return send(telegramTargetConfirmView(product,tgWaiting.method,target,lang));
+      await clearAllWaiting(user.id);
+      // No second confirmation: a valid username goes straight to payment.
+      if(user.id!==ADMIN_CHAT_ID && !await featureOn('shop'))
+        return send({text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});
+      const method=tgWaiting.method;
+      const rate=isStarsProduct(product) ? null : await getPricingRates();
+      if(method==='wallet'){
+        const r=await checkoutWallet(user,[product.id],rate,{targetUsername:target});
+        if(!r.ok) return send(await invoiceView(product,lang,await effectiveDiscount(user.id,product.id),await getBalance(user.id)));
+        await notifyPaidOrder(api,r.orders[0],user);
+        return send(paymentSuccessView(r.orders[0],lang));
+      }
+      const info=await effectiveDiscountInfo(user.id,product.id);
+      const order=await createOrder(user,product,rate,{paymentMethod:method,discount:info.percent,discountCode:info.code,targetUsername:target});
+      if(!order) return send({text:lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.',reply_markup:mainMenu(lang)});
+      if(method==='card' && cardGozarConfigured()){
+        const inv=await createCardGozarInvoice({amountToman:order.priceToman,reference:order.id,description:`ProBot order ${order.id}`});
+        if(inv.ok){
+          const record=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
+          return send(cardGozarOrderView(record??order,lang));
+        }
+        try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 سفارش: ${order.id}\n👤 مشتری: ${user.username?'@'+user.username:user.id}\n❌ خطا: ${inv.code??'UNKNOWN'}${inv.status?` (HTTP ${inv.status})`:''}${inv.providerError?`\n📝 پیام درگاه: ${inv.providerError}`:''}`});}catch{}
+        const record=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarError:{code:inv.code,status:inv.status??null,providerCode:inv.providerCode??null,providerError:inv.providerError??null,at:Date.now()}});
+        return send(cardGozarOrderView(record??order,lang));
+      }
+      if(method!=='stars') await notifyPendingOrder(api,order,user);
+      return send(method==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,method,lang));
     }
     const promoProductId = await getPromoWaiting(user.id);
     if (promoProductId && shopProduct(promoProductId)) {
