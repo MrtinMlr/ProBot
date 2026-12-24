@@ -11,7 +11,7 @@ import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { createOrder, listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
-import { cardGozarConfigured, createCardGozarInvoice } from '../lib/cardgozar.js';
+import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct } from '../lib/shop.js';
 import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
@@ -489,7 +489,7 @@ export default async function (payload) {
       if(!order) return send({text:isStarsProduct(product)
         ? (lang==='fa'?'❌ سفارش ساخته نشد. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created. Try again shortly.')
         : (lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.'),reply_markup:mainMenu(lang)});
-      if(method==='card' && cardGozarConfigured()){
+      if(method==='card'){
         const inv=await createCardGozarInvoice({amountToman:order.priceToman,reference:order.id,description:`ProBot order ${order.id}`});
         if(inv.ok){
           const record=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});

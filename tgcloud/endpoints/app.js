@@ -5,7 +5,7 @@ import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from 
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired } from '../lib/wallet.js';
-import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
+import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
@@ -30,7 +30,7 @@ const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman, priceTon: o.priceTon ?? null,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
-  paymentMethod: o.paymentMethod ?? null, createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
+  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
 });
 
 async function profile(user) {
@@ -234,7 +234,7 @@ export default async function (input, ctx) {
         order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: null, targetUsername });
       }
       if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
-      if (method === 'card' && cardGozarConfigured() && order.priceToman && order.status === 'pending_payment') {
+      if (method === 'card' && order.priceToman && order.status === 'pending_payment') {
         if (order.cardgozarInvoiceId)
           return { ok: true, order: orderPub(order), paymentUrl: normalizeCardGozarPaymentUrl(order.cardgozarPaymentUrl, order.cardgozarInvoiceId), cardgozar: true };
         const lockRes=await withLock(`cardgozar:order:${order.id}`,async()=>{
@@ -252,7 +252,7 @@ export default async function (input, ctx) {
         // admin instead of silently pretending support is the flow.
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 سفارش: ${order.id}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
         await updateOrder(user.id, order.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() } });
-        return { ok: true, order: orderPub(order), support: SUPPORT_USERNAME, cardgozarError: inv.code };
+        return { ok: true, order: orderPub(order), cardgozar: true, cardgozarError: inv.code };
       }
       if (method !== 'stars') await notifyPendingOrder(api, order, user);
       if (method === 'stars' && order.status === 'pending_payment') {
@@ -285,7 +285,7 @@ export default async function (input, ctx) {
         });
         return { ok: true, topup, invoiceLink };
       }
-      if (input.method === 'card' && cardGozarConfigured() && topup.status === 'pending_payment') {
+      if (input.method === 'card' && topup.status === 'pending_payment') {
         if (topup.cardgozarInvoiceId)
           return { ok: true, topup, paymentUrl: normalizeCardGozarPaymentUrl(topup.cardgozarPaymentUrl, topup.cardgozarInvoiceId), cardgozar: true };
         const lockRes=await withLock(`cardgozar:topup:${topup.id}`,async()=>{
@@ -301,7 +301,7 @@ export default async function (input, ctx) {
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 شارژ: ${topup.id}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
         await updateTopup(user.id, topup.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() } });
-        return { ok: true, topup, support: SUPPORT_USERNAME, cardgozarError: inv.code };
+        return { ok: true, topup, cardgozar: true, cardgozarError: inv.code };
       }
       await notifyPendingTopup(api, topup, user);
       return { ok: true, topup, support: SUPPORT_USERNAME };
@@ -313,8 +313,19 @@ export default async function (input, ctx) {
         const order = await getOrder(user.id, id);
         if (!order) throw new EndpointError('سفارش پیدا نشد.');
         if (order.status === 'paid') return { ok: true, paid: true, order: orderPub(order), profile: await profile(user) };
-        if (!cardGozarConfigured() || !order.cardgozarInvoiceId || !order.priceToman)
-          return { ok: true, paid: false, order: orderPub(order), support: SUPPORT_USERNAME };
+        if (!order.cardgozarInvoiceId || !order.priceToman) {
+          // No stored invoice: create one so the user gets a real pay
+          // link + check flow instead of a support dead-end.
+          if (order.status === 'pending_payment' && order.priceToman) {
+            const inv = await createCardGozarInvoice({ amountToman: order.priceToman, reference: order.id, description: `ProBot order ${order.id}` });
+            if (inv.ok) {
+              const attached = await updateOrder(user.id, order.id, { paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials, cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null });
+              return { ok: true, paid: false, code: 'INVOICE_CREATED', order: orderPub(attached ?? { ...order, paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl }), paymentUrl: inv.paymentUrl, profile: await profile(user) };
+            }
+            return { ok: true, paid: false, code: inv.code, order: orderPub(order), profile: await profile(user) };
+          }
+          return { ok: true, paid: false, code: 'NO_INVOICE', order: orderPub(order), profile: await profile(user) };
+        }
         const verification = await verifyCardGozarInvoice({
           invoiceId: order.cardgozarInvoiceId, reference: order.id, amountToman: order.priceToman,
         });
@@ -322,20 +333,29 @@ export default async function (input, ctx) {
         if(confirmed.newlyPaid)await notifyPaidOrder(api,confirmed.order??order,user);
         if(confirmed.code==='PAID_AFTER_EXPIRY'&&!order.cardgozarExpiredAlertAt){await updateOrder(user.id,order.id,{cardgozarExpiredAlertAt:Date.now()});
           try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}}
-        return { ok: true, paid: confirmed.order?.status === 'paid', code:confirmed.code??null, order: orderPub(confirmed.order ?? order), profile: await profile(user) };
+        return { ok: true, paid: confirmed.order?.status === 'paid', code:confirmed.code??verification.code??null, verified: verification.ok, order: orderPub(confirmed.order ?? order), profile: await profile(user) };
       }
       const topup = await getTopup(user.id, id);
       if (!topup) throw new EndpointError('شارژ پیدا نشد.');
       if (topup.status === 'paid') return { ok: true, paid: true, topup, profile: await profile(user) };
-      if (!cardGozarConfigured() || !topup.cardgozarInvoiceId)
-        return { ok: true, paid: false, topup, support: SUPPORT_USERNAME };
+      if (!topup.cardgozarInvoiceId) {
+        if (topup.status === 'pending_payment') {
+          const inv = await createCardGozarInvoice({ amountToman: topup.amountToman, reference: topup.id, description: `ProBot wallet top-up ${topup.id}` });
+          if (inv.ok) {
+            const attached = await updateTopup(user.id, topup.id, { paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials, cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null });
+            return { ok: true, paid: false, code: 'INVOICE_CREATED', topup: attached ?? { ...topup, paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl }, paymentUrl: inv.paymentUrl, profile: await profile(user) };
+          }
+          return { ok: true, paid: false, code: inv.code, topup, profile: await profile(user) };
+        }
+        return { ok: true, paid: false, code: 'NO_INVOICE', topup, profile: await profile(user) };
+      }
       const verification = await verifyCardGozarInvoice({
         invoiceId: topup.cardgozarInvoiceId, reference: topup.id, amountToman: topup.amountToman,
       });
       const confirmed = await confirmCardGozarTopup(user.id, topup, verification);
       if(confirmed.code==='PAID_AFTER_EXPIRY'&&!topup.cardgozarExpiredAlertAt){await updateTopup(user.id,topup.id,{cardgozarExpiredAlertAt:Date.now()});
         try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت شارژ منقضی/لغوشده دریافت شد\n🧾 ${topup.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}}
-      return { ok: true, paid: confirmed.topup?.status === 'paid', code:confirmed.code??null, topup: confirmed.topup ?? topup, profile: await profile(user) };
+      return { ok: true, paid: confirmed.topup?.status === 'paid', code:confirmed.code??verification.code??null, verified: verification.ok, topup: confirmed.topup ?? topup, profile: await profile(user) };
     }
     case 'ticket:create': {
       if (!await featureOn('tickets')) throw new EndpointError('تیکت پشتیبانی موقتاً غیرفعاله.');

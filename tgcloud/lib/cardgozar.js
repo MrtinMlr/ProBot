@@ -117,7 +117,10 @@ const rialsOf = (v) => {
 };
 const baseAmountRialsOf = (p) => rialsOf(first(p, ['base_amount', 'baseAmount', 'amount_rials', 'amount']));
 const finalAmountRialsOf = (p) => rialsOf(first(p, ['final_amount_rials', 'finalAmountRials', 'final_amount', 'finalAmount']));
-const referenceOf = (p) => first(p, ['merchant_order_id', 'order_id', 'reference', 'client_reference']);
+const referenceOf = (p) => first(p, ['merchant_order_id', 'merchantOrderId', 'order_id', 'reference', 'client_reference']);
+const statusesOf = (p) => ['payment_status', 'paymentStatus', 'status', 'state']
+  .map((k) => String(p?.[k] ?? '').trim().toLowerCase()).filter(Boolean);
+const boolOf = (v) => v === true || v === 1 || ['true', '1', 'yes', 'paid'].includes(String(v ?? '').trim().toLowerCase());
 
 async function request(path, { method = 'GET', body = null, apiKey, baseUrl, fetchFn } = {}) {
   const key = String(apiKey ?? CARDGOZAR_API_KEY ?? '').trim();
@@ -158,7 +161,8 @@ async function request(path, { method = 'GET', body = null, apiKey, baseUrl, fet
     return { ok: false, code: 'API_ERROR', ...detail };
   const payload = payloadOf(json);
   if (json.success === false || json.ok === false
-      || ['error', 'suspended', 'failed'].includes(statusOf(payload)))
+      || ['error', 'suspended'].includes(statusOf(payload))
+      || (statusOf(payload) === 'failed' && payload.is_paid == null && payload.payment_status == null))
     return { ok: false, code: 'API_REJECTED', ...detail };
   return { ok: true, body: json, payload };
 }
@@ -239,22 +243,46 @@ export async function verifyCardGozarInvoice({ invoiceId, reference, amountToman
     .replace('{id}', encodeURIComponent(String(invoiceId)));
   const r = await request(path, { method: 'GET', ...opts });
   if (!r.ok) return { ...r, paid: false };
-  const returnedId = invoiceIdOf(r.payload);
+  // Only an explicit provider token can mismatch; a generic numeric
+  // `id` in the verify body is not the order_token we queried by.
+  const returnedId = first(r.payload, ['order_token', 'token', 'invoice_token']);
   if (returnedId != null && String(returnedId) !== String(invoiceId))
     return { ok: false, paid: false, code: 'INVOICE_MISMATCH' };
   const returnedReference = referenceOf(r.payload); // merchant_order_id
-  if (reference && returnedReference != null && String(returnedReference) !== String(reference))
+  // Some verify bodies echo order_id as the order_token itself; that is
+  // not a reference mismatch.
+  if (reference && returnedReference != null
+      && String(returnedReference) !== String(reference)
+      && String(returnedReference) !== String(invoiceId))
     return { ok: false, paid: false, code: 'REFERENCE_MISMATCH' };
-  // base_amount must be present and equal the original rials amount;
-  // never mark paid on an unverifiable amount.
-  const returnedAmount = baseAmountRialsOf(r.payload);
-  if (returnedAmount == null || returnedAmount !== amountRials)
+  // Amount integrity: base/amount must equal the original rials amount.
+  // Accept the documented variants without weakening it: amount in
+  // toman, or final_amount carrying only the <=4-digit unique-code
+  // suffix above the base (token + reference already matched above).
+  const amountCandidates = ['base_amount', 'baseAmount', 'amount_rials', 'amount']
+    .map((k) => rialsOf(r.payload[k])).filter((v) => v != null);
+  const finalAmount = finalAmountRialsOf(r.payload);
+  const amountOk = amountCandidates.includes(amountRials)
+    || rialsOf(first(r.payload, ['amount_toman', 'amountToman'])) === amountToman
+    || (finalAmount != null && finalAmount >= amountRials && finalAmount - amountRials <= 9999
+        && amountCandidates.every((v) => v === amountRials || (v >= amountRials && v - amountRials <= 9999)));
+  if (!amountOk)
     return { ok: false, paid: false, code: 'AMOUNT_MISMATCH' };
-  const status = statusOf(r.payload); // 'PAID' -> 'paid'
-  const isPaid = r.payload.is_paid;
-  const paid = (status === 'paid' && isPaid !== false)
-    || (isPaid === true && (status === '' || status === 'paid'));
-  return { ok: true, paid, status: status || (paid ? 'paid' : 'pending_payment'), amountRials };
+  // Live create answers use status:'success' as the envelope status, so
+  // verify may too, with the real state in payment_status / is_paid.
+  // The old check (status==='paid' or is_paid with status ''/'paid')
+  // read a paid invoice as unpaid. is_paid is authoritative when
+  // present; otherwise any explicit paid-like status counts.
+  const statuses = statusesOf(r.payload);
+  const paidStatuses = ['paid', 'completed', 'complete', 'verified', 'confirmed', 'successful_payment'];
+  const unpaidStatuses = ['pending', 'pending_payment', 'unpaid', 'failed', 'expired', 'cancelled', 'canceled'];
+  const isPaidRaw = r.payload.is_paid ?? r.payload.isPaid ?? (typeof r.payload.paid === 'boolean' ? r.payload.paid : null);
+  const paid = isPaidRaw != null
+    ? boolOf(isPaidRaw) && !statuses.some((x) => unpaidStatuses.includes(x))
+    : statuses.some((x) => paidStatuses.includes(x))
+      || (statuses.includes('success') && Boolean(first(r.payload, ['paid_at', 'paidAt', 'payment_date'])));
+  const status = statuses.find((x) => x !== 'success') ?? statuses[0] ?? '';
+  return { ok: true, paid, status: paid ? 'paid' : (status || 'pending_payment'), amountRials };
 }
 
 // Idempotent confirmation: repeated polling can never pay/credit twice.

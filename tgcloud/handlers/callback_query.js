@@ -20,7 +20,7 @@ import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountIn
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 import { withLock } from '../lib/reliability.js';
-import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
+import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
@@ -394,13 +394,13 @@ export default async function (payload) {
   if(cardCreate){
     if(cardCreate[1]==='order'){
       const order=await getOrder(user.id,cardCreate[2]);
-      if(!order || order.status!=='pending_payment' || isExpired(order) || (!cardGozarConfigured() && !order.cardgozarInvoiceId))
-        view=order?paymentInstructionsView(order,'card',lang):trackOrderView(null,lang);
+      if(!order || order.status!=='pending_payment' || isExpired(order))
+        view=order?cardGozarOrderView(order,lang):trackOrderView(null,lang);
       else { const { record, error } = await attachCardGozarOrder(order,user); view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null); }
     } else {
       const topup=await getTopup(user.id,cardCreate[2]);
-      if(!topup || topup.status!=='pending_payment' || isExpired(topup) || (!cardGozarConfigured() && !topup.cardgozarInvoiceId))
-        view=topup?topupInstructionsView(topup,'card',lang):topupStatusView(null,lang,await getBalance(user.id));
+      if(!topup || topup.status!=='pending_payment' || isExpired(topup))
+        view=topup?cardGozarTopupView(topup,lang,await getBalance(user.id)):topupStatusView(null,lang,await getBalance(user.id));
       else { const { record, error } = await attachCardGozarTopup(topup,user); view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id),error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null); }
     }
     await show(view);
@@ -411,12 +411,17 @@ export default async function (payload) {
     const fa=lang==='fa';
     if(cardCheck[1]==='order'){
       let order=await getOrder(user.id,cardCheck[2]);
-      if(!order || (!cardGozarConfigured() && order.status!=='paid')){
-        view=order?paymentInstructionsView(order,'card',lang):trackOrderView(null,lang);
+      if(!order){
+        view=trackOrderView(null,lang);
       } else if(order.status==='paid'){
         view=cardGozarOrderView(order,lang);
       } else if(!order.cardgozarInvoiceId || !order.priceToman){
-        view=paymentInstructionsView(order,'card',lang);
+        // No stored invoice (e.g. order created while the gateway key
+        // was missing): create/attach one now and stay on the CardGozar
+        // screen with pay + check buttons. Never drop to support here;
+        // support cannot tell whether CardGozar was paid.
+        const { record, error } = await attachCardGozarOrder(order,user);
+        view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(fa?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):(fa?'👇 اول با لینک پرداخت کارت‌به‌کارت کن، بعد «بررسی پرداخت» رو بزن تا از کارت‌گذر استعلام بگیرم.':'👇 Pay via the link first, then tap Check payment so I can verify with CardGozar.'));
       } else {
         const verification=await verifyCardGozarInvoice({
           invoiceId:order.cardgozarInvoiceId, reference:order.id, amountToman:order.priceToman,
@@ -428,16 +433,17 @@ export default async function (payload) {
           try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n💵 ${order.priceToman.toLocaleString('en-US')} تومان\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
         }
         if(confirmed.newlyPaid) await notifyCardGozarPaid('order',order,user);
-        view=cardGozarOrderView(order,lang,confirmed.ok?null:(fa?'⏳ پرداخت هنوز تأیید نشده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ Payment is not verified yet. If you just paid, check again in a few minutes.'));
+        view=cardGozarOrderView(order,lang,confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام از کارت‌گذر انجام نشد؛ پرداختت ثبت نشده فرض نمی‌شه. چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ Could not query CardGozar; your payment is not assumed lost. Tap Check payment again shortly.'):(fa?'⏳ کارت‌گذر هنوز پرداختی برای این فاکتور ثبت نکرده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ CardGozar has not recorded a payment for this invoice yet. If you just paid, check again in a few minutes.')));
       }
     } else {
       let topup=await getTopup(user.id,cardCheck[2]);
-      if(!topup || (!cardGozarConfigured() && topup.status!=='paid')){
-        view=topup?topupInstructionsView(topup,'card',lang):topupStatusView(null,lang,await getBalance(user.id));
+      if(!topup){
+        view=topupStatusView(null,lang,await getBalance(user.id));
       } else if(topup.status==='paid'){
         view=cardGozarTopupView(topup,lang,await getBalance(user.id));
       } else if(!topup.cardgozarInvoiceId){
-        view=topupInstructionsView(topup,'card',lang);
+        const { record, error } = await attachCardGozarTopup(topup,user);
+        view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id),error?.code==='LOCKED'?(fa?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):(fa?'👇 اول با لینک پرداخت کارت‌به‌کارت کن، بعد «بررسی پرداخت» رو بزن تا از کارت‌گذر استعلام بگیرم.':'👇 Pay via the link first, then tap Check payment so I can verify with CardGozar.'));
       } else {
         const verification=await verifyCardGozarInvoice({
           invoiceId:topup.cardgozarInvoiceId, reference:topup.id, amountToman:topup.amountToman,
@@ -449,7 +455,7 @@ export default async function (payload) {
           try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت شارژ منقضی/لغوشده دریافت شد\n🧾 ${topup.id}\n💵 ${topup.amountToman.toLocaleString('en-US')} تومان\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
         }
         if(confirmed.newlyPaid) await notifyCardGozarPaid('topup',topup,user);
-        view=cardGozarTopupView(topup,lang,confirmed.balance ?? await getBalance(user.id),confirmed.ok?null:(fa?'⏳ پرداخت هنوز تأیید نشده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ Payment is not verified yet. If you just paid, check again in a few minutes.'));
+        view=cardGozarTopupView(topup,lang,confirmed.balance ?? await getBalance(user.id),confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام از کارت‌گذر انجام نشد؛ پرداختت ثبت نشده فرض نمی‌شه. چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ Could not query CardGozar; your payment is not assumed lost. Tap Check payment again shortly.'):(fa?'⏳ کارت‌گذر هنوز پرداختی برای این فاکتور ثبت نکرده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ CardGozar has not recorded a payment for this invoice yet. If you just paid, check again in a few minutes.')));
       }
     }
     await show(view);
@@ -488,7 +494,7 @@ export default async function (payload) {
     const firstManualChoice = !topup.paymentMethod;
     topup=await updateTopup(user.id,topup.id,{paymentMethod:tuPay[1]});
     if(!topup) return;
-    if(tuPay[1]==='card' && cardGozarConfigured()){
+    if(tuPay[1]==='card'){
       const { record } = await attachCardGozarTopup(topup,user);
       view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id));
     } else {
@@ -592,7 +598,7 @@ export default async function (payload) {
           : (lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.'),
         reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};
         try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}} return; }
-      if(pay[1]==='card' && cardGozarConfigured()){
+      if(pay[1]==='card'){
         const { record, error } = await attachCardGozarOrder(order,user);
         view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null);
         await show(view);

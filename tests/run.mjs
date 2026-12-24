@@ -882,6 +882,26 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
   assert.equal(badVerify.ok, false);
   assert.equal(badVerify.code, 'AMOUNT_MISMATCH');
 
+  // Live envelope shape: status:'success' is the API envelope, the real
+  // state is is_paid / payment_status. This must read as paid, and an
+  // unpaid invoice must read as unpaid (not an error/support fallback).
+  const livePaid = await verifyCardGozarInvoice(
+    { invoiceId: 'ord_live', reference: 'PB-LIVE9', amountToman: 270000 },
+    { apiKey: 'k', fetchFn: async () => jsonResponse({ status: 'success', order_token: 'ord_live', tracking_code: '2241', payment_url: 'https://payments.cardgozar.ir/pay/ord_live', amount: 2700000, base_amount: 2700000, final_amount: 2705300, final_amount_rials: 2705300, unique_code: 5309, is_paid: true, payment_status: 'paid', merchant_order_id: 'PB-LIVE9' }) },
+  );
+  assert.deepEqual(livePaid, { ok: true, paid: true, status: 'paid', amountRials: 2700000 }, 'success envelope + is_paid is paid');
+  const liveUnpaid = await verifyCardGozarInvoice(
+    { invoiceId: 'ord_live', reference: 'PB-LIVE9', amountToman: 270000 },
+    { apiKey: 'k', fetchFn: async () => jsonResponse({ status: 'success', order_token: 'ord_live', base_amount: 2700000, final_amount_rials: 2705300, is_paid: false, payment_status: 'pending_payment', merchant_order_id: 'PB-LIVE9' }) },
+  );
+  assert.deepEqual(liveUnpaid, { ok: true, paid: false, status: 'pending_payment', amountRials: 2700000 }, 'unpaid invoice verifies as unpaid');
+  // order_id echoing the token + final amount with unique suffix only.
+  const tokenEcho = await verifyCardGozarInvoice(
+    { invoiceId: 'ord_live', reference: 'PB-LIVE9', amountToman: 270000 },
+    { apiKey: 'k', fetchFn: async () => jsonResponse({ status: 'paid', order_id: 'ord_live', final_amount_rials: 2705300, is_paid: 'true' }) },
+  );
+  assert.equal(tokenEcho.paid, true, 'token echo + unique suffix still verifies paid');
+
   const uid = 909;
   __test.store.set(`orders:${uid}`, [{
     id: 'PB-CG1', userId: uid, productId: 'claude-pro', nameFa: 'کلاد', nameEn: 'Claude',
@@ -912,8 +932,10 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
   assert.equal(t2.newlyPaid, false, 'second poll does not credit twice');
   assert.equal(await getBalance(uid), 500000);
 
-  // Bot fallback with the shipped empty key: card choice still routes to
-  // support instructions and makes no CardGozar fetch.
+  // Bot with the shipped empty key: card choice stays on the CardGozar
+  // screen (create-link retry), never the support dead-end, and makes
+  // no CardGozar fetch. Production 2026-12-24: support fallback here
+  // stranded a paying customer.
   __test.store.set('rates:v3:tgju', { at: Date.now(), data: { toman: { USD: 289500 }, changes: {}, _at: Date.now() } });
   __test.fetchHandler = async () => { throw new Error('no network expected'); };
   await callbackHandler({
@@ -921,7 +943,8 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
     from: { id: 910, first_name: 'M' }, message: { chat: { id: 910 }, message_id: 1 },
   });
   const edited = __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === 910).at(-1);
-  assert.match(edited.payload.text, /پشتیبانی/, 'empty key falls back to support flow');
+  assert.doesNotMatch(edited.payload.text, /برای تکمیل پرداخت/, 'empty key must not fall back to support instructions');
+  assert.ok((edited.payload.reply_markup?.inline_keyboard ?? []).flat().some((b) => String(b.callback_data ?? '').startsWith('card:create:order:')), 'create-link retry stays available');
 });
 
 await test('cardgozar: sdk json body, provider error detail, transient retry, retry view', async () => {
@@ -1550,6 +1573,28 @@ await test('card:create repeatedly: existing invoice link always shows, stuck lo
   const legacy = await withLock('cardgozar:order:PB-LEGACY', async () => 'legacy-ok', { retries: 0, ttlMs: 20000, staleMs: 7000 });
   assert.equal(legacy.ok, true, 'legacy stuck lock stolen immediately');
   assert.equal(legacy.value, 'legacy-ok');
+  // Check-payment must never drop to support instructions: with a
+  // stored invoice it stays on the CardGozar screen (verify attempted;
+  // empty test key => gateway-unavailable note, link + check kept),
+  // and with no stored invoice it tries to attach one first.
+  __test.failEditMessageText = false;
+  __test.apiCalls.length = 0;
+  await callbackHandler({ id: 'cb-check-existing', data: 'card:check:order:PB-EXISTING',
+    from: { id: 3004, username: 'xctea', first_name: 'M' },
+    message: { chat: { id: 3004, type: 'private' }, message_id: 9 } });
+  let checkView = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
+  assert.doesNotMatch(checkView.payload.text, /برای تکمیل پرداخت/, 'check with invoice never shows support instructions');
+  assert.ok(checkView.payload.reply_markup.inline_keyboard.flat().some((b) => b.url === 'https://payments.cardgozar.ir/pay/ord_existing'), 'pay link kept on check');
+  assert.ok(checkView.payload.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === 'card:check:order:PB-EXISTING'), 'check button kept for retry');
+  const noInv = { ...order, id: 'PB-NOINV', cardgozarInvoiceId: null, cardgozarPaymentUrl: null };
+  __test.store.set('orders:3004', [order, noInv]);
+  __test.apiCalls.length = 0;
+  await callbackHandler({ id: 'cb-check-noinv', data: 'card:check:order:PB-NOINV',
+    from: { id: 3004, username: 'xctea', first_name: 'M' },
+    message: { chat: { id: 3004, type: 'private' }, message_id: 9 } });
+  checkView = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
+  assert.doesNotMatch(checkView.payload.text, /برای تکمیل پرداخت/, 'check without invoice never shows support instructions');
+  assert.ok(checkView.payload.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === 'card:create:order:PB-NOINV'), 'create-link offered instead of support');
 });
 
 await test('security: group chat renders nothing, group callback blocked', async () => {

@@ -526,6 +526,7 @@ async function buy(id,method){ await guard(async()=>{
   if(r.invoiceLink){ tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'پرداخت موفق ✅':'وضعیت پرداخت: '+st); refresh(); }); }
   else if(r.paymentUrl){tg.openLink(r.paymentUrl);toast('لینک پرداخت باز شد؛ بعد از پرداخت برگرد و بررسی پرداخت رو بزن.');await refresh();go('services');}
   else if(r.order.status==='paid'){ toast('سفارش پرداخت شد ✅'); await refresh(); go('services'); }
+  else if(r.cardgozarError){ toast('لینک پرداخت ساخته نشد؛ از «سرویس‌های من» دوباره بررسی پرداخت رو بزن.'); await refresh(); go('services'); }
   else { toast(`سفارش ${r.order.id} ثبت شد؛ برای پرداخت به پشتیبانی @${r.support} پیام بده.`); await refresh(); go('services'); }
 }); }
 
@@ -619,7 +620,7 @@ function openTopup(amount){
   <div class="kv"><span>مبلغ شارژ</span><b>${fmt(amount)} تومان</b></div>
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
   <button class="method" data-m="stars" onclick="topup(${amount},'stars')"><span class="ic">${icon('star')}</span><span><b>استارز تلگرام</b><small>شارژ فوری و خودکار</small></span></button>
-  <button class="method" data-m="card" onclick="topup(${amount},'card')"><span class="ic">${icon('card')}</span><span><b>کارت‌به‌کارت</b><small>از طریق پشتیبانی</small></span></button>
+  <button class="method" data-m="card" onclick="topup(${amount},'card')"><span class="ic">${icon('card')}</span><span><b>کارت‌به‌کارت</b><small>لینک پرداخت کارت‌گذر</small></span></button>
   <button class="method" data-m="usdt" onclick="topup(${amount},'usdt')"><span class="ic">${icon('coins')}</span><span><b>کریپتو</b><small>تتر / تون / ترون از طریق پشتیبانی</small></span></button>
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
 }
@@ -627,12 +628,20 @@ async function topup(amount,method){ await guard(async()=>{
   const r=await call('wallet:topup',{amount,method});
   closeSheet();
   if(r.invoiceLink) tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'شارژ انجام شد ✅':'وضعیت: '+st); refresh(); });
+  else if(r.paymentUrl){ tg.openLink(r.paymentUrl); toast('لینک پرداخت باز شد؛ بعد از پرداخت برگرد و بررسی پرداخت رو بزن.'); await refresh(); }
+  else if(r.cardgozarError) toast('لینک پرداخت ساخته نشد؛ دوباره تلاش کن.');
   else toast(`درخواست شارژ ${r.topup.id} ثبت شد؛ به پشتیبانی @${r.support} پیام بده.`);
 }); }
 
 const STATUS={pending_payment:['در انتظار پرداخت','wait'],processing:['در حال فعال‌سازی','wait'],
   fulfilled:['فعال شده','ok'],paid:['پرداخت‌شده','ok'],cancelled:['لغوشده','bad'],
   refunded:['بازپرداخت‌شده','bad'],expired:['منقضی‌شده','bad'],failed:['ناموفق','bad']};
+async function checkCardPayment(id){ await guard(async()=>{
+  const r=await call('cardgozar:check',{kind:'order',id});
+  if(r.paymentUrl) tg.openLink(r.paymentUrl);
+  toast(r.paid?'پرداخت تأیید شد ✅':r.code==='INVOICE_CREATED'?'لینک پرداخت ساخته شد؛ پرداخت کن و دوباره بررسی رو بزن.':r.verified===false?'استعلام از کارت‌گذر انجام نشد؛ دوباره بررسی رو بزن.':'کارت‌گذر هنوز پرداختی ثبت نکرده؛ اگه تازه پرداخت کردی کمی بعد دوباره بررسی کن.');
+  await refresh();
+}); }
 function orderCard(o,admin=false){
   const st=STATUS[o.fulfillmentStatus||o.status]||[o.status,''];
   return `<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
@@ -641,7 +650,7 @@ function orderCard(o,admin=false){
   ${o.discount?`<div class="kv"><span>تخفیف اعمال‌شده</span><b>${fmt(o.discount)}٪</b></div>`:''}
   <div class="kv"><span>وضعیت</span><span class="badge ${st[1]}">${st[0]}</span></div>
   ${o.refundStatus&&o.refundStatus!=='succeeded'?`<div class="kv"><span>بازپرداخت</span><span class="badge wait">${o.refundStatus==='failed'?'ناموفق — قابل تلاش دوباره':'در حال انجام'}</span></div>`:''}
-  ${admin?'':`<div class="row"><button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button></div>`}
+  ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" onclick="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" onclick="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button></div>`}
   ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
   <div class="row"><button class="act" onclick="adminConfirm('activate','${o.id}')">فعال‌سازی</button>
   <button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>`:''}
