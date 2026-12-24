@@ -1,5 +1,5 @@
-import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, CONFIG_BANNER_URL, ORDERS_BANNER_URL } from './config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES, CONFIG_PLANS } from './shop.js';
+import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL } from './config.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -29,12 +29,9 @@ export const STRINGS = {
     addFundsTitle: '➕ افزایش اعتبار',
     addFundsBody: 'مبلغ شارژ رو انتخاب کن یا مبلغ دلخواه بفرست:',
     purchasesTitle: '🧾 خریدهای من', purchasesEmpty: 'هنوز سفارشی ثبت نشده.',
-    orderBtn: '🛒 ثبت سفارش', orderConfirmBtn: '✅ تأیید سفارش', orderCancelBtn: '❌ انصراف',
-    orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.',
     orderCreatedTitle: '✅ سفارش ثبت شد', orderId: 'شماره سفارش', orderStatus: 'وضعیت',
     statusPending: '⏳ در انتظار پرداخت', statusPaid: '✅ پرداخت‌شده', statusCancelled: '❌ لغوشده', statusRefunded: '↩️ بازپرداخت‌شده', statusExpired: '⌛ منقضی‌شده', statusProcessing: '⚙️ در حال انجام', statusFulfilled: '✅ انجام‌شده', statusFailed: '❌ ناموفق',
     orderPayNote: (id) => `برای پرداخت، شماره سفارش ${id} رو به پشتیبانی @${SUPPORT_USERNAME} بفرست.\nرمز عبور یا اطلاعات ورود اکانتت رو اینجا نفرست.`,
-    orderConfirmNote: 'با تأیید، سفارش با وضعیت «در انتظار پرداخت» ثبت می‌شه و برای پرداخت به پشتیبانی راهنمایی می‌شی.',
     topupsTitle: '💳 شارژها', topupsEmpty: 'هنوز شارژی ثبت نشده.',
     promoTitle: '🏷️ کد تخفیف', promoBody: 'کد تخفیف هنوز فعال نشده.',
     apiKeyTitle: '🔑 کلید API', apiKeyBody: 'برای حسابت هنوز کلید API صادر نشده.',
@@ -71,12 +68,9 @@ export const STRINGS = {
     addFundsTitle: '➕ Add funds',
     addFundsBody: 'Choose a top-up amount or enter a custom amount:',
     purchasesTitle: '🧾 My purchases', purchasesEmpty: 'No orders yet.',
-    orderBtn: '🛒 Place order', orderConfirmBtn: '✅ Confirm order', orderCancelBtn: '❌ Cancel',
-    orderConfirmTitle: '🛒 Confirm order', feeNote: 'Final price includes our 10% service fee.',
     orderCreatedTitle: '✅ Order placed', orderId: 'Order ID', orderStatus: 'Status',
     statusPending: '⏳ Pending payment', statusPaid: '✅ Paid', statusCancelled: '❌ Cancelled', statusRefunded: '↩️ Refunded', statusExpired: '⌛ Expired', statusProcessing: '⚙️ Processing', statusFulfilled: '✅ Fulfilled', statusFailed: '❌ Failed',
     orderPayNote: (id) => `To pay, send order ID ${id} to support @${SUPPORT_USERNAME}.\nDo not send your account password or login details here.`,
-    orderConfirmNote: 'Confirming creates the order as pending payment and points you to support for payment.',
     topupsTitle: '💳 Top-ups', topupsEmpty: 'No top-ups yet.',
     promoTitle: '🏷️ Promo codes', promoBody: 'Promo codes are not enabled yet.',
     apiKeyTitle: '🔑 API key', apiKeyBody: 'No API key has been issued for your account yet.',
@@ -163,6 +157,7 @@ export function profileView(user, lang = 'fa', stats = {}) {
         [cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites:profile')],
         [cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket'), cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals')],
         [cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'), cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],
+        [cb(lang==='fa'?'📦 کانفیگ‌های من':'📦 My configs','vpn:my-services','success')],
         [cb(s.info, 'info', 'primary')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
@@ -411,16 +406,6 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  [...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[]),cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
  return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]}};
 }
-export async function orderConfirmView(p, lang = 'fa') {
-  const fa = lang === 'fa', s = t(lang), rates = await getPricingRates();
-  const text = [s.orderConfirmTitle, '', `🧩 ${fa ? p.nameFa : p.nameEn}`,
-    `💰 ${fa ? 'قیمت' : 'Price'}: ${priceLabel(p,rates,lang)}`, '', s.orderConfirmNote].join('\n');
-  return { text, reply_markup: { inline_keyboard: [
-    [cb(s.orderConfirmBtn, `shop:confirm:${p.id}`, 'success')],
-    [cb(s.orderCancelBtn, `shop:product:${p.id}`, 'danger')],
-    navRow(lang, `shop:product:${p.id}`),
-  ] } };
-}
 export function orderCreatedView(order, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang);
   const text = [s.orderCreatedTitle, '', `🧾 ${s.orderId}: ${order.id}`,
@@ -454,20 +439,11 @@ export function shopView(lang = 'fa', recentProducts = []) {
 export function shopGroupView(group, lang = 'fa') {
   const fa = lang === 'fa', brands = brandsInGroup(group.id), rows = [];
   if (group.id === 'ai') rows.push([cb(fa ? '🔑 کلید API' : '🔑 API KEYS', 'shop:cat:aihub', 'success')]);
-  if (group.id === 'config') {
-    for (const p of CONFIG_PLANS) rows.push([cb(fa ? `${p.icon} پلن ${p.fa}` : `${p.icon} ${p.en} plan`, `shop:product:config-${p.id}`, 'success')]);
-    rows.push([cb(fa ? '✏️ مقدار دلخواه' : '✏️ Custom amount', 'shop:cat:config', 'primary')]);
-    rows.push([cb(fa ? '🎁 اکانت تست رایگان' : '🎁 Free test account', 'shop:noop', 'primary')]);
-  }
   for (let i = 0; i < brands.length; i += 2)
     rows.push(brands.slice(i, i + 2).map((c) => cb(`${c.icon} ${fa ? (FA_CAT[c.id] ?? c.nameFa ?? c.name) : c.name}`, `shop:cat:${c.id}`, 'primary')));
   rows.push(navRow(lang, 'shop'));
-  const intro = group.id === 'config' ? (fa ? 'پلن‌ها:' : 'Plans:') : (fa ? 'یه برند رو انتخاب کن:' : 'Pick a brand:');
+  const intro = fa ? 'یه برند رو انتخاب کن:' : 'Pick a brand:';
   const title = `${group.icon} ${fa ? group.nameFa : group.name}\n\n${intro}`;
-  // Config has its own banner (dist/config-banner.jpg): a photo view swaps
-  // the catalog banner via editMessageMedia; other groups stay text.
-  if (group.id === 'config') return { photo: CONFIG_BANNER_URL, caption: title, parse_mode: 'HTML',
-    reply_markup: { inline_keyboard: rows } };
   return { text: title,
     reply_markup: { inline_keyboard: rows } };
 }

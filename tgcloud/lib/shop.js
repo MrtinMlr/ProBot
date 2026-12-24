@@ -55,7 +55,6 @@ export const SHOP_CATEGORIES = [
   { id: 'vn-uae', icon: '🇦🇪', name: 'UAE', nameFa: 'امارات' },
   { id: 'vn-canada', icon: '🇨🇦', name: 'Canada', nameFa: 'کانادا' },
   { id: 'vn-spain', icon: '🇪🇸', name: 'Spain', nameFa: 'اسپانیا' },
-  { id: 'config', icon: '🚀', name: 'Config', nameFa: 'کانفیگ' },
 ];
 
 export const shopCategory = (id) => SHOP_CATEGORIES.find((c) => c.id === id) ?? null;
@@ -433,39 +432,6 @@ export const API_PRODUCTS = [
   apiPlan('cohere', 'Command R7B', 'کامند آر۷بی', 0.0375, 0.15),
 ];
 
-// ---- Config plans as shop products (bot only; Mini App untouched) ----
-// Plans are real products with the same fields and page template as every
-// other product. No price yet: priceUsd null, available false, so the
-// product page shows the description with price '—' and no order button;
-// checkoutWallet refuses unavailable products, so nothing can be bought
-// until prices are set.
-export const CONFIG_PLANS = [
-  { id: 'eco', icon: '🌱', fa: 'اقتصادی', en: 'Economy', gbs: [10, 15, 20] },
-  { id: 'std', icon: '⭐', fa: 'استاندارد', en: 'Standard', gbs: [30, 40, 50] },
-  { id: 'pro', icon: '💼', fa: 'حرفه‌ای', en: 'Professional', gbs: [70, 100] },
-  { id: 'heavy', icon: '🔥', fa: 'پرمصرف', en: 'Heavy-use', gbs: [350] },
-  { id: 'vip', icon: '👑', fa: 'ویژه', en: 'Special', gbs: [1024] },
-];
-export const CONFIG_LOCATIONS_FA = ['آمریکا', 'انگلیس', 'آلمان', 'فرانسه', 'هلند', 'ترکیه', 'سوئد', 'روسیه'];
-export const CONFIG_LOCATIONS_EN = ['USA', 'UK', 'Germany', 'France', 'Netherlands', 'Turkey', 'Sweden', 'Russia'];
-const cfgGbFa = (gb) => gb >= 1024 ? '۱ ترابایت' : `${faNum(gb)} گیگ`;
-const cfgGbEn = (gb) => gb >= 1024 ? '1 TB' : `${gb} GB`;
-const configProduct = (plan) => {
-  const volsFa = plan.gbs.map(cfgGbFa).join('، ');
-  const volsEn = plan.gbs.map(cfgGbEn).join(', ');
-  return {
-    id: `config-${plan.id}`, category: 'config',
-    nameEn: `Config ${plan.en} — 1 month`, nameFa: `پلن ${plan.fa} — یک ماه`,
-    priceUsd: null, sold: 0, available: false,
-    durationMonths: 1, slaHours: 24, badges: [],
-    descriptionFa: `کانفیگ VPN اختصاصی؛ حجم‌های ${volsFa}، مدت ۱ تا ۴ ماه، لوکیشن‌های ${CONFIG_LOCATIONS_FA.join('، ')}. قیمت این پلن هنوز مشخص نشده است.`,
-    descriptionEn: `Private VPN config; volumes ${volsEn}, duration 1 to 4 months, locations ${CONFIG_LOCATIONS_EN.join(', ')}. Price not set yet.`,
-    warrantyFa: 'اگه فعال نشد، مبلغ کامل برمی‌گرده.', warrantyEn: 'Full refund if activation fails.',
-    formatFa: 'تحویل کانفیگ اختصاصی پس از پرداخت', formatEn: 'Private config delivery after payment',
-    details: [],
-  };
-};
-export const CONFIG_PRODUCTS = CONFIG_PLANS.map(configProduct);
 
 export const SHOP_PRODUCTS = [
   officialPlan("chatgpt-plus", "chatgpt", null, "ChatGPT Plus — 1 month", "چت‌جی‌پی‌تی پلاس — یک ماه", 20),
@@ -579,7 +545,6 @@ export const SHOP_PRODUCTS = [
   officialPlan("huggingface-team", "huggingface", null, "Hugging Face Team (per user) — 1 month", "هاگینگ‌فیس تیم (هر کاربر) — یک ماه", 20),
   officialPlan("huggingface-enterprise", "huggingface", null, "Hugging Face Enterprise (per user) — 1 month", "هاگینگ‌فیس اینترپرایز (هر کاربر) — یک ماه", 500),
   ...API_PRODUCTS,
-  ...CONFIG_PRODUCTS,
 ];
 export const shopProducts = (category, subcategory=null) => SHOP_PRODUCTS.filter(p=>
   subcategory ? (!category || p.category===category) && p.subcategory===subcategory : p.category===category);

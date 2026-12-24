@@ -20,6 +20,14 @@ import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountIn
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup } from '../lib/cardgozar.js';
+import { configStoreView, configPlanView, configSummaryView, configInvoiceView, configManualPayView, configPaidView, configStarsInvoiceView, configStarsStatusView, configMyServicesView, configServiceView, configOrderView, configRenewView, configLinkMessage, configErrorView, configStarsForToman } from '../lib/config_ui.js';
+import { getConfigCatalog, validateConfigSelection, createConfigOrder, getConfigOrder, payConfigOrderWithWallet, getConfigService, getConfigPlan, getConfigServer, listConfigServices, getPrivateConfig, createConfigRenewalOrder, expireConfigOrdersForUser, expireConfigServicesForUser, ALLOWED_DURATIONS_DAYS, findConfigOrder, markConfigOrderPaid, refundConfigOrder, getConfigFlags, setConfigFlags, getConfigPlans, getConfigServers, getConfigDurations, getConfigVolumes, getPricingRules, getConfigAdminStats, listAllConfigOrders, listAllConfigServices, upsertConfigPlan, upsertConfigServer, upsertDurationOption, upsertVolumeOption, upsertPricingRule, removePricingRule, moveConfigPlan, getConfigOrderAdmin, getConfigServiceAdmin, rejectConfigOrder, cancelConfigOrder, revokeConfigService, restoreConfigService, reconcileConfigServerCapacity, findPricingRule, tierForVolumeGb } from '../lib/config_store.js';
+import {
+  adminConfigDashboardView, adminConfigPlansView, adminConfigPlanView, adminConfigPricesView, adminConfigPricePromptView,
+  adminConfigServersView, adminConfigServerView, adminConfigOrdersView, adminConfigOrderView, adminConfigDeliverPromptView,
+  adminConfigServicesView, adminConfigServiceView, adminConfigHistoryView, adminConfigPromptView, adminConfigErrorView,
+  adminConfigForbiddenView, setCfgAdminWaiting,
+} from '../lib/config_admin.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
@@ -160,7 +168,7 @@ export default async function (payload) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
-  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:|card:check:|card:create:)/.test(data)) {
+  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:|card:check:|card:create:|vpn:pay|vpn:store:confirm|vpn:stars|vpn:config:get|vpn:renew:confirm|admin:vpn)/.test(data)) {
     const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
     if (!rl.ok) { try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
   }
@@ -208,6 +216,14 @@ export default async function (payload) {
     'gift:create:custom': async () => { await setGiftCreateWaiting(user.id); return giftCreatePromptView(lang); },
     vip: async () => { const orders = await listOrders(user.id); const spent = orders.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman??0),0); return vipView(await vipStatus(user.id, spent), lang); },
     status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
+    'vpn:store': async () => configStoreView(await getConfigCatalog(), lang),
+    'vpn:my-services': async () => {
+      // Fresh statuses first: expire this user's stale orders/services.
+      await expireConfigOrdersForUser(user.id).catch(() => {});
+      await expireConfigServicesForUser(user.id).catch(() => {});
+      const cat = await getConfigCatalog();
+      return configMyServicesView(await listConfigServices(user.id), cat.plans ?? [], cat.servers ?? [], lang);
+    },
     noop: () => ({ text: '…', reply_markup: mainMenu(lang) }),
   };
   if (user.id !== ADMIN_CHAT_ID && ((data==='shop' && !await featureOn('shop')) || (data==='cart' && !await featureOn('cart')))) {
@@ -430,6 +446,466 @@ export default async function (payload) {
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
+  // ---- Config store (Phase 3): vpn:* callbacks, separate from shop:* ----
+  // Selection never creates an order; Confirm re-validates server-side
+  // and creates it, then the shared payment rails take over.
+  if ((data ?? '').startsWith('vpn:')) {
+    const vpnRender = async (view) => { try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {} };
+    const vpnFail = async (code, back) => vpnRender(configErrorView(code, lang, back));
+    const planM = /^vpn:store:plan:([a-z0-9-]+)(?::(\d+))?(?::(\d+))?$/.exec(data);
+    const durM = /^vpn:store:duration:([a-z0-9-]+):(\d+)$/.exec(data);
+    const volM = /^vpn:store:volume:([a-z0-9-]+):(\d+):(\d+)$/.exec(data);
+    const sumM = /^vpn:store:summary:([a-z0-9-]+):(\d+):(\d+):([a-z0-9-]+)$/.exec(data);
+    const confirmM = /^vpn:store:confirm:([a-z0-9-]+):(\d+):(\d+):([a-z0-9-]+)$/.exec(data);
+    const orderM = /^vpn:order:([A-Za-z0-9-]+)$/.exec(data);
+    const payWalletM = /^vpn:pay:wallet:([A-Za-z0-9-]+)$/.exec(data);
+    const payManualM = /^vpn:pay:manual:([A-Za-z0-9-]+)$/.exec(data);
+    const payStarsM = /^vpn:pay:stars:([A-Za-z0-9-]+)$/.exec(data);
+    const starsPayM = /^vpn:stars:pay:([A-Za-z0-9-]+)$/.exec(data);
+    const starsStatusM = /^vpn:stars:status:([A-Za-z0-9-]+)$/.exec(data);
+    const serviceM = /^vpn:service:([A-Za-z0-9-]+)$/.exec(data);
+    const configGetM = /^vpn:config:get:([A-Za-z0-9-]+)$/.exec(data);
+    const renewM = /^vpn:renew:([A-Za-z0-9-]+)$/.exec(data);
+    const renewConfirmM = /^vpn:renew:confirm:([A-Za-z0-9-]+):(\d+)$/.exec(data);
+    if (planM || durM || volM) {
+      const cat = await getConfigCatalog();
+      const planId = (planM ?? durM ?? volM)[1];
+      const days = Number((durM ?? volM)?.[2] ?? planM?.[2] ?? NaN) || null;
+      const gb = Number((volM)?.[3] ?? planM?.[3] ?? NaN) || null;
+      await vpnRender(configPlanView(cat, planId, days, gb, lang));
+      return;
+    }
+    if (sumM) {
+      const sel = { planId: sumM[1], durationDays: Number(sumM[2]), volumeGb: Number(sumM[3]), location: sumM[4] };
+      const v = await validateConfigSelection(sel);
+      if (!v.ok) { await vpnFail(v.code, `vpn:store:plan:${sel.planId}:${sel.durationDays}:${sel.volumeGb}`); return; }
+      await vpnRender(configSummaryView(v, lang));
+      return;
+    }
+    if (confirmM) {
+      const sel = { planId: confirmM[1], durationDays: Number(confirmM[2]), volumeGb: Number(confirmM[3]), location: confirmM[4] };
+      const key = `vpn:${user.id}:${sel.planId}:${sel.durationDays}:${sel.volumeGb}:${sel.location}:${Math.floor(Date.now() / 60000)}`;
+      const r = await createConfigOrder(user, sel, { idempotencyKey: key });
+      if (!r.ok) { await vpnFail(r.code, `vpn:store:plan:${sel.planId}:${sel.durationDays}:${sel.volumeGb}`); return; }
+      await vpnRender(configInvoiceView(r.order, lang, await getBalance(user.id)));
+      return;
+    }
+    if (orderM) {
+      const order = await getConfigOrder(user.id, orderM[1]);
+      if (!order) { await vpnFail('NOT_FOUND', 'vpn:my-services'); return; }
+      await vpnRender(order.status === 'pending_payment'
+        ? configInvoiceView(order, lang, await getBalance(user.id))
+        : configOrderView(order, lang));
+      return;
+    }
+    if (payWalletM) {
+      const r = await payConfigOrderWithWallet(user.id, payWalletM[1]);
+      if (r.ok) { await vpnRender(configPaidView(r.order, lang)); return; }
+      const order = await getConfigOrder(user.id, payWalletM[1]);
+      if (!order) { await vpnFail('NOT_FOUND', 'vpn:my-services'); return; }
+      if (r.code === 'INSUFFICIENT') { await vpnRender(configInvoiceView(order, lang, await getBalance(user.id))); return; }
+      if (r.code === 'NOT_PAYABLE') { await vpnRender(configOrderView(order, lang)); return; }
+      await vpnFail(r.code, `vpn:order:${order.id}`);
+      return;
+    }
+    if (payManualM) {
+      const order = await getConfigOrder(user.id, payManualM[1]);
+      if (!order || order.status !== 'pending_payment') { await vpnFail(order ? 'NOT_PAYABLE' : 'NOT_FOUND', 'vpn:my-services'); return; }
+      try {
+        await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
+          '🧾 سفارش کانفیگ جدید در انتظار پرداخت دستی', '',
+          `🧾 شماره سفارش: ${order.id}`,
+          `🛍 پلن: ${order.selection?.planNameFa ?? order.selection?.planId}`,
+          `💵 مبلغ: ${(order.selection?.priceToman ?? 0).toLocaleString('en-US')} تومان`,
+          `👤 مشتری: ${user.username ? '@' + user.username : (user.first_name ?? '—')}`,
+          `🆔 شناسه مشتری: ${user.id}`,
+          '', `بعد از دریافت پول: /paid ${order.id}`,
+        ].join('\n') });
+      } catch { /* admin unreachable must not break the customer view */ }
+      await vpnRender(configManualPayView(order, lang));
+      return;
+    }
+    if (payStarsM) {
+      const order = await getConfigOrder(user.id, payStarsM[1]);
+      if (!order || order.status !== 'pending_payment') { await vpnFail(order ? 'NOT_PAYABLE' : 'NOT_FOUND', 'vpn:my-services'); return; }
+      await vpnRender(configStarsInvoiceView(order, configStarsForToman(order.selection?.priceToman), lang));
+      return;
+    }
+    if (starsPayM) {
+      const order = await getConfigOrder(user.id, starsPayM[1]);
+      if (order && order.status === 'pending_payment' && !isExpired(order)) {
+        const stars = configStarsForToman(order.selection?.priceToman);
+        await api.sendInvoice({ chat_id: chatId,
+          title: lang === 'fa' ? 'پرداخت کانفیگ با استارز تلگرام' : 'Config payment with Telegram Stars',
+          description: `${lang === 'fa' ? order.selection?.planNameFa : order.selection?.planNameEn} · ${order.id}`,
+          payload: order.id, provider_token: '', currency: 'XTR',
+          prices: [{ label: lang === 'fa' ? 'استارز تلگرام' : 'Telegram Stars', amount: stars }] });
+      }
+      return;
+    }
+    if (starsStatusM) {
+      const order = await getConfigOrder(user.id, starsStatusM[1]);
+      await vpnRender(configStarsStatusView(order, lang));
+      return;
+    }
+    if (serviceM) {
+      const service = await getConfigService(user.id, serviceM[1]);
+      if (!service) { await vpnFail('NOT_FOUND', 'vpn:my-services'); return; }
+      // Strip the secret before rendering: the view only gets safe fields.
+      const { configLink, ...safe } = service;
+      void configLink;
+      const plan = await getConfigPlan(safe.planId);
+      const server = await getConfigServer(safe.serverId);
+      await vpnRender(configServiceView(safe, plan, server, lang));
+      return;
+    }
+    if (configGetM) {
+      // The link is sent only in a private chat, as a separate message.
+      const chatType = payload?.message?.chat?.type;
+      if (chatType && chatType !== 'private') {
+        await vpnRender({ text: lang === 'fa' ? '🔐 لینک کانفیگ فقط در چت خصوصی با ربات فرستاده می‌شود.' : '🔐 The config link is only sent in a private chat with the bot.', reply_markup: { inline_keyboard: [navRow(lang, `vpn:service:${configGetM[1]}`)] } });
+        return;
+      }
+      const priv = await getPrivateConfig(user.id, configGetM[1]);
+      if (!priv.ok) { await vpnFail(priv.code, `vpn:service:${configGetM[1]}`); return; }
+      try { await api.sendMessage({ chat_id: chatId, ...configLinkMessage(priv.configLink, priv.expiresAt, lang) }); } catch { await vpnFail('STORE_ERROR', `vpn:service:${configGetM[1]}`); return; }
+      await vpnRender({ text: lang === 'fa' ? '✅ لینک کانفیگ در پیام جداگانه فرستاده شد.' : '✅ The config link was sent in a separate message.', reply_markup: { inline_keyboard: [navRow(lang, `vpn:service:${configGetM[1]}`)] } });
+      return;
+    }
+    if (renewM) {
+      const service = await getConfigService(user.id, renewM[1]);
+      if (!service) { await vpnFail('NOT_FOUND', 'vpn:my-services'); return; }
+      if (service.status !== 'active' && service.status !== 'expired') { await vpnFail('SERVICE_NOT_RENEWABLE', `vpn:service:${service.id}`); return; }
+      const options = [];
+      for (const d of ALLOWED_DURATIONS_DAYS) {
+        const v = await validateConfigSelection({ planId: service.planId, volumeGb: service.volumeGbInitial, durationDays: d, location: service.serverId });
+        if (v.ok) options.push({ durationDays: d, priceToman: v.priceToman });
+      }
+      const plan = await getConfigPlan(service.planId);
+      await vpnRender(configRenewView(service, plan, options, lang));
+      return;
+    }
+    if (renewConfirmM) {
+      const key = `vpn:renew:${user.id}:${renewConfirmM[1]}:${renewConfirmM[2]}:${Math.floor(Date.now() / 60000)}`;
+      const r = await createConfigRenewalOrder(user, renewConfirmM[1], Number(renewConfirmM[2]), { idempotencyKey: key });
+      if (!r.ok) { await vpnFail(r.code, `vpn:service:${renewConfirmM[1]}`); return; }
+      await vpnRender(configInvoiceView(r.order, lang, await getBalance(user.id)));
+      return;
+    }
+    return; // unknown vpn:* callback: render nothing
+  }
+
+  // ---- Config admin panel (Phase 4): admin:vpn:* callbacks ----
+  // Server-side admin only: every action here re-checks ADMIN_CHAT_ID,
+  // and the store functions check it again. A normal user only ever
+  // sees the forbidden view; nothing is rendered and nothing changes.
+  if ((data ?? '').startsWith('admin:vpn')) {
+    const aRender = async (view) => { try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {} };
+    if (user.id !== ADMIN_CHAT_ID) { await aRender(adminConfigForbiddenView(lang)); return; }
+    const dashM = /^admin:vpn(?::dashboard)?$/.exec(data);
+    const salesM = /^admin:vpn:sales:(on|off)$/.exec(data);
+    const plansM = data === 'admin:vpn:plans';
+    const planM = /^admin:vpn:plan:([a-z0-9-]+)$/.exec(data);
+    const planNewM = data === 'admin:vpn:plan:new';
+    const planToggleM = /^admin:vpn:plan:toggle:([a-z0-9-]+)$/.exec(data);
+    const planArchiveM = /^admin:vpn:plan:archive:([a-z0-9-]+)$/.exec(data);
+    const planUnarchiveM = /^admin:vpn:plan:unarchive:([a-z0-9-]+)$/.exec(data);
+    const planMoveM = /^admin:vpn:plan:(up|down):([a-z0-9-]+)$/.exec(data);
+    const planLocModeM = /^admin:vpn:plan:locmode:([a-z0-9-]+):(all|selected|none)$/.exec(data);
+    const planLocM = /^admin:vpn:plan:loc:([a-z0-9-]+):([a-z0-9-]+)$/.exec(data);
+    const planDurM = /^admin:vpn:plan:dur:([a-z0-9-]+):(\d+)$/.exec(data);
+    const planDurPopM = /^admin:vpn:plan:durpop:([a-z0-9-]+)$/.exec(data);
+    const planVolM = /^admin:vpn:plan:vol:([a-z0-9-]+):(\d+)$/.exec(data);
+    const planEditM = /^admin:vpn:plan:edit:(name|icon|devices):([a-z0-9-]+)$/.exec(data);
+    const pricesM = /^admin:vpn:prices:([a-z0-9-]+)$/.exec(data);
+    const priceEditM = /^admin:vpn:prices:edit:([a-z0-9-]+):(\d+):(\d+)$/.exec(data);
+    const priceLocDelM = /^admin:vpn:prices:locdel:([a-z0-9-]+)$/.exec(data);
+    const serversM = data === 'admin:vpn:servers';
+    const serverM = /^admin:vpn:server:([a-z0-9-]+)$/.exec(data);
+    const serverNewM = data === 'admin:vpn:server:new';
+    const serverToggleM = /^admin:vpn:server:toggle:([a-z0-9-]+)$/.exec(data);
+    const serverMaintM = /^admin:vpn:server:maint:([a-z0-9-]+)$/.exec(data);
+    const serverArchiveM = /^admin:vpn:server:archive:([a-z0-9-]+)$/.exec(data);
+    const serverUnarchiveM = /^admin:vpn:server:unarchive:([a-z0-9-]+)$/.exec(data);
+    const serverReconcileM = /^admin:vpn:server:reconcile:([a-z0-9-]+)$/.exec(data);
+    const serverEditM = /^admin:vpn:server:edit:(name|city|capacity|note):([a-z0-9-]+)$/.exec(data);
+    const ordersM = /^admin:vpn:orders(?::(pending_payment|pending_fulfillment))?$/.exec(data);
+    const orderM = /^admin:vpn:order:([A-Za-z0-9-]+)$/.exec(data);
+    const orderApproveM = /^admin:vpn:order:approve:([A-Za-z0-9-]+)$/.exec(data);
+    const orderRejectM = /^admin:vpn:order:reject:([A-Za-z0-9-]+)$/.exec(data);
+    const orderCancelM = /^admin:vpn:order:cancel:([A-Za-z0-9-]+)$/.exec(data);
+    const orderRefundM = /^admin:vpn:order:refund:([A-Za-z0-9-]+)$/.exec(data);
+    const deliverM = /^admin:vpn:deliver:([A-Za-z0-9-]+)$/.exec(data);
+    const servicesM = /^admin:vpn:services(?::(active|expired|revoked))?$/.exec(data);
+    const serviceM = /^admin:vpn:service:([A-Za-z0-9-]+)$/.exec(data);
+    const serviceRevokeM = /^admin:vpn:service:revoke:([A-Za-z0-9-]+)$/.exec(data);
+    const serviceRestoreM = /^admin:vpn:service:restore:([A-Za-z0-9-]+)$/.exec(data);
+    const historyOrderM = /^admin:vpn:history:order:([A-Za-z0-9-]+)$/.exec(data);
+    const historyServiceM = /^admin:vpn:history:service:([A-Za-z0-9-]+)$/.exec(data);
+    const aFail = async (code, back) => aRender(adminConfigErrorView(code, lang, back));
+    const planDetail = async (planId) => {
+      const plan = await getConfigPlan(planId);
+      if (!plan) { await aFail('NOT_FOUND', 'admin:vpn:plans'); return; }
+      const [servers, durations, volumes, rules] = await Promise.all([getConfigServers(), getConfigDurations(), getConfigVolumes(), getPricingRules()]);
+      await aRender(adminConfigPlanView(plan, servers, durations, volumes, rules, lang));
+    };
+    const serverDetail = async (serverId) => {
+      const server = await getConfigServer(serverId);
+      if (!server) { await aFail('NOT_FOUND', 'admin:vpn:servers'); return; }
+      const [plans, services] = await Promise.all([getConfigPlans(), listAllConfigServices(200)]);
+      await aRender(adminConfigServerView(server, plans, services, lang));
+    };
+    const orderDetail = async (orderId) => {
+      const r = await getConfigOrderAdmin(user.id, orderId);
+      if (!r.ok) { await aFail(r.code, 'admin:vpn:orders'); return; }
+      await aRender(adminConfigOrderView(r.order, lang));
+    };
+    const serviceDetail = async (serviceId) => {
+      const sum = (await listAllConfigServices(200)).find((s) => s.id === serviceId);
+      if (!sum) { await aFail('NOT_FOUND', 'admin:vpn:services'); return; }
+      const r = await getConfigServiceAdmin(user.id, sum.userId, serviceId);
+      if (!r.ok) { await aFail(r.code, 'admin:vpn:services'); return; }
+      const [plan, server] = await Promise.all([getConfigPlan(r.service.planId), getConfigServer(r.service.serverId)]);
+      await aRender(adminConfigServiceView(r.service, plan, server, lang));
+    };
+    if (dashM) { await aRender(adminConfigDashboardView(await getConfigAdminStats(), await getConfigFlags(), lang)); return; }
+    if (salesM) {
+      const r = await setConfigFlags(user.id, { configSales: salesM[1] === 'on' });
+      if (!r.ok) { await aFail(r.code, 'admin:vpn:dashboard'); return; }
+      await aRender(adminConfigDashboardView(await getConfigAdminStats(), r.flags, lang)); return;
+    }
+    if (plansM) { await aRender(adminConfigPlansView(await getConfigPlans(), lang)); return; }
+    if (planNewM) {
+      await setCfgAdminWaiting(user.id, { kind: 'plan-new' });
+      await aRender(adminConfigPromptView('پلن جدید', 'نام فارسی | نام انگلیسی | آیکون | دستگاه مجاز — با | جدا کن. مثلاً: پلن اقتصادی | Economy | 🌱 | 2', 'admin:vpn:plans', lang));
+      return;
+    }
+    if (planM) { await planDetail(planM[1]); return; }
+    if (planToggleM) {
+      const plan = await getConfigPlan(planToggleM[1]);
+      if (!plan) { await aFail('NOT_FOUND', 'admin:vpn:plans'); return; }
+      const r = await upsertConfigPlan(user.id, { ...plan, available: plan.available !== true });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:plan:${plan.id}`); return; }
+      await planDetail(plan.id); return;
+    }
+    if (planArchiveM || planUnarchiveM) {
+      const id = (planArchiveM ?? planUnarchiveM)[1];
+      const plan = await getConfigPlan(id);
+      if (!plan) { await aFail('NOT_FOUND', 'admin:vpn:plans'); return; }
+      const pub = !!planUnarchiveM;
+      const r = await upsertConfigPlan(user.id, { ...plan, published: pub, ...(pub ? {} : { available: false }) });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:plan:${id}`); return; }
+      await planDetail(id); return;
+    }
+    if (planMoveM) {
+      const r = await moveConfigPlan(user.id, planMoveM[2], planMoveM[1]);
+      if (!r.ok) { await aFail(r.code, 'admin:vpn:plans'); return; }
+      await aRender(adminConfigPlansView(await getConfigPlans(), lang)); return;
+    }
+    if (planLocModeM) {
+      const plan = await getConfigPlan(planLocModeM[1]);
+      if (!plan) { await aFail('NOT_FOUND', 'admin:vpn:plans'); return; }
+      const r = await upsertConfigPlan(user.id, { ...plan, locationMode: planLocModeM[2] });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:plan:${plan.id}`); return; }
+      await planDetail(plan.id); return;
+    }
+    if (planLocM) {
+      const plan = await getConfigPlan(planLocM[1]);
+      if (!plan) { await aFail('NOT_FOUND', 'admin:vpn:plans'); return; }
+      const ids = new Set(plan.locationIds ?? []);
+      if (ids.has(planLocM[2])) ids.delete(planLocM[2]); else ids.add(planLocM[2]);
+      const r = await upsertConfigPlan(user.id, { ...plan, locationMode: 'selected', locationIds: [...ids] });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:plan:${plan.id}`); return; }
+      await planDetail(plan.id); return;
+    }
+    if (planDurM) {
+      const [planId, days] = [planDurM[1], Number(planDurM[2])];
+      const durations = await getConfigDurations();
+      const existing = durations.find((d) => d.planId === planId && d.durationDays === days);
+      const r = await upsertDurationOption(user.id, existing
+        ? { ...existing, active: existing.active !== true }
+        : { id: `dur-${planId}-${days}`, planId, durationDays: days, popular: days === 30, active: true });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:plan:${planId}`); return; }
+      await planDetail(planId); return;
+    }
+    if (planDurPopM) {
+      const planId = planDurPopM[1];
+      const durations = (await getConfigDurations()).filter((d) => d.planId === planId && d.active === true);
+      if (!durations.length) { await aFail('NOT_FOUND', `admin:vpn:plan:${planId}`); return; }
+      const cur = durations.find((d) => d.popular === true);
+      const sorted = [...durations].sort((a, b) => a.durationDays - b.durationDays);
+      const next = sorted[(sorted.findIndex((d) => d.id === cur?.id) + 1) % sorted.length];
+      if (cur && cur.id !== next.id) await upsertDurationOption(user.id, { ...cur, popular: false });
+      const r = await upsertDurationOption(user.id, { ...next, popular: true });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:plan:${planId}`); return; }
+      await planDetail(planId); return;
+    }
+    if (planVolM) {
+      const [planId, gb] = [planVolM[1], Number(planVolM[2])];
+      const volumes = await getConfigVolumes();
+      const existing = volumes.find((v) => v.planId === planId && v.volumeGb === gb);
+      const r = await upsertVolumeOption(user.id, existing
+        ? { ...existing, active: existing.active !== true }
+        : { id: `vol-${planId}-${gb}`, planId, volumeGb: gb, tier: tierForVolumeGb(gb), active: true });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:plan:${planId}`); return; }
+      await planDetail(planId); return;
+    }
+    if (planEditM) {
+      const [kind, planId] = [planEditM[1], planEditM[2]];
+      const plan = await getConfigPlan(planId);
+      if (!plan) { await aFail('NOT_FOUND', 'admin:vpn:plans'); return; }
+      const hints = {
+        name: 'نام فارسی | نام انگلیسی — با | جدا کن.',
+        icon: 'آیکون جدید را بفرست (مثلاً 🌱).',
+        devices: 'تعداد دستگاه مجاز را بفرست (عدد ۱ یا بیشتر).',
+      };
+      await setCfgAdminWaiting(user.id, { kind: `plan-${kind}`, planId });
+      await aRender(adminConfigPromptView(`ویرایش پلن ${plan.nameFa}`, hints[kind], `admin:vpn:plan:${planId}`, lang));
+      return;
+    }
+    if (pricesM) {
+      const plan = await getConfigPlan(pricesM[1]);
+      if (!plan) { await aFail('NOT_FOUND', 'admin:vpn:plans'); return; }
+      const [durations, volumes, rules] = await Promise.all([getConfigDurations(), getConfigVolumes(), getPricingRules()]);
+      await aRender(adminConfigPricesView(plan, durations, volumes, rules, lang)); return;
+    }
+    if (priceEditM) {
+      const [planId, gb, days] = [priceEditM[1], Number(priceEditM[2]), Number(priceEditM[3])];
+      const plan = await getConfigPlan(planId);
+      if (!plan) { await aFail('NOT_FOUND', 'admin:vpn:plans'); return; }
+      const rules = await getPricingRules();
+      const current = findPricingRule(rules, planId, gb, days, null);
+      await setCfgAdminWaiting(user.id, { kind: 'price', planId, gb, days });
+      await aRender(adminConfigPricePromptView(plan, gb, days, current?.priceToman ?? null, lang));
+      return;
+    }
+    if (priceLocDelM) {
+      const r = await removePricingRule(user.id, priceLocDelM[1]);
+      if (!r.ok) { await aFail(r.code, 'admin:vpn:dashboard'); return; }
+      const plan = await getConfigPlan(r.rule.planId);
+      if (!plan) { await aRender(adminConfigDashboardView(await getConfigAdminStats(), await getConfigFlags(), lang)); return; }
+      const [durations, volumes, rules] = await Promise.all([getConfigDurations(), getConfigVolumes(), getPricingRules()]);
+      await aRender(adminConfigPricesView(plan, durations, volumes, rules, lang)); return;
+    }
+    if (serversM) { await aRender(adminConfigServersView(await getConfigServers(), lang)); return; }
+    if (serverNewM) {
+      await setCfgAdminWaiting(user.id, { kind: 'server-new' });
+      await aRender(adminConfigPromptView('سرور جدید', 'نام | کشور (کد دوحرفی، مثلاً DE) | کشور فارسی | شهر | ظرفیت | پروتکل‌ها — با | جدا کن. مثلاً: Germany 1 | DE | آلمان | برلین | 100 | vless,vmess', 'admin:vpn:servers', lang));
+      return;
+    }
+    if (serverM) { await serverDetail(serverM[1]); return; }
+    if (serverToggleM || serverMaintM) {
+      const id = (serverToggleM ?? serverMaintM)[1];
+      const server = await getConfigServer(id);
+      if (!server) { await aFail('NOT_FOUND', 'admin:vpn:servers'); return; }
+      const next = serverMaintM
+        ? (server.status === 'maintenance' ? 'online' : 'maintenance')
+        : (server.status === 'online' ? 'offline' : 'online');
+      const r = await upsertConfigServer(user.id, { ...server, status: next });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:server:${id}`); return; }
+      await serverDetail(id); return;
+    }
+    if (serverArchiveM || serverUnarchiveM) {
+      const id = (serverArchiveM ?? serverUnarchiveM)[1];
+      const server = await getConfigServer(id);
+      if (!server) { await aFail('NOT_FOUND', 'admin:vpn:servers'); return; }
+      const r = await upsertConfigServer(user.id, { ...server, published: !!serverUnarchiveM });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:server:${id}`); return; }
+      await serverDetail(id); return;
+    }
+    if (serverReconcileM) {
+      const r = await reconcileConfigServerCapacity(user.id, serverReconcileM[1]);
+      if (!r.ok) { await aFail(r.code, `admin:vpn:server:${serverReconcileM[1]}`); return; }
+      await serverDetail(serverReconcileM[1]); return;
+    }
+    if (serverEditM) {
+      const [kind, serverId] = [serverEditM[1], serverEditM[2]];
+      const server = await getConfigServer(serverId);
+      if (!server) { await aFail('NOT_FOUND', 'admin:vpn:servers'); return; }
+      const hints = {
+        name: 'نام جدید سرور را بفرست.',
+        city: 'شهر جدید را بفرست (خالی = بدون شهر).',
+        capacity: 'ظرفیت جدید را بفرست (عدد صفر یا بیشتر).',
+        note: 'یادداشت داخلی جدید را بفرست (خالی = حذف یادداشت).',
+      };
+      await setCfgAdminWaiting(user.id, { kind: `server-${kind}`, serverId });
+      await aRender(adminConfigPromptView(`ویرایش سرور ${server.name}`, hints[kind], `admin:vpn:server:${serverId}`, lang));
+      return;
+    }
+    if (ordersM) {
+      const filter = ordersM[1] ?? 'all';
+      await aRender(adminConfigOrdersView(await listAllConfigOrders(50), filter, lang)); return;
+    }
+    if (orderM) { await orderDetail(orderM[1]); return; }
+    if (orderApproveM) {
+      const sum = await findConfigOrder(orderApproveM[1]);
+      if (!sum) { await aFail('NOT_FOUND', 'admin:vpn:orders'); return; }
+      const r = await markConfigOrderPaid(sum.userId, orderApproveM[1], { method: 'manual', actorId: user.id });
+      if (!r.ok) { await aFail(r.code, `admin:vpn:order:${orderApproveM[1]}`); return; }
+      if (!r.already) {
+        try { await api.sendMessage({ chat_id: sum.userId, text: `✅ پرداختت تأیید شد و سفارش کانفیگت ثبت شد. تحویل دستی شروع می‌شود.\n🧾 ${orderApproveM[1]}` }); } catch {}
+      }
+      await orderDetail(orderApproveM[1]); return;
+    }
+    if (orderRejectM) {
+      const sum = await findConfigOrder(orderRejectM[1]);
+      if (!sum) { await aFail('NOT_FOUND', 'admin:vpn:orders'); return; }
+      const r = await rejectConfigOrder(user.id, sum.userId, orderRejectM[1]);
+      if (!r.ok) { await aFail(r.code, `admin:vpn:order:${orderRejectM[1]}`); return; }
+      await orderDetail(orderRejectM[1]); return;
+    }
+    if (orderCancelM) {
+      const sum = await findConfigOrder(orderCancelM[1]);
+      if (!sum) { await aFail('NOT_FOUND', 'admin:vpn:orders'); return; }
+      const r = await cancelConfigOrder(user.id, sum.userId, orderCancelM[1]);
+      if (!r.ok) { await aFail(r.code, `admin:vpn:order:${orderCancelM[1]}`); return; }
+      await orderDetail(orderCancelM[1]); return;
+    }
+    if (orderRefundM) {
+      const sum = await findConfigOrder(orderRefundM[1]);
+      if (!sum) { await aFail('NOT_FOUND', 'admin:vpn:orders'); return; }
+      const r = await refundConfigOrder(api, user.id, sum.userId, orderRefundM[1]);
+      if (!r.ok) { await aFail(r.code, `admin:vpn:order:${orderRefundM[1]}`); return; }
+      await orderDetail(orderRefundM[1]); return;
+    }
+    if (deliverM) {
+      const r = await getConfigOrderAdmin(user.id, deliverM[1]);
+      if (!r.ok) { await aFail(r.code, 'admin:vpn:orders'); return; }
+      if (r.order.status !== 'pending_fulfillment') { await aFail('NOT_DELIVERABLE', `admin:vpn:order:${deliverM[1]}`); return; }
+      await setCfgAdminWaiting(user.id, { kind: 'deliver', orderId: r.order.id, userId: r.order.userId });
+      await aRender(adminConfigDeliverPromptView(r.order, lang));
+      return;
+    }
+    if (servicesM) {
+      const filter = servicesM[1] ?? 'all';
+      await aRender(adminConfigServicesView(await listAllConfigServices(50), filter, lang)); return;
+    }
+    if (serviceM) { await serviceDetail(serviceM[1]); return; }
+    if (serviceRevokeM || serviceRestoreM) {
+      const id = (serviceRevokeM ?? serviceRestoreM)[1];
+      const sum = (await listAllConfigServices(200)).find((s) => s.id === id);
+      if (!sum) { await aFail('NOT_FOUND', 'admin:vpn:services'); return; }
+      const r = serviceRevokeM
+        ? await revokeConfigService(user.id, sum.userId, id)
+        : await restoreConfigService(user.id, sum.userId, id);
+      if (!r.ok) { await aFail(r.code, `admin:vpn:service:${id}`); return; }
+      await serviceDetail(id); return;
+    }
+    if (historyOrderM) {
+      const r = await getConfigOrderAdmin(user.id, historyOrderM[1]);
+      if (!r.ok) { await aFail(r.code, 'admin:vpn:orders'); return; }
+      await aRender(adminConfigHistoryView('order', r.order.id, r.order.timeline ?? [], lang)); return;
+    }
+    if (historyServiceM) {
+      const sum = (await listAllConfigServices(200)).find((s) => s.id === historyServiceM[1]);
+      if (!sum) { await aFail('NOT_FOUND', 'admin:vpn:services'); return; }
+      const r = await getConfigServiceAdmin(user.id, sum.userId, historyServiceM[1]);
+      if (!r.ok) { await aFail(r.code, 'admin:vpn:services'); return; }
+      await aRender(adminConfigHistoryView('service', r.service.id, r.service.timeline ?? [], lang)); return;
+    }
+    return; // unknown admin:vpn:* callback: render nothing
+  }
+
   // Shop category screens: shop:cat:<id> opens, shop:notify:<id> toggles notify-me.
   const starsAct=/^shop:stars:(pay|status|cancel):([A-Za-z0-9-]+)$/.exec(data??'');
   if(starsAct){
@@ -506,7 +982,8 @@ export default async function (payload) {
   const sub=/^shop:(?:refresh:)?sub:([a-z0-9]+)$/.exec(data??'');
   const prod=/^shop:(?:refresh:)?product:([a-z0-9_-]+)$/.exec(data??'');
   const grp=/^shop:group:([a-z]+)$/.exec(data??'');
-  if(!view && grp && shopGroup(grp[1])) view=shopGroupView(shopGroup(grp[1]),lang);
+  if(!view && grp && grp[1]==='config') view=await configStoreView(await getConfigCatalog(),lang);
+  else if(!view && grp && shopGroup(grp[1])) view=shopGroupView(shopGroup(grp[1]),lang);
   else if(!view && data==='shop:refresh:aihub') view=await shopAiHubView(lang);
   else if(!view && sub && aiSubcategory(sub[1])) view=await shopProductListView(`🔑 ${lang==='fa'?'کلید API':'API KEYS'} ${lang==='fa'?aiSubcategory(sub[1]).nameFa:aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub');
   else if(!view && prod && shopProduct(prod[1])) { await recordRecentView(user.id, prod[1]); view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1])); }
