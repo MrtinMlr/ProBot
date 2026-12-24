@@ -5,6 +5,7 @@ import { getUsdToman } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
 import { paginate, productReviews, renewalReminders } from './features.js';
 import { shopProduct } from './shop.js';
+import { listConfigPlans, listConfigServices, listConfigOrders } from './config_store.js';
 
 // Main menu + profile layout inspired by common shop bots: two-column
 // green (success) buttons, profile with balance/spent/orders and a green
@@ -427,6 +428,34 @@ export function orderCreatedView(order, lang = 'fa') {
     navRow(lang, 'purchases'),
   ] } };
 }
+export async function configPlansView(lang = 'fa') {
+  const fa = lang === 'fa', plans = await listConfigPlans();
+  const rows = plans.map((p) => [cb(`🛡 ${p.name} · ${Number(p.price).toLocaleString('en-US')} تومان`, `vpn:plan:${p.id}`, 'success')]);
+  rows.push([cb(fa ? '📡 سرویس‌های من' : '📡 My services', 'vpn:services', 'primary')]);
+  rows.push(navRow(lang, 'shop'));
+  return { text: fa ? '🛡 فروش کانفیگ\n\nپلن موردنظرت رو انتخاب کن:' : '🛡 Config store\n\nChoose a plan:', reply_markup: { inline_keyboard: rows } };
+}
+export async function configPlanView(plan, lang = 'fa') {
+  const fa = lang === 'fa';
+  if (!plan) return { text: fa ? 'این پلن پیدا نشد یا دیگر قابل فروش نیست.' : 'This plan is unavailable.', reply_markup: { inline_keyboard: [navRow(lang, 'vpn:plans')] } };
+  const text = [`🛡 ${plan.name}`, '', `💵 قیمت: ${Number(plan.price).toLocaleString('en-US')} تومان`, `🌍 سرور: ${plan.serverId || '—'}`, `🔌 پروتکل: ${plan.protocol || '—'}`, `📦 حجم: ${plan.volume || '—'}`, `⏱ اعتبار: ${plan.duration || '—'}`, '', plan.description || ''].join('\n');
+  return { text, reply_markup: { inline_keyboard: [[cb(fa ? '✅ ثبت سفارش' : '✅ Place order', `vpn:order:${plan.id}`, 'success')], navRow(lang, 'vpn:plans')] } };
+}
+export function configOrderCreatedView(order, lang = 'fa', support = '') {
+  const fa = lang === 'fa';
+  const text = [fa ? '✅ سفارش کانفیگ ثبت شد' : '✅ Config order created', '', `🧾 ${order.id}`, `🛡 ${order.planSnapshot?.name || 'Config'}`, `📌 وضعیت: ${fa ? 'در انتظار پرداخت' : 'Pending payment'}`, '', fa ? `برای پرداخت، شماره سفارش را به پشتیبانی @${support} بفرست.` : `Send the order ID to @${support} to complete payment.`].join('\n');
+  return { text, reply_markup: { inline_keyboard: [[cb(fa ? '📡 سرویس‌های من' : '📡 My services', 'vpn:services', 'primary')], navRow(lang, 'vpn:plans')] } };
+}
+export async function configServicesView(userId, lang = 'fa') {
+  const fa = lang === 'fa', services = await listConfigServices(userId), orders = await listConfigOrders({ userId }), rows = [];
+  for (const service of services) rows.push([cb(`${service.status === 'active' ? '🟢' : service.status === 'expired' ? '⌛' : '🔴'} ${service.planSnapshot?.name || service.id}`, `vpn:get:${service.id}`, service.status === 'active' ? 'success' : 'primary')]);
+  if (!rows.length) rows.push([cb(fa ? '🛡 خرید کانفیگ' : '🛡 Buy config', 'vpn:plans', 'success')]);
+  rows.push(navRow(lang, 'shop'));
+  const pending = orders.filter((o) => ['pending_payment', 'pending_fulfillment'].includes(o.status));
+  const pendingText = pending.length ? `\n\n⏳ سفارش‌های در انتظار:\n${pending.map((o) => `${o.id} · ${o.status === 'pending_payment' ? 'پرداخت' : 'تحویل'}`).join('\n')}` : '';
+  return { text: fa ? `📡 سرویس‌های کانفیگ من\n\nبرای دریافت لینک روی سرویس بزن:${pendingText}` : `📡 My config services\n\nTap a service to receive its link:${pendingText}`, reply_markup: { inline_keyboard: rows } };
+}
+
 export function shopView(lang = 'fa', recentProducts = []) {
   const s = t(lang), fa = lang === 'fa';
   const rows = [
@@ -435,8 +464,12 @@ export function shopView(lang = 'fa', recentProducts = []) {
   const groups = SHOP_GROUPS;
   // RTL: the second button in a row renders on the right, so each pair is
   // reversed to put the first group (AI) on the right (Martin).
-  for (let i = 0; i < groups.length; i += 2)
-    rows.push(groups.slice(i, i + 2).reverse().map((g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary')));
+  for (let i = 0; i < groups.length; i += 2) {
+    const pair = groups.slice(i, i + 2);
+    const row = pair.reverse().map((g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary'));
+    if (pair.some((g) => g.id === 'entertainment')) row.push(cb(fa ? '🛡 کانفیگ' : '🛡 Configs', 'vpn:plans', 'success'));
+    rows.push(row);
+  }
   // Last viewed (max 2): full-width green rows below the groups, above
   // cart/favorites.
   for (const p of (recentProducts ?? []).slice(0, 2))

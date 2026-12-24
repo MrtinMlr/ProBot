@@ -2,6 +2,7 @@ import { api } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, profileView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
+  configPlansView, configPlanView, configOrderCreatedView, configServicesView,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView,
@@ -14,12 +15,13 @@ import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatc
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
-import { ADMIN_CHAT_ID } from '../lib/config.js';
+import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
 import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
 import { getUsdToman } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup } from '../lib/cardgozar.js';
+import { listConfigPlans, createConfigOrder, getConfigSecret } from '../lib/config_store.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
@@ -449,6 +451,44 @@ export default async function (payload) {
       view=starsStatusView(order,lang);
     }
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    return;
+  }
+  if (data === 'vpn:plans') {
+    view = await configPlansView(lang);
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
+    return;
+  }
+  if (data === 'vpn:services') {
+    view = await configServicesView(user.id, lang);
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
+    return;
+  }
+  const vpnPlan = /^vpn:plan:([^:]+)$/.exec(data ?? '');
+  if (vpnPlan) {
+    view = await configPlanView((await listConfigPlans()).find((p) => p.id === vpnPlan[1]), lang);
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
+    return;
+  }
+  const vpnOrder = /^vpn:order:([^:]+)$/.exec(data ?? '');
+  if (vpnOrder) {
+    const order = await createConfigOrder(user, vpnOrder[1], payload.id ?? null);
+    if (!order) {
+      view = await configPlansView(lang);
+      view.text = lang === 'fa' ? 'این پلن دیگر موجود نیست. لطفاً یکی از پلن‌های فعال را انتخاب کن.' : 'This plan is no longer available. Choose an active plan.';
+    } else {
+      view = configOrderCreatedView(order, lang, SUPPORT_USERNAME);
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🛡 سفارش کانفیگ جدید\n🧾 ${order.id}\n👤 ${user.username ? '@' + user.username : user.id}\n💵 ${Number(order.amount).toLocaleString('en-US')} تومان` }); } catch {}
+    }
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
+    return;
+  }
+  const vpnSecret = /^vpn:get:([^:]+)$/.exec(data ?? '');
+  if (vpnSecret) {
+    const secret = await getConfigSecret(vpnSecret[1], user.id);
+    view = secret
+      ? { text: lang === 'fa' ? `🔐 کانفیگ شما\n\n${secret}\n\nاین لینک خصوصی است؛ آن را برای دیگران ارسال نکن.` : `🔐 Your config\n\n${secret}\n\nKeep this link private.`, reply_markup: { inline_keyboard: [navRow(lang, 'vpn:services')] } }
+      : { text: lang === 'fa' ? 'این سرویس پیدا نشد یا به شما تعلق ندارد.' : 'Service not found or not owned by you.', reply_markup: { inline_keyboard: [navRow(lang, 'vpn:services')] } };
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
     return;
   }
   const pay=/^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');

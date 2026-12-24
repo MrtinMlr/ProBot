@@ -1,7 +1,7 @@
 import { api, InputFile } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
-  channelsView, supportView, helpView, settingsView, shopView,
+  channelsView, supportView, helpView, settingsView, shopView, configServicesView,
   addFundsView, purchasesView, topupsView, promoView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
   searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView,
@@ -18,6 +18,7 @@ import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman } from '../lib/rates.js';
+import { listConfigOrders, confirmConfigPayment, rejectConfigOrder, fulfillConfigOrder } from '../lib/config_store.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { setMarketingOptOut } from '../lib/marketing.js';
@@ -230,8 +231,29 @@ export default async function (payload) {
   // Direct order-id tracking: sending PB-... anytime shows the order.
   if (/^PB-[A-Za-z0-9-]+$/i.test(text))
     return send(trackOrderView(await getOrder(user.id, text.toUpperCase()), lang));
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex')) {
+  if (command === '/configs' || command === '/vpn') return send(await configServicesView(user.id, lang));
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex' || command === '/vpnorders' || command === '/vpnconfirm' || command === '/vpnreject' || command === '/vpnfulfill')) {
     const arg = text.slice(command.length).trim();
+    if (command === '/vpnorders') {
+      const orders = (await listConfigOrders()).filter((o) => ['pending_payment', 'pending_fulfillment'].includes(o.status)).slice(0, 30);
+      return send({ text: orders.length ? ['🛡 سفارش‌های کانفیگ', '', ...orders.map((o) => `${o.id} · ${o.status} · ${o.amount} تومان · کاربر ${o.userId}`)].join('\n') : '✅ سفارش کانفیگ معلقی نیست.' });
+    }
+    if (command === '/vpnconfirm' || command === '/vpnreject') {
+      const id = arg.split(/\s+/)[0];
+      if (!id) return send({ text: `استفاده: ${command} VPN_ID` });
+      const order = command === '/vpnconfirm' ? await confirmConfigPayment(id) : await rejectConfigOrder(id);
+      if (!order) return send({ text: '❌ سفارش پیدا نشد یا وضعیت آن قابل تغییر نیست.' });
+      try { await api.sendMessage({ chat_id: order.userId, text: command === '/vpnconfirm' ? `✅ پرداخت سفارش کانفیگ ${order.id} تأیید شد. پس از تحویل، کانفیگ برایت ارسال می‌شود.` : `❌ سفارش کانفیگ ${order.id} رد شد.` }); } catch {}
+      return send({ text: `✅ وضعیت ${order.id}: ${order.status}` });
+    }
+    if (command === '/vpnfulfill') {
+      const [id, ...secretParts] = arg.split(/\s+/); const secret = secretParts.join(' ');
+      if (!id || !secret) return send({ text: 'استفاده: /vpnfulfill VPN_ID vless://... یا https://...' });
+      const result = await fulfillConfigOrder(id, secret);
+      if (result.error) return send({ text: `❌ تحویل انجام نشد: ${result.error}` });
+      try { await api.sendMessage({ chat_id: result.service.userId, text: `✅ کانفیگت آماده شد.\n🧾 سفارش: ${id}\n\n${result.service.configSecret}\n\nاز بخش «سرویس‌های من» هم می‌توانی دوباره دریافتش کنی.` }); } catch {}
+      return send({ text: `✅ سفارش ${id} فعال و برای کاربر ارسال شد.` });
+    }
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
       const uid = Number(uidRaw);
