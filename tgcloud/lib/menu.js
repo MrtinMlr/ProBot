@@ -430,27 +430,42 @@ export function orderCreatedView(order, lang = 'fa') {
 }
 export async function configPlansView(lang = 'fa') {
   const fa = lang === 'fa', plans = await listConfigPlans();
-  const rows = plans.map((p) => [cb(`🛡 ${p.name} · ${Number(p.price).toLocaleString('en-US')} تومان`, `vpn:plan:${p.id}`, 'success')]);
-  rows.push([cb(fa ? '📡 سرویس‌های من' : '📡 My services', 'vpn:services', 'primary')]);
+  const rows = plans.map((p) => [cb(`🛡 ${p.name}`, `vpn:plan:${p.id}`, 'success')]);
+  rows.push([cb(fa ? '📦 کانفیگ‌های من' : '📦 My configs', 'vpn:my-services', 'primary'), cb(fa ? '🛒 خرید کانفیگ' : '🛒 Buy config', 'vpn:store', 'success')]);
   rows.push(navRow(lang, 'shop'));
-  return { text: fa ? '🛡 فروش کانفیگ\n\nپلن موردنظرت رو انتخاب کن:' : '🛡 Config store\n\nChoose a plan:', reply_markup: { inline_keyboard: rows } };
+  return { text: fa ? '🛒 خرید کانفیگ\n\n📍 لطفاً پلن موردنظر خود را انتخاب کنید.\n🌍 لوکیشن و گزینه‌های واقعی اینجا نمایش داده می‌شوند:' : '🛒 Buy config\n\nChoose an available plan:', reply_markup: { inline_keyboard: rows } };
 }
 export async function configPlanView(plan, lang = 'fa') {
   const fa = lang === 'fa';
   if (!plan) return { text: fa ? 'این پلن پیدا نشد یا دیگر قابل فروش نیست.' : 'This plan is unavailable.', reply_markup: { inline_keyboard: [navRow(lang, 'vpn:plans')] } };
   const location = plan.server ? `${plan.server.flag || '🌍'} ${plan.server.country || '—'}${plan.server.city ? ` · ${plan.server.city}` : ''}` : (plan.serverId || '—');
-  const text = [`🛡 ${plan.name}`, '', `💵 قیمت: ${Number(plan.price).toLocaleString('en-US')} تومان`, `🌍 سرور: ${location}`, `🔌 پروتکل: ${plan.protocol || '—'}`, `📦 حجم: ${plan.volume || '—'}`, `⏱ اعتبار: ${plan.duration || '—'}`, '', plan.description || ''].join('\n');
-  return { text, reply_markup: { inline_keyboard: [[cb(fa ? '✅ ثبت سفارش' : '✅ Place order', `vpn:order:${plan.id}`, 'success')], navRow(lang, 'vpn:plans')] } };
+  const variants = plan.variants ?? [{ id: 'default', durationValue: plan.durationValue ?? 30, durationUnit: plan.durationUnit ?? 'day', durationDays: plan.durationDays ?? 30, volume: plan.volume ?? '', price: plan.price }];
+  const durations = [...new Map(variants.map((v) => [`${v.durationValue}-${v.durationUnit}`, v])).values()];
+  const rows = durations.map((v) => [cb(`${v.durationValue} ${v.durationUnit === 'month' ? (fa ? 'ماه' : 'months') : v.durationUnit === 'year' ? (fa ? 'سال' : 'years') : (fa ? 'روز' : 'days')}`, `vpn:duration:${plan.id}:${v.durationValue}-${v.durationUnit}`, 'primary')]);
+  rows.push([cb(fa ? '📦 کانفیگ‌های من' : '📦 My configs', 'vpn:my-services', 'primary')], navRow(lang, 'vpn:store'));
+  const text = [`🛡 ${plan.name}`, '', `🌍 لوکیشن: ${location}`, `🔌 پروتکل: ${plan.protocol || '—'}`, '', fa ? '⏳ مدت اشتراک را انتخاب کنید:' : 'Choose subscription duration:', '', plan.description || ''].join('\n');
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+export function configDurationView(plan, durationKey, lang = 'fa') {
+  const fa = lang === 'fa'; const source = plan?.variants?.length ? plan.variants : plan ? [{ id: 'default', durationValue: plan.durationValue ?? 30, durationUnit: plan.durationUnit ?? 'day', durationDays: plan.durationDays ?? 30, volume: plan.volume ?? '', price: plan.price }] : []; const variants = source.filter((v) => `${v.durationValue}-${v.durationUnit}` === durationKey);
+  const rows = variants.map((v) => [cb(`${v.volume || (fa ? 'حجم نامشخص' : 'Volume')} · ${Number(v.price).toLocaleString('en-US')} تومان`, `vpn:checkout:${plan.id}:${v.id}`, 'success')]);
+  rows.push(navRow(lang, `vpn:plan:${plan?.id ?? ''}`));
+  return { text: fa ? `📦 حجم سرویس\n\n⏳ مدت انتخاب‌شده: ${durationKey}\nحجم و قیمت نهایی را انتخاب کنید:` : `📦 Service volume\n\nSelected duration: ${durationKey}\nChoose volume and final price:`, reply_markup: { inline_keyboard: rows } };
+}
+export function configCheckoutView(plan, variant, lang = 'fa') {
+  const fa = lang === 'fa'; const location = plan?.server ? `${plan.server.flag || '🌍'} ${plan.server.country || ''} ${plan.server.city || ''}` : (plan?.serverId || '—');
+  const text = [fa ? '🛡 خلاصه سفارش کانفیگ' : '🛡 Config order summary', '', `📍 لوکیشن: ${location}`, `⏳ مدت: ${variant.durationValue} ${variant.durationUnit}`, `📦 حجم: ${variant.volume || '—'}`, `💰 مبلغ نهایی: ${Number(variant.price).toLocaleString('en-US')} تومان`, '', fa ? 'آیا سفارش را تأیید می‌کنید؟' : 'Confirm this order?'].join('\n');
+  return { text, reply_markup: { inline_keyboard: [[cb(fa ? '✅ تأیید و ادامه پرداخت' : '✅ Confirm and pay', `vpn:order:${plan.id}:${variant.id}`, 'success')], [cb(fa ? '↩️ تغییر انتخاب' : '↩️ Change selection', `vpn:plan:${plan.id}`, 'primary'), cb(fa ? '❌ انصراف' : '❌ Cancel', 'vpn:store', 'danger')]] } };
 }
 export function configOrderCreatedView(order, lang = 'fa', support = '') {
   const fa = lang === 'fa';
   const text = [fa ? '✅ سفارش کانفیگ ثبت شد' : '✅ Config order created', '', `🧾 ${order.id}`, `🛡 ${order.planSnapshot?.name || 'Config'}`, `📌 وضعیت: ${fa ? 'در انتظار پرداخت' : 'Pending payment'}`, '', fa ? `برای پرداخت، شماره سفارش را به پشتیبانی @${support} بفرست.` : `Send the order ID to @${support} to complete payment.`].join('\n');
-  return { text, reply_markup: { inline_keyboard: [[cb(fa ? '📡 سرویس‌های من' : '📡 My services', 'vpn:services', 'primary')], navRow(lang, 'vpn:plans')] } };
+  return { text, reply_markup: { inline_keyboard: [[cb(fa ? '📦 کانفیگ‌های من' : '📦 My configs', 'vpn:my-services', 'primary')], navRow(lang, 'vpn:store')] } };
 }
 export async function configServicesView(userId, lang = 'fa') {
   const fa = lang === 'fa', services = await listConfigServices(userId), orders = await listConfigOrders({ userId }), rows = [];
-  for (const service of services) rows.push([cb(`${service.status === 'active' ? '🟢' : service.status === 'expired' ? '⌛' : '🔴'} ${service.planSnapshot?.name || service.id}`, `vpn:get:${service.id}`, service.status === 'active' ? 'success' : 'primary')]);
-  if (!rows.length) rows.push([cb(fa ? '🛡 خرید کانفیگ' : '🛡 Buy config', 'vpn:plans', 'success')]);
+  for (const service of services) rows.push([cb(`${service.status === 'active' ? '🟢' : service.status === 'expired' ? '⌛' : '🔴'} ${service.planSnapshot?.name || service.id}`, `vpn:config:get:${service.id}`, service.status === 'active' ? 'success' : 'primary')]);
+  if (!rows.length) rows.push([cb(fa ? '🛒 خرید کانفیگ' : '🛒 Buy config', 'vpn:store', 'success')]);
   rows.push(navRow(lang, 'shop'));
   const pending = orders.filter((o) => ['pending_payment', 'paid', 'pending_fulfillment'].includes(o.status));
   const pendingText = pending.length ? `\n\n⏳ سفارش‌های در انتظار:\n${pending.map((o) => `${o.id} · ${o.status === 'pending_payment' ? 'پرداخت' : 'تحویل'}`).join('\n')}` : '';

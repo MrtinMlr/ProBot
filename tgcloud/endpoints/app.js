@@ -135,7 +135,7 @@ export default async function (input, ctx) {
     case 'config:plans':
       return { ok: true, plans: await listConfigPlans(), servers: await listConfigServers() };
     case 'config:order': {
-      const order = await createConfigOrder(user, String(input.planId ?? ''), String(input.idempotencyKey ?? '').slice(0, 80) || null);
+      const order = await createConfigOrder(user, String(input.planId ?? ''), String(input.idempotencyKey ?? '').slice(0, 80) || null, { variantId: String(input.variantId ?? 'default') });
       if (!order) throw new EndpointError('پلن کانفیگ پیدا نشد یا ظرفیت آن تکمیل شده است.');
       try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🛡 سفارش کانفیگ جدید\n🧾 ${order.id}\n👤 ${order.username ? '@'+order.username : order.userId}\n💵 ${order.amount}` }); } catch {}
       return { ok: true, order: { ...order, configSecret: undefined }, support: SUPPORT_USERNAME, profile: await profile(user) };

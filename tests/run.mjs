@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard, configPlansView, configPlanView, configDurationView, configCheckoutView, configServicesView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -1326,5 +1326,21 @@ await test('config: capacity, structured duration, secret isolation and idempote
   assert.equal(duplicate.error, 'ALREADY_FULFILLED');
   assert.equal((await revokeConfigService(services[0].id, 1)).status, 'revoked');
   assert.equal(await getConfigSecret(services[0].id, user.id), null, 'revoked service cannot reveal secret');
+});
+await test('config: Telegram store navigation separates buying from my services', async () => {
+  const server = await saveConfigServer({ name: 'London', country: 'UK', countryCode: 'GB', city: 'London', flag: '🇬🇧' });
+  const plan = await saveConfigPlan({ name: 'Variant plan', price: 100000, durationValue: 1, durationUnit: 'month', serverId: server.id, variants: [
+    { id: 'm1-10', durationValue: 1, durationUnit: 'month', volume: '10 GB', price: 100000 },
+    { id: 'm2-20', durationValue: 2, durationUnit: 'month', volume: '20 GB', price: 180000 },
+  ] }, 1);
+  const store = await configPlansView('fa');
+  assert.ok(store.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === 'vpn:my-services'));
+  const detail = await configPlanView((await listConfigPlans()).find((p) => p.id === plan.id), 'fa');
+  assert.ok(detail.reply_markup.inline_keyboard.flat().some((b) => b.callback_data.startsWith(`vpn:duration:${plan.id}:`)));
+  const duration = configDurationView((await listConfigPlans()).find((p) => p.id === plan.id), '1-month', 'fa');
+  assert.ok(duration.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === `vpn:checkout:${plan.id}:m1-10`));
+  const summary = configCheckoutView(plan, { durationValue: 1, durationUnit: 'month', volume: '10 GB', price: 100000, id: 'm1-10' }, 'fa');
+  assert.ok(summary.text.includes('خلاصه سفارش'));
+  assert.equal((await configServicesView(1901, 'fa')).reply_markup.inline_keyboard.flat().at(0).callback_data, 'vpn:store');
 });
 console.log(`TESTS PASS (${passed})`);

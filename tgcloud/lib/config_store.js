@@ -27,6 +27,15 @@ function legacyDuration(input = {}) {
   const unit = /ماه|month/i.test(match[2] ?? '') ? 'month' : /سال|year/i.test(match[2] ?? '') ? 'year' : 'day';
   return durationParts({ durationValue: Number(match[1]), durationUnit: unit });
 }
+function normalizeVariants(input = {}, base) {
+  const source = Array.isArray(input.variants) ? input.variants : [];
+  const variants = source.map((item, index) => {
+    const duration = durationParts(item); const itemPrice = Number(item.price);
+    if (!duration || !Number.isFinite(itemPrice) || itemPrice < 0) return null;
+    return { id: String(item.id || `VAR_${index + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40), durationValue: duration.durationValue, durationUnit: duration.durationUnit, durationDays: duration.durationDays, volume: String(item.volume ?? '').slice(0, 80), price: itemPrice };
+  }).filter(Boolean);
+  return variants.length ? variants.slice(0, 100) : [{ id: 'default', durationValue: base.durationValue, durationUnit: base.durationUnit, durationDays: base.durationDays, volume: String(input.volume ?? '').slice(0, 80), price: Number(input.price) }];
+}
 function publicPlan(plan) {
   if (!plan) return null;
   const { configSecret, reservedCapacity, ...safe } = plan;
@@ -62,6 +71,7 @@ export async function saveConfigPlan(input = {}, by = null) {
   if (!name || !Number.isFinite(price) || price < 0) return null;
   const duration = legacyDuration(input);
   if (!duration) return null;
+  const variants = normalizeVariants(input, duration);
   const serverId = String(input.serverId ?? '').trim().slice(0, 80);
   if (serverId && !(await read(KEYS.servers)).some((s) => s.id === serverId)) return null;
   const plans = await read(KEYS.plans);
@@ -70,7 +80,7 @@ export async function saveConfigPlan(input = {}, by = null) {
   if (rawCapacity != null && (!Number.isFinite(rawCapacity) || rawCapacity < 0)) return null;
   const record = { id: existing?.id ?? makeId('PLN'), name, description: String(input.description ?? '').slice(0, 1000), price,
     duration: `${duration.durationValue} ${duration.durationUnit}`, ...duration, volume: String(input.volume ?? '').slice(0, 80), serverId,
-    protocol: String(input.protocol ?? '').slice(0, 40), status: input.status === 'inactive' ? 'inactive' : 'active', capacity: rawCapacity == null ? null : Math.floor(rawCapacity),
+    protocol: String(input.protocol ?? '').slice(0, 40), variants, status: input.status === 'inactive' ? 'inactive' : 'active', capacity: rawCapacity == null ? null : Math.floor(rawCapacity),
     reservedCapacity: existing?.reservedCapacity ?? 0, soldCount: existing?.soldCount ?? 0, sortOrder: Number.isFinite(Number(input.sortOrder)) ? Number(input.sortOrder) : 0,
     createdAt: existing?.createdAt ?? now(), updatedAt: now(), createdBy: existing?.createdBy ?? by };
   const next = existing ? plans.map((p) => p.id === record.id ? record : p) : [record, ...plans];
@@ -99,9 +109,12 @@ export async function createConfigOrder(user, planId, idempotencyKey = null, opt
     const plans = await read(KEYS.plans); const plan = plans.find((p) => p.id === planId && p.status === 'active');
     if (!plan || (plan.capacity != null && plan.capacity - (plan.soldCount ?? 0) - (plan.reservedCapacity ?? 0) <= 0)) return null;
     if (plan.serverId && !(await read(KEYS.servers)).some((s) => s.id === plan.serverId && s.status === 'active')) return null;
-    const timestamp = now(); const snapshot = { ...plan };
+    const legacyVariant = { id: 'default', durationValue: plan.durationValue ?? 30, durationUnit: plan.durationUnit ?? 'day', durationDays: plan.durationDays ?? 30, volume: plan.volume ?? '', price: plan.price };
+    const selectedVariant = (plan.variants ?? []).find((variant) => variant.id === options.variantId) ?? (plan.variants ?? [])[0] ?? legacyVariant;
+    if (!selectedVariant) return null;
+    const timestamp = now(); const snapshot = { ...plan, ...selectedVariant, variantId: selectedVariant.id };
     if (plan.capacity != null) plan.reservedCapacity = (plan.reservedCapacity ?? 0) + 1;
-    const order = { id: makeId('VPN'), userId: user.id, username: user.username ?? null, planId: plan.id, planSnapshot: snapshot, amount: plan.price, status: 'pending_payment', paymentStatus: 'pending', fulfillmentStatus: 'not_started', kind: options.kind === 'renewal' ? 'renewal' : 'new', linkedServiceId: options.linkedServiceId ?? null, idempotencyKey: idempotencyKey ?? null, history: [{ at: timestamp, previousStatus: null, newStatus: 'pending_payment', actorId: user.id }], createdAt: timestamp, updatedAt: timestamp };
+    const order = { id: makeId('VPN'), userId: user.id, username: user.username ?? null, planId: plan.id, planSnapshot: snapshot, amount: selectedVariant.price, status: 'pending_payment', paymentStatus: 'pending', fulfillmentStatus: 'not_started', kind: options.kind === 'renewal' ? 'renewal' : 'new', linkedServiceId: options.linkedServiceId ?? null, idempotencyKey: idempotencyKey ?? null, history: [{ at: timestamp, previousStatus: null, newStatus: 'pending_payment', actorId: user.id }], createdAt: timestamp, updatedAt: timestamp };
     await write(KEYS.plans, plans.map((p) => p.id === plan.id ? plan : p));
     await write(userOrders(user.id), [order, ...existingOrders].slice(0, 200));
     const all = await read(KEYS.orders); await write(KEYS.orders, [order, ...all.filter((x) => x.id !== order.id)].slice(0, 5000)); return publicOrder(order);

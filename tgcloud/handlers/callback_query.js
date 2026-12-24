@@ -2,7 +2,7 @@ import { api } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, profileView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
-  configPlansView, configPlanView, configOrderCreatedView, configServicesView,
+  configPlansView, configPlanView, configDurationView, configCheckoutView, configOrderCreatedView, configServicesView,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView,
@@ -453,12 +453,12 @@ export default async function (payload) {
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
-  if (data === 'vpn:plans') {
+  if (data === 'vpn:plans' || data === 'vpn:store') {
     view = await configPlansView(lang);
     try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
     return;
   }
-  if (data === 'vpn:services') {
+  if (data === 'vpn:services' || data === 'vpn:my-services') {
     view = await configServicesView(user.id, lang);
     try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
     return;
@@ -469,9 +469,24 @@ export default async function (payload) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
     return;
   }
-  const vpnOrder = /^vpn:order:([^:]+)$/.exec(data ?? '');
+  const vpnDuration = /^vpn:duration:([^:]+):([^:]+)$/.exec(data ?? '');
+  if (vpnDuration) {
+    const plan = (await listConfigPlans()).find((p) => p.id === vpnDuration[1]);
+    view = configDurationView(plan, vpnDuration[2], lang);
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
+    return;
+  }
+  const vpnCheckout = /^vpn:checkout:([^:]+):([^:]+)$/.exec(data ?? '');
+  if (vpnCheckout) {
+    const plan = (await listConfigPlans()).find((p) => p.id === vpnCheckout[1]);
+    const variant = plan?.variants?.find((item) => item.id === vpnCheckout[2]) ?? (plan && vpnCheckout[2] === 'default' ? { id: 'default', durationValue: plan.durationValue ?? 30, durationUnit: plan.durationUnit ?? 'day', volume: plan.volume ?? '', price: plan.price } : null);
+    view = configCheckoutView(plan, variant, lang);
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
+    return;
+  }
+  const vpnOrder = /^vpn:order:([^:]+)(?::([^:]+))?$/.exec(data ?? '');
   if (vpnOrder) {
-    const order = await createConfigOrder(user, vpnOrder[1], payload.id ?? null);
+    const order = await createConfigOrder(user, vpnOrder[1], payload.id ?? null, { variantId: vpnOrder[2] ?? 'default' });
     if (!order) {
       view = await configPlansView(lang);
       view.text = lang === 'fa' ? 'این پلن دیگر موجود نیست. لطفاً یکی از پلن‌های فعال را انتخاب کن.' : 'This plan is no longer available. Choose an active plan.';
@@ -482,7 +497,7 @@ export default async function (payload) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); } catch {}
     return;
   }
-  const vpnSecret = /^vpn:get:([^:]+)$/.exec(data ?? '');
+  const vpnSecret = /^vpn:(?:get|config:get):([^:]+)$/.exec(data ?? '');
   if (vpnSecret) {
     const secret = await getConfigSecret(vpnSecret[1], user.id);
     view = secret
