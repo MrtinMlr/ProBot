@@ -9,7 +9,7 @@ import {
 } from '../tgcloud/lib/wallet.js';
 import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts, getOrder, listAllOrders, rebuildOrderIndex } from '../tgcloud/lib/orders.js';
 import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../tgcloud/lib/checkout.js';
-import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView } from '../tgcloud/lib/extras.js';
+import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
 import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard } from '../tgcloud/lib/menu.js';
@@ -19,7 +19,7 @@ import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
 import { ADMIN_CHAT_ID, CARDGOZAR_API_KEY, CARDGOZAR_API_BASE_URL, CARDGOZAR_CREATE_INVOICE_PATH, CARDGOZAR_VERIFY_INVOICE_PATH } from '../tgcloud/lib/config.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, tomanToRials } from '../tgcloud/lib/cardgozar.js';
 import { dailyWalletUsage } from '../tgcloud/lib/wallet.js';
-import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, grantOrderRewards, referralDiscountPercentForPurchase, listReferralCodes, listReferralEvents, createGiftCard, redeemGiftCard, listGiftCards, spinWheel, spinStatus, spinPrize, setVip, vipStatus, systemStatus, orderInvoiceText, ordersCsv, usersCsv, referralFraudCheck } from '../tgcloud/lib/features.js';
+import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, featureFlags, grantOrderRewards, referralDiscountPercentForPurchase, listReferralCodes, listReferralEvents, createGiftCard, redeemGiftCard, listGiftCards, spinWheel, spinStatus, spinPrize, setVip, vipStatus, systemStatus, orderInvoiceText, ordersCsv, usersCsv, referralFraudCheck } from '../tgcloud/lib/features.js';
 import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
@@ -1174,6 +1174,47 @@ await test('discount code prompt beats stale search flag and default search', as
   await msg('NOPECODE');
   assert.ok(texts().at(-2)?.includes('معتبر نیست') || texts().some(t => t.includes('معتبر نیست')), 'invalid code error shown');
   assert.ok(!texts().slice(-2).some(t => /نتایج جستجو|محصولی پیدا نشد/.test(t)), 'invalid code not searched');
+});
+
+await test('audit round: rebuildindex routing, partial rebuild, gift/spin locks, fail-closed gates', async () => {
+  // /rebuildindex must not be swallowed by /export (admin message routing)
+  const o = await createOrder({id:1601}, shopProduct('chatgpt-plus'), 289500, {paymentMethod:'card'});
+  __test.store.set('admin:orders', [{id:'PB-STALE', userId:1601, createdAt:1}, {id:'PB-OTHER', userId:9999, createdAt:2}]);
+  __test.store.set('admin:known-users', [{id:1601}]);
+  await messageHandler({ chat:{id:ADMIN_CHAT_ID,type:'private'}, from:{id:ADMIN_CHAT_ID,first_name:'A'}, text:'/rebuildindex' });
+  const texts = __test.apiCalls.filter(c=>c.name==='sendMessage').map(c=>c.payload.text??'');
+  assert.ok(texts.some(t=>t.includes('شاخص سفارش‌ها بازسازی شد')), 'rebuildindex runs rebuild, not export');
+  assert.ok(!__test.apiCalls.some(c=>c.name==='sendDocument'), 'no CSV sent for /rebuildindex');
+  const idx = await listAllOrders(50);
+  assert.ok(idx.some(x=>x.id===o.id), 'fresh order indexed');
+  assert.ok(!idx.some(x=>x.id==='PB-STALE'), 'stale entry of scanned user pruned');
+  assert.ok(idx.some(x=>x.id==='PB-OTHER'), 'unscanned user entry kept');
+  // partial rebuild: one user unreadable -> ok:false, errors counted
+  __test.store.set('orders:1602', 'corrupt-not-array');
+  const rb = await rebuildOrderIndex([{id:1601},{id:1602}]);
+  assert.equal(rb.ok,false); assert.equal(rb.partial,true); assert.equal(rb.errors,1);
+  // gift card: concurrent redeems by two users -> exactly one wins
+  const card = await createGiftCard(500000, {by:1});
+  const [g1,g2] = await Promise.all([redeemGiftCard(1611,card.code), redeemGiftCard(1612,card.code)]);
+  assert.equal([g1,g2].filter(r=>r.ok).length,1,'exactly one concurrent redeem succeeds');
+  // spin: concurrent taps -> exactly one spin recorded
+  const [s1,s2] = await Promise.all([spinWheel(1621,0.99), spinWheel(1621,0.99)]);
+  assert.equal([s1,s2].filter(r=>r.ok).length,1,'exactly one concurrent spin succeeds');
+  assert.equal([s1,s2].filter(r=>r.code==='ALREADY_SPUN').length,1);
+  // fail-closed gates on KV read error
+  await setFeatureFlag('shop', false);
+  __test.failKvGet = true;
+  assert.equal(await isBlacklisted(1631), true, 'blacklist unreadable = restricted');
+  assert.equal(await featureOn('shop'), false, 'flags unreadable = off, admin-off not resurrected');
+  assert.equal((await featureFlags()).cart, false);
+  assert.equal(await maintenanceOn(), true, 'maintenance unreadable = closed');
+  __test.failKvGet = false;
+  assert.equal(await isBlacklisted(1631), false);
+  assert.equal(await featureOn('shop'), false, 'stored admin-off still honored after recovery');
+  // maintenance write failure is reported, not fake success
+  __test.failKvSet = true;
+  assert.equal(await setMaintenance(true), false);
+  __test.failKvSet = false;
 });
 console.log(`TESTS PASS (${passed})`);
 

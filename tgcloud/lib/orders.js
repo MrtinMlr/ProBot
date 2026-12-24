@@ -167,9 +167,11 @@ async function indexOrderInner(order) {
     return true;
   } catch { return false; /* index is best-effort; per-user record stays source of truth, rebuildOrderIndex repairs it */ }
 }
-// Rebuild/merge the admin index from per-user order records (source of
-// truth). Repairs orders missing from the index after a failed index
-// write. Existing index-only entries are kept; fresh summaries win.
+// Rebuild the admin index from per-user order records (source of truth).
+// Entries for scanned users are replaced wholesale (stale/deleted orders
+// of those users are pruned); entries for unscanned users are kept, since
+// the known-user list may be capped. Any per-user read error makes the
+// result partial (ok:false), never a false full success.
 export async function rebuildOrderIndex(userIds = []) {
   const ids = [...new Set((userIds ?? []).map((u) => u?.id ?? u).filter((x) => x != null))];
   const fresh = []; let errors = 0;
@@ -180,14 +182,15 @@ export async function rebuildOrderIndex(userIds = []) {
   }
   const l = await withLock('admin:orders-index', async () => {
     const v = await kv.get(ADMIN_ORDERS_KEY);
-    const byId = new Map((Array.isArray(v) ? v : []).map((o) => [o.id, o]));
+    const scanned = new Set(ids.map(String));
+    const byId = new Map((Array.isArray(v) ? v : []).filter((o) => !scanned.has(String(o.userId))).map((o) => [o.id, o]));
     for (const s of fresh) byId.set(s.id, s);
     const merged = [...byId.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, 2000);
     await kv.set(ADMIN_ORDERS_KEY, merged);
     return merged.length;
   }, { retries: 25 });
-  return l.ok ? { ok: true, users: ids.length, orders: fresh.length, indexed: l.value, errors }
-              : { ok: false, users: ids.length, orders: fresh.length, indexed: 0, errors: errors + 1 };
+  return l.ok ? { ok: errors === 0, partial: errors > 0, users: ids.length, orders: fresh.length, indexed: l.value, errors }
+              : { ok: false, partial: true, users: ids.length, orders: fresh.length, indexed: 0, errors: errors + 1 };
 }
 export async function listAllOrders(limit = 50) {
   try { const v = await kv.get(ADMIN_ORDERS_KEY); return Array.isArray(v) ? v.slice(0, limit) : []; }

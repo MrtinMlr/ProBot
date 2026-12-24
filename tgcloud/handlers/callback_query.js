@@ -154,7 +154,7 @@ export default async function (payload) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
-  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:|card:check:)/.test(data)) {
+  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:|card:check:|card:create:)/.test(data)) {
     const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
     if (!rl.ok) { try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
   }

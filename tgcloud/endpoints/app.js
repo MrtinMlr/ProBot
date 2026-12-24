@@ -83,7 +83,7 @@ export default async function (input, ctx) {
   registerKnownUser(user);
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','spin:go','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','spin:go','cardgozar:check','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
@@ -452,9 +452,10 @@ export default async function (input, ctx) {
       return { ok: true, kind, filename: `probot-${kind}.csv`, csv };
     }
     case 'admin:queue-process': return { ok: true, ...(await processNotificationQueue(api)) };
-    case 'admin:maintenance':
-      await setMaintenance(!!input.on);
+    case 'admin:maintenance': {
+      if (!await setMaintenance(!!input.on)) throw new EndpointError('تغییر حالت تعمیر ذخیره نشد؛ دوباره تلاش کن.');
       return { ok: true, maintenance: !!input.on };
+    }
     case 'admin:broadcast': {
       const text = String(input.text ?? '').trim().slice(0, 3500);
       if (!text) throw new EndpointError('متن پیام همگانی خالیه.');

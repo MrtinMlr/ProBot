@@ -244,7 +244,7 @@ export default async function (payload) {
     }
     if (command === '/maintenance') {
       const on = /^(on|1|true|روشن)$/i.test(arg);
-      await setMaintenance(on);
+      if (!await setMaintenance(on)) return send({ text: '❌ تغییر حالت تعمیر ذخیره نشد؛ دوباره تلاش کن.' });
       return send({ text: on ? '🛠️ حالت تعمیر روشن شد.' : '✅ حالت تعمیر خاموش شد.' });
     }
     if (command === '/broadcast') {
@@ -376,7 +376,7 @@ export default async function (payload) {
       if (!rec) return send({ text: 'استفاده: /vipgrant USER_ID DAYS (۰ = لغو)' });
       return send({ text: rec.vip ? `💎 VIP کاربر ${uid} تا ${new Date(rec.expiresAt).toISOString().slice(0,10)} فعال شد.` : `VIP کاربر ${uid} لغو شد.` });
     }
-    if (command === '/export' || command === '/rebuildindex') {
+    if (command === '/export') {
       const kind = arg === 'users' ? 'users' : 'orders';
       const csv = kind === 'users' ? usersCsv(await listKnownUsers()) : ordersCsv(await listAllOrders(500));
       const filename = `probot-${kind}.csv`;
@@ -391,7 +391,7 @@ export default async function (payload) {
     }
     if (command === '/rebuildindex') {
       const r = await rebuildOrderIndex(await listKnownUsers());
-      return send({ text: r.ok ? `🧾 شاخص سفارش‌ها بازسازی شد: ${r.orders} سفارش از ${r.users} کاربر، شاخص الان ${r.indexed} رکورد دارد.` : '⚠️ بازسازی شاخص کامل نشد؛ دوباره تلاش کن.' });
+      return send({ text: r.ok ? `🧾 شاخص سفارش‌ها بازسازی شد: ${r.orders} سفارش از ${r.users} کاربر، شاخص الان ${r.indexed} رکورد دارد.` : `⚠️ بازسازی شاخص کامل نشد (${r.errors} خطا؛ ${r.orders} سفارش از ${r.users} کاربر خوانده شد، شاخص ${r.indexed} رکورد دارد). دوباره تلاش کن.` });
     }
     const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
     if (command === '/orders' || arg === 'orders') {

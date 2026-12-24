@@ -3,6 +3,7 @@ import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN
 import { creditWallet, randomId, tehranDayStart } from './wallet.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
+import { withLock } from './reliability.js';
 
 // Round-5 audit features. Everything here is kv-backed and fail-soft for
 // display paths; money credits go through creditWallet (idempotent by ref).
@@ -17,14 +18,21 @@ export function paginate(list, page = 0, size = 5) {
 }
 
 // ---- Feature flags (config defaults + admin kv override) ----
+// Fail-closed: a KV read error must not resurrect a feature the admin
+// turned off, so unreadable flags report every feature as off.
 export async function featureFlags() {
-  const override = await get('admin:flags', {});
-  return { ...FEATURE_FLAGS, ...(override && typeof override === 'object' ? override : {}) };
+  let override;
+  try { override = await kv.get('admin:flags'); } catch { return Object.fromEntries(Object.keys(FEATURE_FLAGS).map((k) => [k, false])); }
+  if (override != null && (typeof override !== 'object' || Array.isArray(override)))
+    return Object.fromEntries(Object.keys(FEATURE_FLAGS).map((k) => [k, false]));
+  return { ...FEATURE_FLAGS, ...(override ?? {}) };
 }
-export const featureOn = async (name) => (await featureFlags())[name] !== false;
+export const featureOn = async (name) => (await featureFlags())[name] === true;
 export async function setFeatureFlag(name, on) {
   if (!(name in FEATURE_FLAGS)) return null;
-  const override = await get('admin:flags', {});
+  let override;
+  try { override = await kv.get('admin:flags'); } catch { return null; }
+  if (override != null && (typeof override !== 'object' || Array.isArray(override))) return null;
   const next = { ...(override ?? {}), [name]: on === true };
   return await set('admin:flags', next) ? { ...FEATURE_FLAGS, ...next } : null;
 }
@@ -45,9 +53,20 @@ export async function rateLimit(uid, action, limit = 20, windowMs = 60000) {
 }
 
 // ---- Blacklist / admin notes / audit log ----
-export const isBlacklisted = async (uid) => (await getArr('admin:blacklist')).some((x) => x.userId === uid);
+// Fail-closed: unreadable blacklist = restricted (support/terms stay open
+// in the handlers), never silently unblocked by a KV error.
+export async function isBlacklisted(uid) {
+  let list;
+  try { list = await kv.get('admin:blacklist'); } catch { return true; }
+  if (list == null) return false;
+  if (!Array.isArray(list)) return true;
+  return list.some((x) => x.userId === uid);
+}
 export async function setBlacklisted(uid, on, reason = '') {
-  let list = await getArr('admin:blacklist');
+  let list;
+  try { list = await kv.get('admin:blacklist'); } catch { return null; }
+  if (list == null) list = [];
+  if (!Array.isArray(list)) return null;
   list = list.filter((x) => x.userId !== uid);
   if (on) list.unshift({ userId: uid, reason: String(reason).slice(0, 200), at: Date.now() });
   return await set('admin:blacklist', list.slice(0, 2000)) ? list : null;
@@ -264,6 +283,15 @@ export async function createGiftCard(amountToman, { expiresDays = 90, note = '',
   return { code, ...card };
 }
 export async function redeemGiftCard(uid, codeInput) {
+  const code0 = normalizeGiftCode(codeInput);
+  if (!uid || !code0) return redeemGiftCardInner(uid, codeInput);
+  // Per-card lock: two users racing the same code serialize here, so the
+  // second sees status 'redeemed' instead of both claiming. Best-effort
+  // KV lock (no CAS); creditWallet's idempotent ref is the backstop.
+  const l = await withLock(`gift:${giftHash(code0)}`, () => redeemGiftCardInner(uid, codeInput), { retries: 25 });
+  return l.ok ? l.value : { ok: false, code: 'ERROR' };
+}
+async function redeemGiftCardInner(uid, codeInput) {
   if (!uid || !await featureOn('giftCards')) return { ok: false, code: 'DISABLED' };
   const code = normalizeGiftCode(codeInput);
   if (!code) return { ok: false, code: 'INVALID' };
@@ -306,9 +334,16 @@ export async function spinStatus(uid) {
   return { spunToday: rec?.day === today, percent: active, day: rec?.day ?? null, expiresAt: rec?.expiresAt ?? null };
 }
 export async function spinWheel(uid, roll = null) {
-  if (!uid || !await featureOn('spinWheel')) return { ok: false, code: 'DISABLED' };
+  if (!uid) return { ok: false, code: 'DISABLED' };
+  // Per-user lock so concurrent taps cannot both pass the once-per-day check.
+  const l = await withLock(`spin:${uid}`, () => spinWheelInner(uid, roll), { retries: 25 });
+  return l.ok ? l.value : { ok: false, code: 'ERROR' };
+}
+async function spinWheelInner(uid, roll = null) {
+  if (!await featureOn('spinWheel')) return { ok: false, code: 'DISABLED' };
   const today = tehranDayKey();
-  const existing = await get(`spin:${uid}`, null);
+  let existing;
+  try { existing = await kv.get(`spin:${uid}`); } catch { return { ok: false, code: 'ERROR' }; }
   if (existing?.day === today) return { ok: false, code: 'ALREADY_SPUN', percent: existing.percent, expiresAt: existing.expiresAt };
   const percent = spinPrize(roll);
   // Valid through the end of tomorrow (Tehran) so a late-night spin is usable.

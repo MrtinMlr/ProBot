@@ -102,7 +102,10 @@ export async function firstSeen(user) {
 
 // ---- Maintenance override (admin /maintenance on|off) ----
 export async function maintenanceOn() {
-  try { const v = await kv.get('admin:maintenance'); if (v === 1 || v === 0) return v === 1; } catch { /* fall through */ }
+  // Fail-closed: if the override cannot be read, treat the shop as under
+  // maintenance rather than silently reopening a shop the admin closed.
+  try { const v = await kv.get('admin:maintenance'); if (v === 1 || v === 0) return v === 1; if (v != null) return true; }
+  catch { return true; }
   return MAINTENANCE_MODE === true;
 }
 export const setMaintenance = (on) => setVal('admin:maintenance', on ? 1 : 0);
