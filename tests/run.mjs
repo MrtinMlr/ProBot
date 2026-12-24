@@ -959,6 +959,23 @@ await test('cardgozar: sdk json body, provider error detail, transient retry, re
   });
   assert.equal(linkOnly.ok, true, 'payment_url alone accepted');
   assert.equal(linkOnly.invoiceId, 'ord_live3', 'token extracted from payment_url');
+  // Serverless sandbox has no URL global (Node does): the exact live
+  // success shape (token=yes, pay=yes, status=success, host=none in the
+  // admin error) must be accepted and the pay button must render with
+  // globalThis.URL removed, exactly as in the runtime.
+  const savedUrl = globalThis.URL;
+  try {
+    globalThis.URL = undefined;
+    const noUrlGlobal = await createCardGozarInvoice({ amountToman: 270000, reference: 'PB-LIVE4' }, {
+      apiKey: 'k',
+      fetchFn: async () => jsonResponse({ status: 'success', order_token: 'ord_live4', tracking_code: '2240577576', payment_url: 'https://payments.cardgozar.ir/pay/ord_live4', amount: 2700000, base_amount: 2700000, final_amount: 2705300, final_amount_rials: 2705300, unique_code: 5309, expires_in_seconds: 1800, return_url: null, webhook_enabled: false }),
+    });
+    assert.equal(noUrlGlobal.ok, true, 'created invoice accepted without URL global');
+    assert.equal(noUrlGlobal.paymentUrl, 'https://payments.cardgozar.ir/pay/ord_live4');
+    assert.equal(isAllowedCardGozarUrl(noUrlGlobal.paymentUrl), true, 'allowed check works without URL global');
+    const payView = cardGozarOrderView({ id: 'PB-LIVE4', nameFa: 'x', nameEn: 'x', priceToman: 270000, status: 'pending_payment', cardgozarInvoiceId: 'ord_live4', cardgozarPaymentUrl: noUrlGlobal.paymentUrl }, 'fa');
+    assert.ok(payView.reply_markup.inline_keyboard.flat().some((b) => b.url === 'https://payments.cardgozar.ir/pay/ord_live4'), 'pay button renders without URL global');
+  } finally { globalThis.URL = savedUrl; }
   // Provider rejection keeps sanitized detail instead of silent fallback.
   const rejected = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-R' }, {
     apiKey: 'secret-test-key',

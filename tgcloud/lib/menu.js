@@ -5,7 +5,7 @@ import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
 import { paginate, productReviews, renewalReminders } from './features.js';
 import { shopProduct } from './shop.js';
-import { normalizeCardGozarPaymentUrl } from './cardgozar.js';
+import { normalizeCardGozarPaymentUrl, isAllowedCardGozarUrl } from './cardgozar.js';
 
 // Main menu + profile layout inspired by common shop bots: two-column
 // green (success) buttons, profile with balance/spent/orders and a green
@@ -592,7 +592,8 @@ export function paymentInstructionsView(order, method, lang='fa'){
 
 
 // ---- CardGozar card-to-card invoice / polling status ----
-const allowedPayUrl=(u)=>{try{const x=new URL(String(u));return x.protocol==='https:'&&/(^|\.)cardgozar\.[a-z]{2,}$/.test(x.hostname);}catch{return false;}};
+// No URL global in the serverless sandbox; reuse the regex parser.
+const allowedPayUrl=(u)=>isAllowedCardGozarUrl(u);
 export function cardGozarOrderView(order, lang='fa', note=null){
   order={...order,cardgozarPaymentUrl:normalizeCardGozarPaymentUrl(order?.cardgozarPaymentUrl,order?.cardgozarInvoiceId)};
   const fa=lang==='fa', s=t(lang);

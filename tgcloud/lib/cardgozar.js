@@ -48,28 +48,39 @@ const tokenFromPaymentUrl = (p) => {
   return m ? decodeURIComponent(m[1]) : null;
 };
 const invoiceIdOf = (p) => first(p, ['order_token', 'token', 'invoice_token', 'invoice_id', 'invoiceId', 'id', 'payment_id', 'paymentId', 'authority']) ?? tokenFromPaymentUrl(p);
+// The Telegram Serverless V8 sandbox does not provide the URL global
+// (Node tests do, which hid this): every `new URL(...)` threw, the
+// catch returned false/none, and a successfully created invoice
+// (token=yes, pay=yes, status=success, host=none) was rejected as
+// INVALID_RESPONSE. Parse https URLs with a regex instead; never
+// depend on URL/URLSearchParams in runtime code.
+export function parseHttpsUrl(value) {
+  const m = String(value ?? '').trim().match(/^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::(\d{1,5}))?(\/[^?#\s]*)?(\?[^#\s]*)?(?:#[^\s]*)?$/i);
+  if (!m) return null;
+  return { hostname: m[1].toLowerCase(), port: m[2] ?? null, pathname: m[3] || '/', search: m[4] || '' };
+}
 export function isAllowedCardGozarUrl(url, baseUrl=CARDGOZAR_API_BASE_URL){
- try{const u=new URL(String(url));const b=new URL(String(baseUrl));
-  if(u.protocol!=='https:')return false;
-  const host=u.hostname.toLowerCase(),base=b.hostname.toLowerCase();
-  const root=(h)=>h.split('.').slice(-2).join('.');
-  return /(^|\.)cardgozar\.[a-z]{2,}$/.test(host)||host===base||host.endsWith('.'+root(base));
- }catch{return false}
+  const u = parseHttpsUrl(url);
+  if (!u) return false;
+  const host = u.hostname;
+  const base = parseHttpsUrl(baseUrl)?.hostname ?? '';
+  const root = base.split('.').slice(-2).join('.');
+  return /(^|\.)cardgozar\.[a-z]{2,}$/.test(host) || (base !== '' && (host === base || host.endsWith('.' + root)));
 }
 export const CARDGOZAR_PAYMENTS_ORIGIN = 'https://payments.cardgozar.ir';
 export function normalizeCardGozarPaymentUrl(url, invoiceId = null) {
   if (typeof url === 'string' && url.trim()) {
     const raw = url.trim();
-    try {
-      const u = new URL(raw);
-      if (isAllowedCardGozarUrl(raw)) {
-        // Links we built before 2026-12-24 used the bare domain and do
-        // not open the pay page; the real host is payments.cardgozar.ir.
-        if (u.hostname.toLowerCase() === 'cardgozar.ir' && u.pathname.startsWith('/pay/'))
-          return `${CARDGOZAR_PAYMENTS_ORIGIN}${u.pathname}${u.search}`;
-        return raw;
-      }
-    } catch { /* fall through to token URL */ }
+    const u = parseHttpsUrl(raw);
+    if (u && isAllowedCardGozarUrl(raw)) {
+      // Links we built before 2026-12-24 used the bare domain and do
+      // not open the pay page; the real host is payments.cardgozar.ir.
+      if (u.hostname === 'cardgozar.ir' && u.pathname.startsWith('/pay/'))
+        return `${CARDGOZAR_PAYMENTS_ORIGIN}${u.pathname}${u.search}`;
+      return raw;
+    }
+    // Relative pay path from the provider: resolve on the payments host.
+    if (/^\/pay\/[^\s]+$/.test(raw)) return `${CARDGOZAR_PAYMENTS_ORIGIN}${raw}`;
   }
   return invoiceId ? `${CARDGOZAR_PAYMENTS_ORIGIN}/pay/${encodeURIComponent(String(invoiceId))}` : null;
 }
@@ -82,10 +93,8 @@ const paymentUrlOf = (p, baseUrl=CARDGOZAR_API_BASE_URL) => {
     // Use the provider's payment_url exactly as returned when absolute.
     if (/^https:\/\//i.test(value) && isAllowedCardGozarUrl(value, baseUrl))
       return normalizeCardGozarPaymentUrl(value, invoiceIdOf(p));
-    try {
-      const url = new URL(value, `${CARDGOZAR_PAYMENTS_ORIGIN}/`).href;
-      if (isAllowedCardGozarUrl(url, baseUrl)) return url;
-    } catch { /* fall through to token URL */ }
+    if (/^\/pay\/[^\s]+$/.test(value))
+      return `${CARDGOZAR_PAYMENTS_ORIGIN}${value}`;
   }
   // Live CardGozar create responses carry order_token + payment_url keys,
   // but payment_url can be empty; the real pay page is
@@ -188,9 +197,13 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
       // the unique-code suffix in final_amount, or an unparsable amount
       // must never reject a created invoice as INVALID_RESPONSE. Amount
       // integrity is enforced later by verify (base_amount match).
-      if (paymentUrl && isAllowedCardGozarUrl(paymentUrl, opts.baseUrl ?? CARDGOZAR_API_BASE_URL)) break;
+      // paymentUrlOf only ever returns an allowed provider URL, a
+      // /pay/ path on the payments host, or the token-built payments
+      // URL, so a truthy paymentUrl is sufficient. Do not re-validate
+      // it here: that extra check was the remaining rejection.
+      if (paymentUrl || invoiceId) break;
       const p = r.payload ?? {};
-      r = { ok: false, code: 'INVALID_RESPONSE', status: r.status ?? null, providerCode: r.providerCode ?? null, providerError: `keys=${Object.keys(p).slice(0,20).join(',')}; host=${(()=>{try{return new URL(paymentUrl).hostname}catch{return 'none'}})()}; token=${p.order_token ? 'yes' : 'no'}; pay=${p.payment_url ? 'yes' : 'no'}; status=${statusOf(p).slice(0, 30) || 'none'}; tracking=${p.tracking_code ? 'yes' : 'no'}` };
+      r = { ok: false, code: 'INVALID_RESPONSE', status: r.status ?? null, providerCode: r.providerCode ?? null, providerError: `keys=${Object.keys(p).slice(0,20).join(',')}; host=${parseHttpsUrl(paymentUrl)?.hostname ?? 'none'}; token=${p.order_token ? 'yes' : 'no'}; pay=${p.payment_url ? 'yes' : 'no'}; status=${statusOf(p).slice(0, 30) || 'none'}; tracking=${p.tracking_code ? 'yes' : 'no'}` };
     }
     if ([400, 401, 403].includes(r.status)) break;
     // A slow failure must not be retried inside the same tap: that
@@ -202,7 +215,8 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
   // CardGozar order_token; tracking_code only as a last-resort id so a
   // usable payment link is never stored with a null invoice id.
   const invoiceId = invoiceIdOf(r.payload) ?? first(r.payload, ['tracking_code', 'trackingCode']) ?? reference;
-  const paymentUrl = paymentUrlOf(r.payload, opts.baseUrl ?? CARDGOZAR_API_BASE_URL);
+  const paymentUrl = paymentUrlOf(r.payload, opts.baseUrl ?? CARDGOZAR_API_BASE_URL)
+    ?? normalizeCardGozarPaymentUrl(null, invoiceId);
   const finalAmountRials = finalAmountRialsOf(r.payload);
   return {
     ok: true,
