@@ -1527,6 +1527,17 @@ await test('telegram target username before payment + success support links + ne
   assert.ok(flat.some(b=>b.url==='https://t.me/prmpli'));
   assert.ok(flat.some(b=>b.url==='https://t.me/pgapy'));
 });
+await test('speed: slow CardGozar failure is not retried in same tap', async () => {
+  const realNow = Date.now; let calls = 0, t = realNow();
+  Date.now = () => t;
+  try {
+    const r = await createCardGozarInvoice({ amountToman: 270000, reference: 'PB-SLOW' }, {
+      apiKey: 'test-key',
+      fetchFn: async () => { calls += 1; t += 10000; throw new Error('slow gateway'); },
+    });
+    assert.equal(r.ok, false); assert.equal(calls, 1, 'slow attempt not doubled');
+  } finally { Date.now = realNow; }
+});
 console.log(`TESTS PASS (${passed})`);
 
 

@@ -62,9 +62,13 @@ export async function fetchJsonWithRetry(url, { attempts = 3 } = {}) {
   }
   throw last ?? new Error('fetch failed');
 }
-const getJson = (url) => fetchJsonWithRetry(url);
+// One attempt per source on the pricing path: redundancy comes from
+// parallel sources/hosts below, not sequential retries that stack
+// latency on every cache miss (90s) and make the whole bot feel slow.
+const getJson = (url) => fetchJsonWithRetry(url, { attempts: 1 });
 const plausible = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 
+const inflight = new Map();
 async function cached(key, load, force) {
   if (!force) {
     try {
@@ -72,16 +76,23 @@ async function cached(key, load, force) {
       if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
     } catch { /* kv unavailable */ }
   }
-  let data;
-  try { data = await load(force); } catch (e) {
-    try { const hit = await kv.get(`rates:v3:${key}`); if (hit?.data) return { ...hit.data, _stale: true, _at: hit.at }; } catch { /* no stale */ }
-    throw e;
-  }
-  data = { ...data, _at: Date.now() };
-  try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }, { ttl: 2592000 }); } catch {
-    try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }); } catch { /* ignore */ }
-  }
-  return data;
+  // Stampede guard: concurrent taps on a cache miss share one load
+  // instead of each firing its own set of provider fetches.
+  if (inflight.has(key)) return inflight.get(key);
+  const run = (async () => {
+    let data;
+    try { data = await load(force); } catch (e) {
+      try { const hit = await kv.get(`rates:v3:${key}`); if (hit?.data) return { ...hit.data, _stale: true, _at: hit.at }; } catch { /* no stale */ }
+      throw e;
+    }
+    data = { ...data, _at: Date.now() };
+    try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }, { ttl: 2592000 }); } catch {
+      try { await kv.set(`rates:v3:${key}`, { at: Date.now(), data }); } catch { /* ignore */ }
+    }
+    return data;
+  })();
+  inflight.set(key, run);
+  try { return await run; } finally { if (inflight.get(key) === run) inflight.delete(key); }
 }
 
 
@@ -96,26 +107,27 @@ const changeOf = (row) => {
 };
 const chg = (v) => v == null || !Number.isFinite(v) ? '' : ` ${v >= 0 ? '🟢' : '🔴'} ${v >= 0 ? '+' : ''}${num(v)}%`;
 async function loadTgju() {
-  let last;
-  for (const host of TGJU_HOSTS) {
-    try {
-      const j = await getJson(`https://${host}.tgju.org/ajax.json`);
-      const c = j?.current ?? {};
-      const toman = {};
-      for (const [code, key] of Object.entries(TGJU_KEYS)) toman[code] = rial(c[key]);
-      if (!toman.USD || toman.USD < 10000) throw new Error('implausible tgju usd');
-      const changes = {};
-      for (const [code, key] of Object.entries(TGJU_KEYS)) changes[code] = changeOf(c[key]);
-      return {
-        toman, changes, gram18: rial(c.geram18), gram24: rial(c.geram24),
-        gram18Change: changeOf(c.geram18), gram24Change: changeOf(c.geram24),
-        sekee: rial(c.sekee), sekeeChange: changeOf(c.sekee),
-        ons: Number(String(c.ons?.p ?? '').replace(/,/g, '')) || null, onsChange: changeOf(c.ons),
-        date: c.price_dollar_rl?.ts ?? null, source: 'tgju.org (بازار آزاد)',
-      };
-    } catch (e) { last = e; }
-  }
-  throw last ?? new Error('tgju unavailable');
+  // All mirrors in parallel, first valid in host order wins; sequential
+  // hosts x retries was up to 9 stacked fetches on a cache miss.
+  const settled = await Promise.allSettled(TGJU_HOSTS.map(async (host) => {
+    const j = await getJson(`https://${host}.tgju.org/ajax.json`);
+    const c = j?.current ?? {};
+    const toman = {};
+    for (const [code, key] of Object.entries(TGJU_KEYS)) toman[code] = rial(c[key]);
+    if (!toman.USD || toman.USD < 10000) throw new Error('implausible tgju usd');
+    const changes = {};
+    for (const [code, key] of Object.entries(TGJU_KEYS)) changes[code] = changeOf(c[key]);
+    return {
+      toman, changes, gram18: rial(c.geram18), gram24: rial(c.geram24),
+      gram18Change: changeOf(c.geram18), gram24Change: changeOf(c.geram24),
+      sekee: rial(c.sekee), sekeeChange: changeOf(c.sekee),
+      ons: Number(String(c.ons?.p ?? '').replace(/,/g, '')) || null, onsChange: changeOf(c.ons),
+      date: c.price_dollar_rl?.ts ?? null, source: 'tgju.org (بازار آزاد)',
+    };
+  }));
+  const ok = settled.find((x) => x.status === 'fulfilled');
+  if (ok) return ok.value;
+  throw settled[0]?.reason ?? new Error('tgju unavailable');
 }
 const tgju = (force) => cached('tgju', loadTgju, force);
 
@@ -144,8 +156,18 @@ const tabdeal = (force) => cached('tabdeal', loadTabdeal, force);
 async function freeMarket(force) {
   // Cross-check independent free-market sources when more than one is
   // reachable: a manipulated/broken single source must not price the shop.
-  const settled=await Promise.allSettled([tgju(force),wallex(force),tabdeal(force)]);
-  let ok=settled.filter(x=>x.status==='fulfilled'&&x.value?.toman?.USD).map(x=>x.value);
+  // Resolve as soon as two fresh sources agree within 5% instead of
+  // waiting for the slowest third source; cross-check is preserved.
+  const settled=await new Promise((resolve)=>{
+    const src=[tgju(force),wallex(force),tabdeal(force)],out=new Array(src.length);let done=0;
+    src.forEach((pr,i)=>pr.then(v=>{out[i]={status:'fulfilled',value:v};},e=>{out[i]={status:'rejected',reason:e};}).then(()=>{
+      done++;
+      const vals=out.filter(x=>x?.status==='fulfilled'&&x.value?.toman?.USD&&(!x.value._stale||Date.now()-(x.value._at??0)<=RATE_MAX_STALE_MS)).map(x=>x.value.toman.USD);
+      const agree=vals.some(a=>vals.some(b=>b!==a&&Math.max(a,b)/Math.min(a,b)<=1.05));
+      if(agree||done===src.length)resolve(out);
+    }));
+  });
+  let ok=settled.filter(x=>x?.status==='fulfilled'&&x.value?.toman?.USD).map(x=>x.value);
   if(!ok.length)throw settled[0]?.reason??new Error('free market unavailable');
   // A stale cached source must never poison fresh ones: drop stale
   // entries older than the pricing cap when any fresher source exists.
@@ -190,13 +212,16 @@ const LOADERS = {
   // کریپتو: CoinGecko simple price with 24h change.
   crypto: async () => {
     try {
-      const j = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true');
+      const [j, cb] = await Promise.all([
+        getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true'),
+        getJson('https://api.coinbase.com/v2/prices/TON-USD/spot').catch(() => null),
+      ]);
       if (!plausible(j?.bitcoin?.usd, 100, 10000000) || !plausible(j?.tether?.usd, 0.5, 2) || !plausible(j?.['the-open-network']?.usd, 0.01, 100)) throw new Error('implausible crypto price');
-      // Cross-check TON against Coinbase when reachable.
-      try{const cb=await getJson('https://api.coinbase.com/v2/prices/TON-USD/spot');const ton2=Number(cb?.data?.amount);
-        if(plausible(ton2,0.01,100)){const ton=j['the-open-network'].usd;
-          if(Math.max(ton,ton2)/Math.min(ton,ton2)>1.05)throw new Error('ton sources disagree');
-          j['the-open-network']={...j['the-open-network'],usd:(ton+ton2)/2};}}catch(e){if(e?.message==='ton sources disagree')throw e;}
+      // Cross-check TON against Coinbase (fetched in parallel above).
+      const ton2=Number(cb?.data?.amount);
+      if(plausible(ton2,0.01,100)){const ton=j['the-open-network'].usd;
+        if(Math.max(ton,ton2)/Math.min(ton,ton2)>1.05)throw new Error('ton sources disagree');
+        j['the-open-network']={...j['the-open-network'],usd:(ton+ton2)/2};}
       return { ...j, _source: 'CoinGecko+Coinbase' };
     } catch (e) { if(e?.message==='ton sources disagree')throw e; /* CoinGecko rate-limits shared IPs: Coinbase spot fallback */ }
     const spot = async (pair) => { try { const j = await getJson(`https://api.coinbase.com/v2/prices/${pair}/spot`); return Number(j?.data?.amount) || null; } catch { return null; } };

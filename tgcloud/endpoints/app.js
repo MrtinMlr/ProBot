@@ -234,7 +234,7 @@ export default async function (input, ctx) {
           if(!inv.ok)return{inv};
           const attached=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
           return{inv,attached};
-        },{retries:25,ttlMs:60000});
+        },{retries:0,ttlMs:60000});
         if(lockRes.ok&&lockRes.value.existing)return{ok:true,order:orderPub(lockRes.value.existing),paymentUrl:lockRes.value.existing.cardgozarPaymentUrl,cardgozar:true};
         if(lockRes.ok&&lockRes.value.attached)return{ok:true,order:orderPub(lockRes.value.attached),paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
@@ -285,7 +285,7 @@ export default async function (input, ctx) {
           if(!inv.ok)return{inv};
           const attached=await updateTopup(user.id,topup.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
           return{inv,attached};
-        },{retries:25,ttlMs:60000});
+        },{retries:0,ttlMs:60000});
         if(lockRes.ok&&lockRes.value.existing)return{ok:true,topup:lockRes.value.existing,paymentUrl:lockRes.value.existing.cardgozarPaymentUrl,cardgozar:true};
         if(lockRes.ok&&lockRes.value.attached)return{ok:true,topup:lockRes.value.attached,paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};

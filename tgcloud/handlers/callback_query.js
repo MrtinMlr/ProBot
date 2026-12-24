@@ -71,7 +71,7 @@ async function attachCardGozarOrder(order0, user) {
   const l=await withLock(`cardgozar:order:${order0?.id}`,async()=>{
     const order=await getOrder(user.id,order0.id)??order0;
     return attachCardGozarOrderInner(order,user);
-  },{retries:25,ttlMs:60000});
+  },{retries:0,ttlMs:60000});
   return l.ok?l.value:{record:order0,error:{code:'LOCKED'}};
 }
 async function attachCardGozarOrderInner(order, user) {
@@ -83,7 +83,7 @@ async function attachCardGozarOrderInner(order, user) {
     description: `ProBot order ${order.id}`,
   });
   if (!inv.ok) {
-    await notifyCardGozarError('order', order, user, inv);
+    void notifyCardGozarError('order', order, user, inv);
     const record = await updateOrder(user.id, order.id, {
       paymentMethod: 'card',
       cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() },
@@ -101,7 +101,7 @@ async function attachCardGozarTopup(topup0, user) {
   const l=await withLock(`cardgozar:topup:${topup0?.id}`,async()=>{
     const topup=await getTopup(user.id,topup0.id)??topup0;
     return attachCardGozarTopupInner(topup,user);
-  },{retries:25,ttlMs:60000});
+  },{retries:0,ttlMs:60000});
   return l.ok?l.value:{record:topup0,error:{code:'LOCKED'}};
 }
 async function attachCardGozarTopupInner(topup, user) {
@@ -113,7 +113,7 @@ async function attachCardGozarTopupInner(topup, user) {
     description: `ProBot wallet top-up ${topup.id}`,
   });
   if (!inv.ok) {
-    await notifyCardGozarError('topup', topup, user, inv);
+    void notifyCardGozarError('topup', topup, user, inv);
     const record = await updateTopup(user.id, topup.id, {
       paymentMethod: 'card',
       cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() },
@@ -173,12 +173,14 @@ export default async function (payload) {
     return api.editMessageText({ chat_id, message_id, ...v });
   };
   const user = payload.from ?? {};
-  let lang = await getLang(user);
   registerKnownUser(user);
-  // Any menu tap cancels pending text prompts; prompt-opening callbacks
-  // below set only their own flag again, keeping them mutually exclusive.
-  await clearAllWaiting(user.id);
-  if (user.id !== ADMIN_CHAT_ID && await isBlacklisted(user.id) && !['support','terms','about','menu','status'].includes(data)) {
+  // Independent KV checks in parallel: sequential awaits stacked a
+  // round-trip per check onto every single tap.
+  let [lang, blacklisted] = await Promise.all([
+    getLang(user), clearAllWaiting(user.id).then(() => null),
+    user.id !== ADMIN_CHAT_ID ? isBlacklisted(user.id) : Promise.resolve(false),
+  ]).then(([l, , b]) => [l, b]);
+  if (user.id !== ADMIN_CHAT_ID && blacklisted && !['support','terms','about','menu','status'].includes(data)) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
@@ -358,12 +360,12 @@ export default async function (payload) {
       const order=await getOrder(user.id,cardCreate[2]);
       if(!order || order.status!=='pending_payment' || isExpired(order) || !cardGozarConfigured())
         view=order?paymentInstructionsView(order,'card',lang):trackOrderView(null,lang);
-      else { const { record } = await attachCardGozarOrder(order,user); view=cardGozarOrderView(record ?? order,lang); }
+      else { const { record, error } = await attachCardGozarOrder(order,user); view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null); }
     } else {
       const topup=await getTopup(user.id,cardCreate[2]);
       if(!topup || topup.status!=='pending_payment' || isExpired(topup) || !cardGozarConfigured())
         view=topup?topupInstructionsView(topup,'card',lang):topupStatusView(null,lang,await getBalance(user.id));
-      else { const { record } = await attachCardGozarTopup(topup,user); view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id)); }
+      else { const { record, error } = await attachCardGozarTopup(topup,user); view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id),error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null); }
     }
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
@@ -528,8 +530,8 @@ export default async function (payload) {
       order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code,targetUsername});
       if(!order) return;
       if(pay[1]==='card' && cardGozarConfigured()){
-        const { record } = await attachCardGozarOrder(order,user);
-        view=cardGozarOrderView(record ?? order,lang);
+        const { record, error } = await attachCardGozarOrder(order,user);
+        view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null);
         try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
         return;
       }

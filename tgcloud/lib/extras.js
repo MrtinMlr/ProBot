@@ -77,8 +77,13 @@ export async function getLastSearchQuery(uid) { try { const v = await kv.get(sea
 
 // ---- Known users registry (admin stats / broadcast) ----
 const KNOWN_KEY = 'admin:known-users';
+const knownSeenAt = new Map();
 export async function registerKnownUser(user) {
   if (!user?.id) return;
+  // Throttle: this runs on every tap and takes a global lock; once an
+  // hour per user per runtime is plenty for lastSeen/stats.
+  if (Date.now() - (knownSeenAt.get(user.id) ?? 0) < 3600000) return true;
+  knownSeenAt.set(user.id, Date.now());
   const l=await withLock('known-users',async()=>{
     const v=await kv.get(KNOWN_KEY);
     if(v!=null&&!Array.isArray(v))return false; // corrupt: never wipe registry

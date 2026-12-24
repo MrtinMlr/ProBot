@@ -138,6 +138,7 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
   // never retried: a wrong key or inactive card will not heal by retry.
   let r = null;
   for (let i = 0; i < 2; i++) {
+    const startedAt = Date.now();
     r = await attempt();
     if (r.ok) {
       const invoiceId = invoiceIdOf(r.payload);
@@ -148,6 +149,10 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
       r = { ok: false, code: 'INVALID_RESPONSE', status: r.status ?? null, providerCode: r.providerCode ?? null, providerError: `keys=${Object.keys(r.payload??{}).slice(0,20).join(',')}; host=${(()=>{try{return new URL(paymentUrl).hostname}catch{return 'none'}})()}` };
     }
     if ([400, 401, 403].includes(r.status)) break;
+    // A slow failure must not be retried inside the same tap: that
+    // doubled the wait and the link arrived very late. Fast transient
+    // failures still retry once, so first-tap creation keeps working.
+    if (Date.now() - startedAt > 3000) break;
   }
   if (!r.ok) return r;
   const invoiceId = invoiceIdOf(r.payload); // CardGozar order_token
