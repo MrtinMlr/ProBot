@@ -941,6 +941,24 @@ await test('cardgozar: sdk json body, provider error detail, transient retry, re
   assert.equal(liveShape.ok, true, 'live keys with empty payment_url accepted');
   assert.equal(liveShape.paymentUrl, 'https://payments.cardgozar.ir/pay/tok_live');
   assert.equal(liveShape.invoiceId, 'tok_live');
+  // Exact live keys from the 2026-12-24 admin error (host=none): a
+  // created invoice must be accepted on order_token alone even when
+  // payment_url is empty and final_amount is oddly formatted; the
+  // unique-code suffix is not an amount mismatch at create time.
+  const liveExact = await createCardGozarInvoice({ amountToman: 270000, reference: 'PB-LIVE2' }, {
+    apiKey: 'k',
+    fetchFn: async () => jsonResponse({ status: 'success', order_token: 'ord_live2', tracking_code: '2240577574', payment_url: null, amount: 2700000, base_amount: 2700000, final_amount: '۲۷۰٬۵۳۰ تومان', final_amount_rials: 2705300, unique_code: 5309, expires_in_seconds: 1800, return_url: 'https://example.com', webhook_enabled: false }),
+  });
+  assert.equal(liveExact.ok, true, 'exact live keys accepted, no INVALID_RESPONSE');
+  assert.equal(liveExact.paymentUrl, 'https://payments.cardgozar.ir/pay/ord_live2');
+  assert.equal(liveExact.finalAmountRials, 2705300, 'final_amount_rials preferred');
+  // Empty order_token but a real payment_url: token is read from the link.
+  const linkOnly = await createCardGozarInvoice({ amountToman: 270000, reference: 'PB-LIVE3' }, {
+    apiKey: 'k',
+    fetchFn: async () => jsonResponse({ status: 'success', order_token: '', tracking_code: '2240577575', payment_url: 'https://payments.cardgozar.ir/pay/ord_live3', amount: 2700000, base_amount: 2700000, final_amount: 0, final_amount_rials: 2705300, unique_code: 5309, expires_in_seconds: 1800, return_url: null, webhook_enabled: false }),
+  });
+  assert.equal(linkOnly.ok, true, 'payment_url alone accepted');
+  assert.equal(linkOnly.invoiceId, 'ord_live3', 'token extracted from payment_url');
   // Provider rejection keeps sanitized detail instead of silent fallback.
   const rejected = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-R' }, {
     apiKey: 'secret-test-key',

@@ -34,10 +34,20 @@ function payloadOf(body) {
   return out;
 }
 const first = (obj, keys) => {
-  for (const key of keys) if (obj?.[key] != null && obj[key] !== '') return obj[key];
+  for (const key of keys) {
+    const v = obj?.[key];
+    if (v != null && v !== false && v !== 0 && !(typeof v === 'string' && !v.trim())) return v;
+  }
   return null;
 };
-const invoiceIdOf = (p) => first(p, ['order_token', 'token', 'invoice_token', 'invoice_id', 'invoiceId', 'id', 'payment_id', 'paymentId', 'authority']);
+const tokenFromPaymentUrl = (p) => {
+  const raw = first(p, ['payment_url', 'paymentUrl', 'checkout_url', 'checkoutUrl', 'redirect_url', 'redirectUrl', 'pay_url', 'payUrl', 'payment_link', 'paymentLink', 'url', 'link']);
+  const value = Array.isArray(raw) ? raw[0] : (raw && typeof raw === 'object' ? first(raw, ['url', 'href', 'link']) : raw);
+  if (typeof value !== 'string') return null;
+  const m = value.match(/\/pay\/([^/?#\s]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+};
+const invoiceIdOf = (p) => first(p, ['order_token', 'token', 'invoice_token', 'invoice_id', 'invoiceId', 'id', 'payment_id', 'paymentId', 'authority']) ?? tokenFromPaymentUrl(p);
 export function isAllowedCardGozarUrl(url, baseUrl=CARDGOZAR_API_BASE_URL){
  try{const u=new URL(String(url));const b=new URL(String(baseUrl));
   if(u.protocol!=='https:')return false;
@@ -84,11 +94,20 @@ const paymentUrlOf = (p, baseUrl=CARDGOZAR_API_BASE_URL) => {
 };
 const statusOf = (p) => String(first(p, ['status', 'payment_status', 'paymentStatus', 'state']) ?? '').trim().toLowerCase();
 const rialsOf = (v) => {
-  const n = Number(String(v ?? '').replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g, ''));
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
+  // Accept Persian/Arabic-Indic digits, thousand separators and a
+  // trailing unit word; never let an oddly formatted final_amount
+  // reject an invoice the provider already created.
+  const s = String(v ?? '')
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[,٬\s]/g, '')
+    .replace(/[^\d.].*$/, '');
+  const n = Number(s);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
 };
-const baseAmountRialsOf = (p) => rialsOf(first(p, ['base_amount', 'amount', 'amount_rials']));
-const finalAmountRialsOf = (p) => rialsOf(first(p, ['final_amount', 'finalAmount']));
+const baseAmountRialsOf = (p) => rialsOf(first(p, ['base_amount', 'baseAmount', 'amount_rials', 'amount']));
+const finalAmountRialsOf = (p) => rialsOf(first(p, ['final_amount_rials', 'finalAmountRials', 'final_amount', 'finalAmount']));
 const referenceOf = (p) => first(p, ['merchant_order_id', 'order_id', 'reference', 'client_reference']);
 
 async function request(path, { method = 'GET', body = null, apiKey, baseUrl, fetchFn } = {}) {
@@ -163,10 +182,15 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
     if (r.ok) {
       const invoiceId = invoiceIdOf(r.payload);
       const paymentUrl = paymentUrlOf(r.payload, opts.baseUrl ?? CARDGOZAR_API_BASE_URL);
-      const finalAmountRials = finalAmountRialsOf(r.payload);
-      if (invoiceId && paymentUrl && isAllowedCardGozarUrl(paymentUrl, opts.baseUrl ?? CARDGOZAR_API_BASE_URL)
-          && !(r.payload.final_amount != null && finalAmountRials == null)) break;
-      r = { ok: false, code: 'INVALID_RESPONSE', status: r.status ?? null, providerCode: r.providerCode ?? null, providerError: `keys=${Object.keys(r.payload??{}).slice(0,20).join(',')}; host=${(()=>{try{return new URL(paymentUrl).hostname}catch{return 'none'}})()}` };
+      // The provider already created the invoice (its bot notifies the
+      // merchant) when it returns order_token/payment_url with the
+      // documented keys. Accept on token-or-link alone: status wording,
+      // the unique-code suffix in final_amount, or an unparsable amount
+      // must never reject a created invoice as INVALID_RESPONSE. Amount
+      // integrity is enforced later by verify (base_amount match).
+      if (paymentUrl && isAllowedCardGozarUrl(paymentUrl, opts.baseUrl ?? CARDGOZAR_API_BASE_URL)) break;
+      const p = r.payload ?? {};
+      r = { ok: false, code: 'INVALID_RESPONSE', status: r.status ?? null, providerCode: r.providerCode ?? null, providerError: `keys=${Object.keys(p).slice(0,20).join(',')}; host=${(()=>{try{return new URL(paymentUrl).hostname}catch{return 'none'}})()}; token=${p.order_token ? 'yes' : 'no'}; pay=${p.payment_url ? 'yes' : 'no'}; status=${statusOf(p).slice(0, 30) || 'none'}; tracking=${p.tracking_code ? 'yes' : 'no'}` };
     }
     if ([400, 401, 403].includes(r.status)) break;
     // A slow failure must not be retried inside the same tap: that
@@ -175,7 +199,9 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
     if (Date.now() - startedAt > 3000) break;
   }
   if (!r.ok) return r;
-  const invoiceId = invoiceIdOf(r.payload); // CardGozar order_token
+  // CardGozar order_token; tracking_code only as a last-resort id so a
+  // usable payment link is never stored with a null invoice id.
+  const invoiceId = invoiceIdOf(r.payload) ?? first(r.payload, ['tracking_code', 'trackingCode']) ?? reference;
   const paymentUrl = paymentUrlOf(r.payload, opts.baseUrl ?? CARDGOZAR_API_BASE_URL);
   const finalAmountRials = finalAmountRialsOf(r.payload);
   return {
