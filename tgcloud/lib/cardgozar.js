@@ -46,21 +46,41 @@ export function isAllowedCardGozarUrl(url, baseUrl=CARDGOZAR_API_BASE_URL){
   return /(^|\.)cardgozar\.[a-z]{2,}$/.test(host)||host===base||host.endsWith('.'+root(base));
  }catch{return false}
 }
+export const CARDGOZAR_PAYMENTS_ORIGIN = 'https://payments.cardgozar.ir';
+export function normalizeCardGozarPaymentUrl(url, invoiceId = null) {
+  if (typeof url === 'string' && url.trim()) {
+    const raw = url.trim();
+    try {
+      const u = new URL(raw);
+      if (isAllowedCardGozarUrl(raw)) {
+        // Links we built before 2026-12-24 used the bare domain and do
+        // not open the pay page; the real host is payments.cardgozar.ir.
+        if (u.hostname.toLowerCase() === 'cardgozar.ir' && u.pathname.startsWith('/pay/'))
+          return `${CARDGOZAR_PAYMENTS_ORIGIN}${u.pathname}${u.search}`;
+        return raw;
+      }
+    } catch { /* fall through to token URL */ }
+  }
+  return invoiceId ? `${CARDGOZAR_PAYMENTS_ORIGIN}/pay/${encodeURIComponent(String(invoiceId))}` : null;
+}
 const paymentUrlOf = (p, baseUrl=CARDGOZAR_API_BASE_URL) => {
   let raw = first(p, ['payment_url', 'paymentUrl', 'checkout_url', 'checkoutUrl', 'redirect_url', 'redirectUrl', 'pay_url', 'payUrl', 'payment_link', 'paymentLink', 'url', 'link']);
   if (Array.isArray(raw)) raw = raw[0];
   if (raw && typeof raw === 'object') raw = first(raw, ['url', 'href', 'link']);
-  const origin = String(baseUrl).replace(/\/api\/v1\/?$/, '/');
   if (typeof raw === 'string' && raw.trim()) {
+    const value = raw.trim();
+    // Use the provider's payment_url exactly as returned when absolute.
+    if (/^https:\/\//i.test(value) && isAllowedCardGozarUrl(value, baseUrl))
+      return normalizeCardGozarPaymentUrl(value, invoiceIdOf(p));
     try {
-      const url = new URL(raw.trim(), origin).href;
+      const url = new URL(value, `${CARDGOZAR_PAYMENTS_ORIGIN}/`).href;
       if (isAllowedCardGozarUrl(url, baseUrl)) return url;
     } catch { /* fall through to token URL */ }
   }
   // Live CardGozar create responses carry order_token + payment_url keys,
-  // but payment_url can be empty; the pay page is /pay/{order_token}.
-  const token = invoiceIdOf(p);
-  return token ? new URL(`/pay/${encodeURIComponent(String(token))}`, origin).href : null;
+  // but payment_url can be empty; the real pay page is
+  // https://payments.cardgozar.ir/pay/{order_token}.
+  return normalizeCardGozarPaymentUrl(null, invoiceIdOf(p));
 };
 const statusOf = (p) => String(first(p, ['status', 'payment_status', 'paymentStatus', 'state']) ?? '').trim().toLowerCase();
 const rialsOf = (v) => {

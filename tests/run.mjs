@@ -840,7 +840,7 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
   const fetchFn = async (url, options) => {
     calls.push({ url, options, body: options.body ? JSON.parse(options.body) : null });
     if (url.endsWith('/payments/create/')) return jsonResponse({
-      order_token: 'inv-1', payment_url: 'https://cardgozar.ir/pay/inv-1', final_amount: 5000123,
+      order_token: 'inv-1', payment_url: 'https://payments.cardgozar.ir/pay/inv-1', final_amount: 5000123,
     });
     return jsonResponse({
       order_token: 'inv-1', merchant_order_id: 'PB-CG1', base_amount: 5000000,
@@ -854,7 +854,7 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
   assert.equal(inv.ok, true);
   assert.equal(inv.invoiceId, 'inv-1', 'order_token is the stored invoice id');
   assert.equal(inv.orderToken, 'inv-1');
-  assert.equal(inv.paymentUrl, 'https://cardgozar.ir/pay/inv-1');
+  assert.equal(inv.paymentUrl, 'https://payments.cardgozar.ir/pay/inv-1');
   assert.equal(inv.finalAmountRials, 5000123, 'final_amount may differ from base');
   assert.equal(calls[0].url, 'https://api.example/v1/payments/create/');
   assert.equal(calls[0].options.method, 'POST');
@@ -890,7 +890,7 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
     cardgozarInvoiceId: 'inv-1', cardgozarPaymentUrl: 'https://cardgozar.ir/pay/inv-1',
   }]);
   const orderView = cardGozarOrderView(__test.store.get(`orders:${uid}`)[0], 'fa');
-  assert.equal(orderView.reply_markup.inline_keyboard[0][0].url, 'https://cardgozar.ir/pay/inv-1', 'payment_url button');
+  assert.equal(orderView.reply_markup.inline_keyboard[0][0].url, 'https://payments.cardgozar.ir/pay/inv-1', 'stored bare-domain link normalized to payments host');
   assert.equal(orderView.reply_markup.inline_keyboard[1][0].callback_data, 'card:check:order:PB-CG1', 'polling check button');
   const order = __test.store.get(`orders:${uid}`)[0];
   const c1 = await confirmCardGozarOrder(uid, order, verification);
@@ -903,7 +903,7 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
   assert.ok(topup);
   const attachedTopup = { ...topup, cardgozarInvoiceId: 'inv-1', cardgozarPaymentUrl: 'https://cardgozar.ir/pay/inv-1' };
   const topupView = cardGozarTopupView(attachedTopup, 'fa', 0);
-  assert.equal(topupView.reply_markup.inline_keyboard[0][0].url, 'https://cardgozar.ir/pay/inv-1');
+  assert.equal(topupView.reply_markup.inline_keyboard[0][0].url, 'https://payments.cardgozar.ir/pay/inv-1');
   assert.equal(topupView.reply_markup.inline_keyboard[1][0].callback_data, `card:check:topup:${topup.id}`);
   const t1 = await confirmCardGozarTopup(uid, topup, verification);
   assert.equal(t1.newlyPaid, true);
@@ -939,7 +939,7 @@ await test('cardgozar: sdk json body, provider error detail, transient retry, re
     fetchFn: async () => jsonResponse({ status: 'pending_payment', order_token: 'tok_live', tracking_code: 't1', payment_url: null, amount: 2700000, base_amount: 2700000, final_amount: 2700123, final_amount_rials: 2700123, unique_code: '0123', expires_in_seconds: 1800, return_url: 'https://example.com', webhook_enabled: false }),
   });
   assert.equal(liveShape.ok, true, 'live keys with empty payment_url accepted');
-  assert.equal(liveShape.paymentUrl, 'https://cardgozar.ir/pay/tok_live');
+  assert.equal(liveShape.paymentUrl, 'https://payments.cardgozar.ir/pay/tok_live');
   assert.equal(liveShape.invoiceId, 'tok_live');
   // Provider rejection keeps sanitized detail instead of silent fallback.
   const rejected = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-R' }, {
@@ -1580,7 +1580,7 @@ await test('security audit fixes: reservation, kill switch, strict lists, limits
 
 await test('telegram target username before payment + success support links + nested CardGozar response', async () => {
   const inv=await createCardGozarInvoice({amountToman:250000,reference:'PB-TG1'},{apiKey:'test-key',fetchFn:async()=>jsonResponse({status:'success',data:{result:{token:'tok-1',checkout_url:'/pay/tok-1',final_amount:'۲۵۰۰۰۰۰'}}})});
-  assert.equal(inv.ok,true); assert.equal(inv.invoiceId,'tok-1'); assert.match(inv.paymentUrl,/cardgozar\.ir\/pay\/tok-1/);
+  assert.equal(inv.ok,true); assert.equal(inv.invoiceId,'tok-1'); assert.equal(inv.paymentUrl,'https://payments.cardgozar.ir/pay/tok-1');
   const prod=shopProduct('tg-stars-50');
   assert.match(telegramTargetPromptView(prod,'fa').text,/آیدی اکانت موردنظر/);
   const selfPrompt=telegramTargetPromptView(prod,'fa','card','my_account');

@@ -5,6 +5,7 @@ import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
 import { paginate, productReviews, renewalReminders } from './features.js';
 import { shopProduct } from './shop.js';
+import { normalizeCardGozarPaymentUrl } from './cardgozar.js';
 
 // Main menu + profile layout inspired by common shop bots: two-column
 // green (success) buttons, profile with balance/spent/orders and a green
@@ -593,6 +594,7 @@ export function paymentInstructionsView(order, method, lang='fa'){
 // ---- CardGozar card-to-card invoice / polling status ----
 const allowedPayUrl=(u)=>{try{const x=new URL(String(u));return x.protocol==='https:'&&/(^|\.)cardgozar\.[a-z]{2,}$/.test(x.hostname);}catch{return false;}};
 export function cardGozarOrderView(order, lang='fa', note=null){
+  order={...order,cardgozarPaymentUrl:normalizeCardGozarPaymentUrl(order?.cardgozarPaymentUrl,order?.cardgozarInvoiceId)};
   const fa=lang==='fa', s=t(lang);
   const paid=order?.status==='paid';
   const dead=!paid&&(order?.status==='cancelled'||order?.status==='expired'||(order?.expiresAt&&order.expiresAt<Date.now()));
@@ -618,6 +620,7 @@ export function cardGozarOrderView(order, lang='fa', note=null){
   ]}};
 }
 export function cardGozarTopupView(topup, lang='fa', balance=null, note=null){
+  topup={...topup,cardgozarPaymentUrl:normalizeCardGozarPaymentUrl(topup?.cardgozarPaymentUrl,topup?.cardgozarInvoiceId)};
   const fa=lang==='fa', s=t(lang);
   const paid=topup?.status==='paid';
   const text=[fa?'💳 شارژ با کارت‌به‌کارت':'💳 Top up by card','━━━━━━━━━━━━━━━','',
