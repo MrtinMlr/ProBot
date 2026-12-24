@@ -9,7 +9,7 @@ import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, co
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
-import { listConfigPlans, listConfigServers, createConfigOrder, listConfigOrders, getConfigOrder, confirmConfigPayment, rejectConfigOrder, fulfillConfigOrder, listConfigServices, getConfigSecret, saveConfigPlan, disableConfigPlan, saveConfigServer, revokeConfigService, restoreConfigService } from '../lib/config_store.js';
+import { listConfigPlans, listConfigServers, createConfigOrder, listConfigOrders, getConfigOrder, confirmConfigPayment, rejectConfigOrder, fulfillConfigOrder, listConfigServices, getConfigSecret, saveConfigPlan, disableConfigPlan, saveConfigServer, revokeConfigService, restoreConfigService, renewConfigService } from '../lib/config_store.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
 import { listJournal, listNotificationQueue, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
 import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listUserGiftCards, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
@@ -85,7 +85,7 @@ export default async function (input, ctx) {
   registerKnownUser(user);
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear','config:order','config:renew','config:get'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
@@ -146,6 +146,17 @@ export default async function (input, ctx) {
       const secret = await getConfigSecret(String(input.serviceId ?? ''), user.id);
       if (!secret) throw new EndpointError('سرویس پیدا نشد یا دسترسی نداری.');
       return { ok: true, config: secret };
+    }
+    case 'config:order:details': {
+      const order = await getConfigOrder(String(input.orderId ?? ''), user.id);
+      if (!order) throw new EndpointError('سفارش پیدا نشد.');
+      return { ok: true, order };
+    }
+    case 'config:renew': {
+      const order = await renewConfigService(user, String(input.serviceId ?? ''), String(input.planId ?? '') || null, String(input.idempotencyKey ?? '').slice(0, 80) || null);
+      if (!order) throw new EndpointError('این سرویس قابل تمدید نیست یا پلن انتخابی موجود نیست.');
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🔁 تمدید کانفیگ جدید\n🧾 ${order.id}\n👤 ${order.userId}\n🔗 سرویس قبلی: ${order.linkedServiceId}` }); } catch {}
+      return { ok: true, order, support: SUPPORT_USERNAME, profile: await profile(user) };
     }
         case 'rates': {
       const cat = RATE_CATEGORIES.includes(input.category) ? input.category : 'currency';

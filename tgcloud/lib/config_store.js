@@ -92,7 +92,7 @@ export async function saveConfigServer(input = {}) {
 }
 export async function listConfigServers({ includeInactive = false } = {}) { const servers = await read(KEYS.servers); return servers.filter((x) => includeInactive || x.status === 'active'); }
 
-export async function createConfigOrder(user, planId, idempotencyKey = null) {
+export async function createConfigOrder(user, planId, idempotencyKey = null, options = {}) {
   const locked = await withLock('vpn-config-state', async () => {
     const existingOrders = await read(userOrders(user.id));
     if (idempotencyKey) { const duplicate = existingOrders.find((o) => o.idempotencyKey === idempotencyKey); if (duplicate) return publicOrder(duplicate); }
@@ -101,7 +101,7 @@ export async function createConfigOrder(user, planId, idempotencyKey = null) {
     if (plan.serverId && !(await read(KEYS.servers)).some((s) => s.id === plan.serverId && s.status === 'active')) return null;
     const timestamp = now(); const snapshot = { ...plan };
     if (plan.capacity != null) plan.reservedCapacity = (plan.reservedCapacity ?? 0) + 1;
-    const order = { id: makeId('VPN'), userId: user.id, username: user.username ?? null, planId: plan.id, planSnapshot: snapshot, amount: plan.price, status: 'pending_payment', paymentStatus: 'pending', fulfillmentStatus: 'not_started', idempotencyKey: idempotencyKey ?? null, history: [{ at: timestamp, previousStatus: null, newStatus: 'pending_payment', actorId: user.id }], createdAt: timestamp, updatedAt: timestamp };
+    const order = { id: makeId('VPN'), userId: user.id, username: user.username ?? null, planId: plan.id, planSnapshot: snapshot, amount: plan.price, status: 'pending_payment', paymentStatus: 'pending', fulfillmentStatus: 'not_started', kind: options.kind === 'renewal' ? 'renewal' : 'new', linkedServiceId: options.linkedServiceId ?? null, idempotencyKey: idempotencyKey ?? null, history: [{ at: timestamp, previousStatus: null, newStatus: 'pending_payment', actorId: user.id }], createdAt: timestamp, updatedAt: timestamp };
     await write(KEYS.plans, plans.map((p) => p.id === plan.id ? plan : p));
     await write(userOrders(user.id), [order, ...existingOrders].slice(0, 200));
     const all = await read(KEYS.orders); await write(KEYS.orders, [order, ...all.filter((x) => x.id !== order.id)].slice(0, 5000)); return publicOrder(order);
@@ -145,6 +145,12 @@ export async function getConfigSecret(serviceId, userId) {
   const service = (await read(userServices(userId))).find((s) => s.id === serviceId);
   if (!service || service.userId !== userId || service.status !== 'active' || !service.expiresAt || service.expiresAt <= now()) return null;
   return service.configSecret;
+}
+export async function renewConfigService(user, serviceId, planId = null, idempotencyKey = null) {
+  const services = await read(userServices(user.id)); const service = services.find((item) => item.id === serviceId);
+  if (!service || service.userId !== user.id || service.status !== 'active' || service.expiresAt <= now()) return null;
+  const selectedPlan = planId || service.planId;
+  return createConfigOrder(user, selectedPlan, idempotencyKey, { kind: 'renewal', linkedServiceId: service.id });
 }
 export async function revokeConfigService(serviceId, actorId = null) {
   const locked = await withLock('vpn-config-state', async () => { const services = await read(KEYS.services); const service = services.find((s) => s.id === serviceId); if (!service || service.status !== 'active') return null; service.status = 'revoked'; service.revokedAt = now(); service.revokedBy = actorId; service.updatedAt = now(); await write(KEYS.services, services.map((x) => x.id === service.id ? service : x)); const userList = await read(userServices(service.userId)); await write(userServices(service.userId), userList.map((x) => x.id === service.id ? service : x)); return publicService(service); }, { retries: 3 });
