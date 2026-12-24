@@ -148,11 +148,12 @@ async function freeMarket(force) {
 const LOADERS = {
   // ارز: USD base from open.er-api.com (attribution required by its terms).
   currency: async (force = false) => {
-    try { return { free: await freeMarket(force) }; } catch { /* fallback below */ }
+    const tonUsd = await getTonUsd().catch(() => null);
+    try { return { free: await freeMarket(force), tonUsd }; } catch { /* fallback below */ }
     const j = await getJson('https://open.er-api.com/v6/latest/USD');
     const r = j?.rates ?? {};
     if (!plausible(r.EUR, 0.1, 10) || !plausible(r.IRR, 1000, 10000000)) throw new Error('implausible rates');
-    return { rates: r, date: j.time_last_update_utc ?? null };
+    return { rates: r, tonUsd, date: j.time_last_update_utc ?? null };
   },
   // طلا: spot per troy ounce from gold-api.com, plus IRR for toman grams.
   gold: async (force = false) => {
@@ -171,14 +172,15 @@ const LOADERS = {
   crypto: async () => {
     try {
       const j = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true');
-      if (!plausible(j?.bitcoin?.usd, 100, 10000000) || !plausible(j?.tether?.usd, 0.5, 2)) throw new Error('implausible crypto price');
-      return j;
+      if (!plausible(j?.bitcoin?.usd, 100, 10000000) || !plausible(j?.tether?.usd, 0.5, 2) || !plausible(j?.['the-open-network']?.usd, 0.01, 100)) throw new Error('implausible crypto price');
+      return { ...j, _source: 'CoinGecko' };
     } catch { /* CoinGecko rate-limits shared IPs: Coinbase spot fallback */ }
     const spot = async (pair) => { try { const j = await getJson(`https://api.coinbase.com/v2/prices/${pair}/spot`); return Number(j?.data?.amount) || null; } catch { return null; } };
     const [btc, eth, ton] = await Promise.all([spot('BTC-USD'), spot('ETH-USD'), spot('TON-USD')]);
     if (!plausible(btc, 100, 10000000)) throw new Error('crypto unavailable');
+    if (!plausible(ton, 0.01, 100)) throw new Error('ton price unavailable');
     return { bitcoin: { usd: btc }, ethereum: eth ? { usd: eth } : null,
-      'the-open-network': ton ? { usd: ton } : null, tether: { usd: 1 } };
+      'the-open-network': { usd: ton }, tether: { usd: 1 }, _source: 'Coinbase' };
   },
   // فارکس: Frankfurter (ECB daily reference rates), USD base.
   forex: async () => {
@@ -202,6 +204,17 @@ export async function getUsdToman() {
   // (a few thousand Toman) must never price the shop.
   try { const f=await freeMarket(false); if (f?.toman?.USD) return f.toman.USD; } catch { /* no rate */ }
   return null;
+}
+// Live TON/USD (CoinGecko, Coinbase spot fallback), 90s cache like USD.
+// Exact market rate, never a hardcoded constant.
+export async function getTonUsd() {
+  try { const c = await cached('crypto', LOADERS.crypto, false);
+    const v = c?.['the-open-network']?.usd; return plausible(v, 0.01, 100) ? v : null; } catch { return null; }
+}
+export async function getPricingRates() {
+  const [usdToman, tonUsd] = await Promise.all([
+    getUsdToman().catch(() => null), getTonUsd().catch(() => null)]);
+  return { usdToman, tonUsd, tonToman: usdToman && tonUsd ? tonUsd * usdToman : null };
 }
 export const RATE_CATEGORIES = ['currency', 'gold', 'crypto', 'forex'];
 
@@ -227,6 +240,7 @@ function format(cat, data, lang) {
     const f = data.free, flags = { USD:'🇺🇸', EUR:'🇪🇺', GBP:'🇬🇧', AED:'🇦🇪', TRY:'🇹🇷' };
     lines.push(x.currency, '');
     for (const code of ['USD','EUR','GBP','AED','TRY']) if (f.toman[code]) lines.push(`${flags[code]} ${code}: ${num(f.toman[code], 0)} ${x.toman}${chg(f.changes?.[code])}`);
+    if (data.tonUsd && f.toman.USD) lines.push(`💎 TON: ${num(data.tonUsd * f.toman.USD, 0)} ${x.toman} ($${data.tonUsd.toFixed(4)})`);
     if (f.date) lines.push('', `${x.updated}: ${f.date}`);
     lines.push(`${x.source}: ${f.source ?? 'tgju.org'}`);
   } else if (cat === 'currency') {
@@ -239,6 +253,7 @@ function format(cat, data, lang) {
       if (r.GBP) lines.push(`🇬🇧 GBP: ${toman('GBP')} ${x.toman}`);
       if (r.AED) lines.push(`🇦🇪 AED: ${toman('AED')} ${x.toman}`);
       if (r.TRY) lines.push(`🇹🇷 TRY: ${toman('TRY')} ${x.toman}`);
+      if (data.tonUsd) lines.push(`💎 TON: $${data.tonUsd.toFixed(4)}`);
     } else {
       lines.push(`1 USD = ${num(r.EUR, 4)} EUR`, `1 USD = ${num(r.GBP, 4)} GBP`);
     }
@@ -275,7 +290,7 @@ function format(cat, data, lang) {
       const arrow = typeof ch === 'number' ? ` ${ch >= 0 ? '🟢' : '🔴'} ${ch >= 0 ? '+' : ''}${num(ch)}%` : '';
       lines.push(`${label}: $${num(c.usd, c.usd < 10 ? 4 : 2)}${arrow}`);
     }
-    lines.push('', `${x.source}: CoinGecko`);
+    lines.push('', `${x.source}: ${data._source ?? 'CoinGecko'}`);
   } else {
     const r = data.rates;
     lines.push(x.forex, '');

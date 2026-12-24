@@ -10,7 +10,7 @@ import { randomId } from './wallet.js';
 // Marketing nudges (Martin, 2026-12-24):
 // 1) Abandoned interest: viewed / carted / favorited a product, did not
 //    buy it, and a full day passed -> one message with a personal,
-//    owner-bound 10% code (chosen over 5%: first-customer phase, the 20%
+//    owner-bound 10% code (chosen over 5%: first-customer phase, the 10%
 //    service margin still leaves profit). Once per interest cycle.
 // 2) Promo broadcast every 3 days to all known users with a personal 5%
 //    code, so "discount on our products" is always literally true.

@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { finalPriceUsd, discountedToman, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reservePersonalDiscount, releasePersonalDiscount } from './shop.js';
+import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reservePersonalDiscount, releasePersonalDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
 export { isExpired };
@@ -59,7 +59,11 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && o.status === 'pending_payment' && !isExpired(o) && now - o.createdAt < 60000);
   if (dup) return dup;
   const discount = Math.min(90, Math.max(0, Number(opts.discount) || 0));
-  const priceUsd = Math.round(finalPriceUsd(product) * (1 - discount/100) * 100) / 100;
+  const rates = normalizeRates(usdTomanRate);
+  const finalUsd = finalPriceUsd(product, rates.tonUsd);
+  if (finalUsd == null) return null; // TON package without a live TON rate: fail closed
+  const priceUsd = Math.round(finalUsd * (1 - discount/100) * 100) / 100;
+  const priceTon = isTelegramProduct(product) ? finalPriceTon(product, rates.tonUsd, discount) : null;
   const order = {
     id: randomId('PB'),
     userId: user.id,
@@ -72,12 +76,12 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
     productSnapshot: {
       id: product.id, category: product.category, subcategory: product.subcategory ?? null,
       nameFa: product.nameFa, nameEn: product.nameEn,
-      listPriceUsd: product.priceUsd, available: product.available === true, durationMonths: product.durationMonths ?? null, slaHours: product.slaHours ?? null, badges: product.badges ?? [],
+      listPriceUsd: product.priceUsd ?? null, tonAmount: product.tonAmount ?? null, pricing: isTelegramProduct(product) ? 'ton' : 'usd', available: product.available === true, durationMonths: product.durationMonths ?? null, slaHours: product.slaHours ?? null, badges: product.badges ?? [],
     },
     serviceMargin: SERVICE_MARGIN, durationMonths: product.durationMonths ?? null,
-    usdTomanRate: usdTomanRate ?? null, priceLockedAt: now, rateLocked: usdTomanRate != null,
+    usdTomanRate: rates.usdToman, tonUsdRate: rates.tonUsd, tonTomanRate: rates.tonToman, priceLockedAt: now, rateLocked: rates.usdToman != null,
     priceUsd,
-    priceToman: discountedToman(finalPriceUsd(product), usdTomanRate, discount),
+    priceTon, priceToman: priceTomanFor(product, rates, discount),
     paymentMethod: opts.paymentMethod ?? null,
     discountCode: opts.discountCode ?? null,
     stars: opts.stars ?? null,
@@ -128,7 +132,7 @@ async function updateOrderInner(userId, orderId, patch) {
   if (i < 0) return null;
   if (patch.status && !(ORDER_TRANSITIONS[orders[i].status] ?? []).includes(patch.status)) return orders[i];
   const wasPending = orders[i].status === 'pending_payment';
-  const { priceUsd, priceToman, productId, userId: _u, usdTomanRate, productSnapshot, serviceMargin, discount, discountCode, priceLockedAt, rateLocked, ...safe } = patch; // price-lock snapshot is immutable
+  const { priceUsd, priceToman, priceTon, productId, userId: _u, usdTomanRate, tonUsdRate, tonTomanRate, productSnapshot, serviceMargin, discount, discountCode, priceLockedAt, rateLocked, ...safe } = patch; // price-lock snapshot is immutable
   // Stars amount is locked once the invoice exists; never rewrite it.
   if (orders[i].stars && safe.stars && safe.stars !== orders[i].stars) delete safe.stars;
   const prev = orders[i];
@@ -153,7 +157,7 @@ export async function indexOrder(order) {
   return l.ok;
 }
 const orderSummary = (order) => ({ id: order.id, userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
-  nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman,
+  nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman, priceTon: order.priceTon ?? null,
   status: order.status, activationStatus: order.activationStatus ?? null, timeline: order.timeline ?? [], deliveryEvidence: order.deliveryEvidence ?? null, refundStatus: order.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
   paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null });
 async function indexOrderInner(order) {

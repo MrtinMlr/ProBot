@@ -1,7 +1,7 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES } from '../lib/shop.js';
-import { getUsdToman, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES } from '../lib/shop.js';
+import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired } from '../lib/wallet.js';
@@ -15,16 +15,18 @@ import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setB
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
 // admin actions are re-checked server-side against ADMIN_CHAT_ID.
-const pub = (p, rate, sold = {}, favorites = []) => ({
+const pub = (p, rates, sold = {}, favorites = []) => ({
   id: p.id, category: p.category, subcategory: p.subcategory ?? null,
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
-  priceUsd: finalPriceUsd(p), listUsd: p.priceUsd,
-  priceToman: rate ? roundToman(finalPriceUsd(p) * rate) : null,
-  stars: starsForUsd(finalPriceUsd(p)), apiCompany: p.apiCompany ?? null, apiInputPer1M: p.apiInputPer1M ?? null, apiOutputPer1M: p.apiOutputPer1M ?? null, sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
+  pricing: isTelegramProduct(p) ? 'ton' : 'usd', tonAmount: p.tonAmount ?? null,
+  priceTon: finalPriceTon(p, rates?.tonUsd),
+  priceUsd: finalPriceUsd(p, rates?.tonUsd), listUsd: p.priceUsd ?? null,
+  priceToman: priceTomanFor(p, rates),
+  stars: finalPriceUsd(p, rates?.tonUsd) ? starsForUsd(finalPriceUsd(p, rates?.tonUsd)) : null, apiCompany: p.apiCompany ?? null, apiInputPer1M: p.apiInputPer1M ?? null, apiOutputPer1M: p.apiOutputPer1M ?? null, sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
 });
 const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, productId: o.productId ?? null,
-  nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman,
+  nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman, priceTon: o.priceTon ?? null,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
   paymentMethod: o.paymentMethod ?? null, createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: o.cardgozarPaymentUrl ?? null, timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
 });
@@ -54,7 +56,7 @@ async function profile(user) {
   };
 }
 
-async function cartState(user, rate) {
+async function cartState(user, rates) {
   const { items: ids, error: cartError } = await getCartResult(user.id);
   const items = [];
   for (let index = 0; index < ids.length; index++) {
@@ -62,14 +64,16 @@ async function cartState(user, rate) {
     if (!p) continue;
     // Per-item effective discount + per-item rounding, matching checkout.
     const discount = await effectiveDiscount(user.id, p.id);
-    const priceUsd = Math.round(finalPriceUsd(p) * (1 - discount / 100) * 100) / 100;
-    items.push({ index, ...pub(p, rate), discount, priceUsd,
-      priceToman: discountedToman(finalPriceUsd(p), rate, discount),
-      stars: starsForUsd(priceUsd) });
+    const finalUsd = finalPriceUsd(p, rates?.tonUsd);
+    const priceUsd = finalUsd == null ? null : Math.round(finalUsd * (1 - discount / 100) * 100) / 100;
+    items.push({ index, ...pub(p, rates), discount, priceUsd,
+      priceTon: finalPriceTon(p, rates?.tonUsd, discount),
+      priceToman: priceTomanFor(p, rates, discount),
+      stars: priceUsd ? starsForUsd(priceUsd) : null });
   }
   return {
     error: cartError, items,
-    totalUsd: Math.round(items.reduce((s, i) => s + i.priceUsd, 0) * 100) / 100,
+    totalUsd: Math.round(items.reduce((s, i) => s + (i.priceUsd || 0), 0) * 100) / 100, totalTon: Math.round(items.reduce((s,i)=>s+(i.priceTon||0),0)*10000)/10000,
     totalToman: items.some((i) => i.priceToman == null) ? null : items.reduce((s, i) => s + i.priceToman, 0),
     balance: await (async () => { const w = await getWallet(user.id); return w.error ? null : w.balance; })(),
   };
@@ -93,15 +97,15 @@ export default async function (input, ctx) {
   if (!isAdmin && await maintenanceOn() && !['bootstrap', 'rates', 'status'].includes(action))
     throw new EndpointError('پروبات موقتاً در حال تعمیر و به‌روزرسانیه. کمی بعد برگرد.', { code: 'MAINTENANCE' });
 
-  const rate = await getUsdToman().catch(() => null);
+  const rates = await getPricingRates().catch(() => ({ usdToman: null, tonUsd: null, tonToman: null })); const rate = rates.usdToman;
 
   switch (action) {
     case 'bootstrap': {
-      const [prof, cart, sold] = await Promise.all([profile(user), cartState(user, rate), soldCounts()]);
+      const [prof, cart, sold] = await Promise.all([profile(user), cartState(user, rates), soldCounts()]);
       return {
-        ok: true, maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags(),
+        ok: true, maintenance: await maintenanceOn(), usdToman: rate, tonUsd: rates.tonUsd, tonToman: rates.tonToman, flags: await featureFlags(),
         categories: SHOP_CATEGORIES, groups: SHOP_GROUPS, subcategories: aiHubSubcategories(), telegramSubcategories: TELEGRAM_SUBCATEGORIES,
-        popular: popularProducts().map((p) => pub(p, rate, sold, prof.favorites)),
+        popular: popularProducts().map((p) => pub(p, rates, sold, prof.favorites)),
         profile: prof, cart, topupPresets: TOPUP_PRESETS,
         systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }),
       };
@@ -121,13 +125,13 @@ export default async function (input, ctx) {
       if (input.duration === 'month' || input.duration === 'year')
         list = list.filter((p) => ((p.durationMonths ?? 1) >= 12 ? 'year' : 'month') === input.duration);
       const maxUsd = Number(input.maxUsd);
-      if (Number.isFinite(maxUsd) && maxUsd > 0) list = list.filter((p) => finalPriceUsd(p) <= maxUsd);
-      if (input.sort === 'priceAsc') list = [...list].sort((a, b) => finalPriceUsd(a) - finalPriceUsd(b));
-      if (input.sort === 'priceDesc') list = [...list].sort((a, b) => finalPriceUsd(b) - finalPriceUsd(a));
+      if (Number.isFinite(maxUsd) && maxUsd > 0) list = list.filter((p) => (finalPriceUsd(p, rates.tonUsd) ?? Infinity) <= maxUsd);
+      if (input.sort === 'priceAsc') list = [...list].sort((a, b) => (finalPriceUsd(a, rates.tonUsd) ?? Infinity) - (finalPriceUsd(b, rates.tonUsd) ?? Infinity));
+      if (input.sort === 'priceDesc') list = [...list].sort((a, b) => (finalPriceUsd(b, rates.tonUsd) ?? -Infinity) - (finalPriceUsd(a, rates.tonUsd) ?? -Infinity));
       const [sold, favorites] = await Promise.all([soldCounts(), getFavorites(user.id)]);
       const pg = paginate(list, Number(input.page) || 0, Math.min(60, Math.max(1, Number(input.pageSize) || 60)));
       const withRatings = await Promise.all(pg.items.map(async (p) => ({ ...p, _rating: await productReviews(p.id).catch(() => null) })));
-      return { ok: true, usdToman: rate, products: withRatings.map((p) => pub(p, rate, sold, favorites)), page: pg.page, totalPages: pg.totalPages, total: pg.total };
+      return { ok: true, usdToman: rate, tonUsd: rates.tonUsd, tonToman: rates.tonToman, products: withRatings.map((p) => pub(p, rates, sold, favorites)), page: pg.page, totalPages: pg.totalPages, total: pg.total };
     }
     case 'rates': {
       const cat = RATE_CATEGORIES.includes(input.category) ? input.category : 'currency';
@@ -145,22 +149,22 @@ export default async function (input, ctx) {
       if (!isProductAvailable(shopProduct(String(input.productId ?? '')))) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const r = await addToCart(user.id, String(input.productId));
       if (r.error) throw new EndpointError('سبد خرید موقتاً قابل ذخیره نیست. دوباره تلاش کن.', { code: 'CART_ERROR' });
-      return { ok: true, full: !!r.full, cart: await cartState(user, rate) };
+      return { ok: true, full: !!r.full, cart: await cartState(user, rates) };
     }
     case 'cart:remove': {
       const r = await removeFromCart(user.id, Number(input.index));
       if (r.error) throw new EndpointError('حذف از سبد انجام نشد. دوباره تلاش کن.', { code: 'CART_ERROR' });
-      return { ok: true, cart: await cartState(user, rate) };
+      return { ok: true, cart: await cartState(user, rates) };
     }
     case 'cart:clear':
       if (!await clearCart(user.id)) throw new EndpointError('خالی کردن سبد انجام نشد. دوباره تلاش کن.', { code: 'CART_ERROR' });
-      return { ok: true, cart: await cartState(user, rate) };
+      return { ok: true, cart: await cartState(user, rates) };
     case 'cart:checkout': {
       if (!rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
       const { items: ids, error: cartErr } = await getCartResult(user.id);
       if (cartErr) throw new EndpointError('سبد خرید موقتاً قابل خواندن نیست؛ چیزی کم نشد.', { code: 'CART_ERROR' });
       if (!ids.length) throw new EndpointError('سبد خرید خالیه.');
-      const r = await checkoutWallet(user, ids, rate);
+      const r = await checkoutWallet(user, ids, rates);
       if (!r.ok) {
         const msg = { INSUFFICIENT: 'موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.',
           UNAVAILABLE: 'یکی از محصولات سبد ناموجوده؛ سبد دست نخورده موند.',
@@ -169,14 +173,14 @@ export default async function (input, ctx) {
         throw new EndpointError(msg, { code: r.code });
       }
       await clearCart(user.id);
-      return { ok: true, orders: r.orders.map(orderPub), profile: await profile(user), cart: await cartState(user, rate) };
+      return { ok: true, orders: r.orders.map(orderPub), profile: await profile(user), cart: await cartState(user, rates) };
     }
     case 'promo:apply': {
       const p = shopProduct(String(input.productId ?? ''));
       if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const code = String(input.code ?? '').trim().slice(0, 40);
       if (!code) throw new EndpointError('کد تخفیف رو وارد کن.');
-      const check = await validateDiscountForUser(code, user.id, { priceUsd: finalPriceUsd(p) });
+      const check = await validateDiscountForUser(code, user.id, { priceUsd: finalPriceUsd(p, rates.tonUsd) });
       const limits = check.ok ? await checkDiscountLimits(code, user.id) : check;
       if (!check.ok || !limits.ok) {
         const reason = !check.ok ? check.reason : limits.reason;
@@ -188,8 +192,10 @@ export default async function (input, ctx) {
       if (!await setPromoApplied(user.id, p.id, check.percent, code))
         throw new EndpointError('ثبت کد تخفیف انجام نشد. دوباره تلاش کن.', { code: 'PROMO_ERROR' });
       const discount = await effectiveDiscount(user.id, p.id);
+      const finalUsd = finalPriceUsd(p, rates.tonUsd);
       return { ok: true, percent: check.percent, discount,
-        priceUsd: Math.round(finalPriceUsd(p) * (1 - discount / 100) * 100) / 100, priceToman: discountedToman(finalPriceUsd(p), rate, discount) };
+        priceUsd: finalUsd == null ? null : Math.round(finalUsd * (1 - discount / 100) * 100) / 100,
+        priceTon: finalPriceTon(p, rates.tonUsd, discount), priceToman: priceTomanFor(p, rates, discount) };
     }
     case 'order:create': {
       const p = shopProduct(String(input.productId ?? ''));
@@ -197,12 +203,12 @@ export default async function (input, ctx) {
       const method = ['wallet', 'stars', 'card', 'usdt', 'ton', 'trx'].includes(input.method) ? input.method : 'card';
       if (method === 'wallet') {
         if (!rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
-        const r = await checkoutWallet(user, [p.id], rate);
+        const r = await checkoutWallet(user, [p.id], rates);
         if (!r.ok) throw new EndpointError(r.code === 'INSUFFICIENT' ? 'موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.' : 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.', { code: r.code });
         return { ok: true, order: orderPub(r.orders[0]), profile: await profile(user) };
       }
       const info = await effectiveDiscountInfo(user.id, p.id);
-      const order = await createOrder(user, p, rate, { paymentMethod: method, discount: info.percent, discountCode: info.code });
+      const order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: info.code });
       if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
       if (method === 'card' && cardGozarConfigured() && order.priceToman && order.status === 'pending_payment') {
         if (order.cardgozarInvoiceId && order.cardgozarPaymentUrl)
@@ -325,8 +331,8 @@ export default async function (input, ctx) {
       return { ok: true, rating: r };
     }
     case 'rate':
-      // Lightweight live-USD poll for the Mini App (every ~90s).
-      return { ok: true, usdToman: rate };
+      // Lightweight live USD + TON poll for the Mini App (every ~90s).
+      return { ok: true, usdToman: rate, tonUsd: rates.tonUsd, tonToman: rates.tonToman };
     case 'status':
       return { ok: true, systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }) };
     case 'spin:go': {
@@ -357,9 +363,9 @@ export default async function (input, ctx) {
       return { ok: true, filename: `probot-invoice-${order.id}.txt`, text: orderInvoiceText(order, 'fa') };
     }
     case 'terms':
-      return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا ۲۴ ساعت. رمز عبور را هرگز نفرست. کش‌بک اعتبار داخل پروبات است و کد تخفیف معرفی شخصی و یک‌بارمصرف است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + ۲۰٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
+      return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا ۲۴ ساعت. رمز عبور را هرگز نفرست. کش‌بک اعتبار داخل پروبات است و کد تخفیف معرفی شخصی و یک‌بارمصرف است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + ۱۰٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
     case 'profile':
-      return { ok: true, profile: await profile(user), cart: await cartState(user, rate) };
+      return { ok: true, profile: await profile(user), cart: await cartState(user, rates) };
 
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {

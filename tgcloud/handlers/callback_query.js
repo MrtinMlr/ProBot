@@ -17,7 +17,7 @@ import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
 import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
-import { getUsdToman } from '../lib/rates.js';
+import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup } from '../lib/cardgozar.js';
 
@@ -292,7 +292,7 @@ export default async function (payload) {
   else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartViewFor(user, lang); }
   else if (data==='cart:clear') { await clearCart(user.id); view=await cartView([], lang, await getBalance(user.id)); }
   else if (data==='cart:checkout:wallet' || data==='cart:checkout:support') {
-    const ids=await getCart(user.id); const rate=await getUsdToman();
+    const ids=await getCart(user.id); const rate=await getPricingRates();
     if (!ids.length) view=await cartView([], lang, await getBalance(user.id));
     else {
       const r = data==='cart:checkout:wallet'
@@ -453,7 +453,7 @@ export default async function (payload) {
   }
   const pay=/^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
   if(pay && isProductAvailable(shopProduct(pay[2]))){
-    const rate=await getUsdToman();
+    const rate=await getPricingRates();
     let order;
     if(pay[1]==='wallet'){
       const r=await checkoutWallet(user,[pay[2]],rate);

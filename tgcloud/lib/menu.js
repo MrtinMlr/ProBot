@@ -1,7 +1,7 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL } from './config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
-import { getUsdToman } from './rates.js';
+import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
 import { paginate, productReviews, renewalReminders } from './features.js';
 import { shopProduct } from './shop.js';
@@ -30,7 +30,7 @@ export const STRINGS = {
     addFundsBody: 'مبلغ شارژ رو انتخاب کن یا مبلغ دلخواه بفرست:',
     purchasesTitle: '🧾 خریدهای من', purchasesEmpty: 'هنوز سفارشی ثبت نشده.',
     orderBtn: '🛒 ثبت سفارش', orderConfirmBtn: '✅ تأیید سفارش', orderCancelBtn: '❌ انصراف',
-    orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل ۲۰٪ کارمزد خدمت ماست.',
+    orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.',
     orderCreatedTitle: '✅ سفارش ثبت شد', orderId: 'شماره سفارش', orderStatus: 'وضعیت',
     statusPending: '⏳ در انتظار پرداخت', statusPaid: '✅ پرداخت‌شده', statusCancelled: '❌ لغوشده', statusRefunded: '↩️ بازپرداخت‌شده', statusExpired: '⌛ منقضی‌شده', statusProcessing: '⚙️ در حال انجام', statusFulfilled: '✅ انجام‌شده', statusFailed: '❌ ناموفق',
     orderPayNote: (id) => `برای پرداخت، شماره سفارش ${id} رو به پشتیبانی @${SUPPORT_USERNAME} بفرست.\nرمز عبور یا اطلاعات ورود اکانتت رو اینجا نفرست.`,
@@ -72,7 +72,7 @@ export const STRINGS = {
     addFundsBody: 'Choose a top-up amount or enter a custom amount:',
     purchasesTitle: '🧾 My purchases', purchasesEmpty: 'No orders yet.',
     orderBtn: '🛒 Place order', orderConfirmBtn: '✅ Confirm order', orderCancelBtn: '❌ Cancel',
-    orderConfirmTitle: '🛒 Confirm order', feeNote: 'Final price includes our 20% service fee.',
+    orderConfirmTitle: '🛒 Confirm order', feeNote: 'Final price includes our 10% service fee.',
     orderCreatedTitle: '✅ Order placed', orderId: 'Order ID', orderStatus: 'Status',
     statusPending: '⏳ Pending payment', statusPaid: '✅ Paid', statusCancelled: '❌ Cancelled', statusRefunded: '↩️ Refunded', statusExpired: '⌛ Expired', statusProcessing: '⚙️ Processing', statusFulfilled: '✅ Fulfilled', statusFailed: '❌ Failed',
     orderPayNote: (id) => `To pay, send order ID ${id} to support @${SUPPORT_USERNAME}.\nDo not send your account password or login details here.`,
@@ -368,6 +368,10 @@ export function settingsView(lang = 'fa') {
 
 const FA_CAT={aihub:'کلید API',lovable:'لاوابل',muse:'میوز',antigravity:'آنتی‌گراویتی',huggingface:'هاگینگ‌فیس',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو ۳',youtube:'یوتیوب',telegram:'تلگرام',midjourney:'میدجورنی',canva:'کانوا',perplexity:'پرپلکسیتی',cursor:'کرسر',applemusic:'اپل موزیک',discord:'دیسکورد',notion:'نوشن',grammarly:'گرامرلی',linkedin:'لینکدین',x:'ایکس (توییتر)',facebook:'فیسبوک',tiktok:'تیک‌تاک',kick:'کیک',twitch:'توییچ',tradingview:'تریدینگ‌ویو',figma:'فیگما',inshot:'اینشات',adobe:'ادوبی',microsoft365:'مایکروسافت ۳۶۵',googleone:'گوگل وان',youtubemusic:'یوتیوب موزیک',soundcloud:'ساوندکلاد'};
 const money=(v,d=2)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const tonText=(v)=>v==null?'—':`${Number(v).toLocaleString('en-US',{maximumFractionDigits:4})} TON`;
+const priceLabel=(p,rates,lang,discount=0)=>{const fa=lang==='fa';const toman=priceTomanFor(p,rates,discount);const usd=finalPriceUsd(p,rates?.tonUsd);
+ if(isTelegramProduct(p)){const ton=finalPriceTon(p,rates?.tonUsd,discount);return ton==null?(fa?'نرخ تون در دسترس نیست':'TON rate unavailable'):`${tonText(ton)}${toman?` · ${money(toman,0)} ${fa?'تومان':'Toman'}`:''}${usd?` ($${money(Math.round(usd*(1-discount/100)*100)/100)})`:''}`;}
+ return usd==null?'—':`$${money(Math.round(usd*(1-discount/100)*100)/100)}${toman?` · ${money(toman,0)} ${fa?'تومان':'Toman'}`:''}`;};
 const balText=(v,lang)=>v==null?(lang==='fa'?'⚠️ موقتاً قابل خواندن نیست':'⚠️ temporarily unreadable'):`${money(v,0)} ${lang==='fa'?'تومان':'Toman'}`;
 export async function shopAiHubView(lang='fa'){
  const fa=lang==='fa', subs=aiHubSubcategories(); const rows=[];
@@ -390,15 +394,15 @@ export function starsCustomPromptView(lang='fa'){
  return {text:fa?'⭐ تعداد استارز دلخواه رو بفرست (حداقل ۵۰):':'⭐ Send the Stars amount (minimum 50):',reply_markup:{inline_keyboard:[navRow(lang,'shop:tgsub:tg-stars')]}};
 }
 export async function shopProductListView(title,products,lang='fa',back='shop'){
- const rate=await getUsdToman();
- const rows=products.map(p=>[cb(`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?(rate?`${money(roundToman(finalPriceUsd(p)*rate),0)} ${lang==='fa'?'تومان':'Toman'}`:`$${money(finalPriceUsd(p))}`):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
+ const rates=await getPricingRates();
+ const rows=products.map(p=>[cb(`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?priceLabel(p,rates,lang):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
  if(!products.length) rows.push([cb(lang==='fa'?'هنوز محصولی ثبت نشده':'No products yet','shop:noop')]);
  rows.push(navRow(lang,back));
  return {text:title,reply_markup:{inline_keyboard:rows}};
 }
 export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=false){
- const fa=lang==='fa', rate=await getUsdToman(), sold=(await soldCounts())[p.id] ?? 0, rev=await productReviews(p.id).catch(()=>({count:0,average:null})); const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
- const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: $${money(finalPriceUsd(p))}${rate?` · ${money(roundToman(finalPriceUsd(p)*rate),0)} ${fa?'تومان':'Toman'}`:''}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${p.apiInputPer1M!=null?(fa?'فعال‌سازی اعتبار API با پرداخت دلاری توسط ما':'API credit activation service — we pay in USD for you'):(fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you')}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${sold}`,`⭐ ${fa?'زمان فعال‌سازی':'Activation SLA'}: ${fa?`تا ${p.slaHours??24} ساعت`:`within ${p.slaHours??24}h`}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(rev.count?[`⭐ ${fa?'امتیاز کاربران':'User rating'}: ${rev.average}/5 (${rev.count})`]:[]),`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
+ const fa=lang==='fa', rates=await getPricingRates(), sold=(await soldCounts())[p.id] ?? 0, rev=await productReviews(p.id).catch(()=>({count:0,average:null})); const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
+ const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: ${priceLabel(p,rates,lang)}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${p.apiInputPer1M!=null?(fa?'فعال‌سازی اعتبار API با پرداخت دلاری توسط ما':'API credit activation service — we pay in USD for you'):isTelegramProduct(p)?(fa?'خدمت تلگرام با قیمت تونی و نرخ زنده تون':'Telegram service priced in TON at the live TON rate'):(fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you')}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${sold}`,`⭐ ${fa?'زمان فعال‌سازی':'Activation SLA'}: ${fa?`تا ${p.slaHours??24} ساعت`:`within ${p.slaHours??24}h`}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(rev.count?[`⭐ ${fa?'امتیاز کاربران':'User rating'}: ${rev.average}/5 (${rev.count})`]:[]),`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
  for(const d of p.details??[]) lines.push('',`⭐ ${fa?d.labelFa:d.labelEn}: ${fa?d.valueFa:d.valueEn}`);
  const shareLink=botUsername?`https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${botUsername}?start=prod_${p.id}`)}&text=${encodeURIComponent(fa?p.nameFa:p.nameEn)}`:null;
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
@@ -406,9 +410,9 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]}};
 }
 export async function orderConfirmView(p, lang = 'fa') {
-  const fa = lang === 'fa', s = t(lang), rate = await getUsdToman(), price = finalPriceUsd(p);
+  const fa = lang === 'fa', s = t(lang), rates = await getPricingRates();
   const text = [s.orderConfirmTitle, '', `🧩 ${fa ? p.nameFa : p.nameEn}`,
-    `⭐ ${fa ? 'قیمت نهایی' : 'Final price'}: $${money(price)}${rate ? ` · ${money(roundToman(price * rate), 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+    `⭐ ${fa ? 'قیمت نهایی' : 'Final price'}: ${priceLabel(p,rates,lang)}`,
     `⭐ ${s.feeNote}`, '', s.orderConfirmNote].join('\n');
   return { text, reply_markup: { inline_keyboard: [
     [cb(s.orderConfirmBtn, `shop:confirm:${p.id}`, 'success')],
@@ -420,7 +424,7 @@ export function orderCreatedView(order, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang);
   const text = [s.orderCreatedTitle, '', `🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa ? order.nameFa : order.nameEn}`,
-    `⭐ ${fa ? 'قیمت نهایی' : 'Final price'}: $${money(order.priceUsd)}${order.priceToman ? ` · ${money(order.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+    `⭐ ${fa ? 'قیمت نهایی' : 'Final price'}: ${order.priceTon?`${tonText(order.priceTon)} · `:''}$${money(order.priceUsd)}${order.priceToman ? ` · ${money(order.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
     `⭐ ${s.orderStatus}: ${s.statusPending}`, '', s.orderPayNote(order.id)].join('\n');
   return { text, reply_markup: { inline_keyboard: [
     [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
@@ -512,21 +516,23 @@ const durationOf = (p, fa) => { const m = p.durationMonths ?? durationMonthsOf(p
 export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const fa=lang==='fa';
   if (!isProductAvailable(p)) return {text:fa?'❌ این محصول فعلاً ناموجود و قابل سفارش نیست.':'❌ This product is currently unavailable.',reply_markup:{inline_keyboard:[navRow(lang,`shop:product:${p.id}`)]}};
-  const rate=await getUsdToman();
-  const usd=Math.round(finalPriceUsd(p)*(1-discount/100)*100)/100;
-  const toman=discountedToman(finalPriceUsd(p),rate,discount);
+  const rates=await getPricingRates();
+  const finalUsd=finalPriceUsd(p,rates.tonUsd);
+  const usd=finalUsd==null?null:Math.round(finalUsd*(1-discount/100)*100)/100;
+  const toman=priceTomanFor(p,rates,discount);
+  const ton=isTelegramProduct(p)?finalPriceTon(p,rates.tonUsd,discount):null;
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن انتخابی':'Selected plan'}: ${fa?p.nameFa:p.nameEn}`,
     `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):durationOf(p,fa)}`,
-    `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}$${money(usd)}`,
+    `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${ton?`${tonText(ton)} · `:''}${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}${usd?`$${money(usd)}`:''}`,
     ...(discount?[`🏷️ ${fa?'تخفیف اعمال شد':'Discount applied'}: ${discount}٪`]:[]),
     `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: ${balText(walletBalance, lang)}`,'',
     `⭐ ${t(lang).feeNote}`,'',
     fa?'👇 جهت پرداخت یا اعمال کد تخفیف، یکی از گزینه‌های زیر را انتخاب نمایید:':'👇 Choose a payment method or apply a discount code:'];
   const rows=PAYMENT_METHODS.map(m=>{
     let label=fa?m.fa:m.en;
-    if(m.id==='stars') label+=` (${starsApprox(usd)} ⭐)`;
-    if(m.id==='usdt') label+=`: ${money(usd)}`;
+    if(m.id==='stars'&&usd) label+=` (${starsApprox(usd)} ⭐)`;
+    if(m.id==='usdt'&&usd) label+=`: $${money(usd)}`; if(m.id==='ton'&&ton) label+=`: ${tonText(ton)}`;
     const enough = m.id==='wallet' && toman && walletBalance != null && walletBalance >= toman;
     if(m.id==='wallet' && !enough) label=walletBalance==null?(fa?'👛 موجودی کیف پول قابل خواندن نیست':'👛 Wallet balance unreadable'):(fa?`👛 موجودی کیف پول ناکافی است (${money(walletBalance,0)} تومان)`:`👛 Wallet balance insufficient (${money(walletBalance,0)})`);
     return [cb(label,`shop:pay:${m.id}:${p.id}`,m.id==='wallet'?(enough?'success':'danger'):m.style)];
@@ -710,7 +716,7 @@ const FAQ = {
   fa: [
     ['چطور خرید کنم؟', 'از کاتالوگ محصول رو انتخاب کن، ثبت سفارش رو بزن و روش پرداخت رو انتخاب کن. پرداخت با استارز و کیف پول خودکاره؛ بقیه روش‌ها از طریق پشتیبانی انجام می‌شن.'],
     ['فعال‌سازی چطور انجام می‌شه؟', 'ما اشتراک رو با پرداخت دلاری روی اکانت خودت فعال می‌کنیم. رمز عبورت رو هیچ‌وقت اینجا نفرست؛ اگه لازم شد پشتیبانی راهنماییت می‌کنه.'],
-    ['قیمت تومانی چطور حساب می‌شه؟', 'قیمت رسمی دلاری + ۲۰٪ کارمزد خدمت، با نرخ دلار بازار آزاد و رند به نزدیک‌ترین ۱۰۰ هزار تومان.'],
+    ['قیمت تومانی چطور حساب می‌شه؟', 'قیمت رسمی دلاری + ۱۰٪ سود، با نرخ زنده دلار بازار آزاد و بدون رند کردن. محصولات تلگرام با نرخ زنده تون قیمت‌گذاری می‌شن.'],
     ['کیف پول چیه؟', 'از «افزایش اعتبار» شارژش می‌کنی و بعد می‌تونی باهاش مستقیم خرید کنی.'],
     ['سفارشم رو چطور پیگیری کنم؟', 'از «خریدهای من» روی شماره سفارش بزن یا دستور /track رو بفرست.'],
     ['بازپرداخت چطوره؟', 'اگه فعال‌سازی انجام نشه، مبلغ به کیف پولت برمی‌گرده. برای درخواست با پشتیبانی در تماس باش.'],
@@ -718,7 +724,7 @@ const FAQ = {
   en: [
     ['How do I buy?', 'Pick a product in the catalog, place the order and choose a payment method. Stars and wallet payments are automatic; other methods go through support.'],
     ['How does activation work?', 'We activate the subscription on your own account with USD payment. Never send your password here; support will guide you if needed.'],
-    ['How is the Toman price calculated?', 'Official USD price + 20% service fee, converted at the free-market USD rate and rounded to the nearest 100,000 Toman.'],
+    ['How is the Toman price calculated?', 'Official USD price + 10% margin at the live free-market USD rate, no rounding. Telegram products are priced in TON at the live TON rate.'],
     ['What is the wallet?', 'Top it up via Add funds, then pay for orders directly from your balance.'],
     ['How do I track my order?', 'Tap the order ID in My purchases or send /track.'],
     ['What about refunds?', 'If activation cannot be completed, the amount is credited back to your wallet. Contact support to request it.'],
@@ -734,17 +740,17 @@ export function faqView(lang = 'fa', index = null) {
       navRow(lang, 'info')] } };
 }
 export async function cartView(items, lang = 'fa', balance = 0, discounts = []) {
-  const fa = lang === 'fa', rate = await getUsdToman();
+  const fa = lang === 'fa', rates = await getPricingRates();
   if (!items.length) return { photo: ORDERS_BANNER_URL, caption: fa ? '🛒 سبد خریدت خالیه.' : '🛒 Your cart is empty.',
     reply_markup: { inline_keyboard: [navRow(lang, 'shop')] } };
   // Totals must match checkout exactly: per-item effective discount
   // (promo/loyalty/spin/VIP) and per-item Toman rounding.
-  const lineUsd = items.map((p, i) => Math.round(finalPriceUsd(p) * (1 - (discounts[i] ?? 0) / 100) * 100) / 100);
+  const lineUsd = items.map((p, i) => { const f=finalPriceUsd(p,rates.tonUsd); return f==null?0:Math.round(f * (1 - (discounts[i] ?? 0) / 100) * 100) / 100; });
   const totalUsd = Math.round(lineUsd.reduce((a, v) => a + v, 0) * 100) / 100;
-  const totalToman = rate ? items.reduce((a, p, i) => a + discountedToman(finalPriceUsd(p), rate, discounts[i] ?? 0), 0) : null;
+  const lineToman = items.map((p,i)=>priceTomanFor(p,rates,discounts[i]??0)); const totalToman = lineToman.some(v=>v==null)?null:lineToman.reduce((a,v)=>a+v,0); const totalTon = items.reduce((a,p,i)=>a+(finalPriceTon(p,rates.tonUsd,discounts[i]??0)??0),0);
   const lines = [fa ? '🛒 سبد خرید' : '🛒 Cart', ''];
-  items.forEach((p, i) => lines.push(`${i + 1}. ${fa ? p.nameFa : p.nameEn} — $${money(lineUsd[i])}${discounts[i] ? ` (${fa ? 'تخفیف' : 'discount'} ${discounts[i]}٪)` : ''}`));
-  lines.push('', `💵 ${fa ? 'مجموع' : 'Total'}: $${money(totalUsd)}${totalToman ? ` · ${money(totalToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+  items.forEach((p, i) => lines.push(`${i + 1}. ${fa ? p.nameFa : p.nameEn} — ${priceLabel(p,rates,lang,discounts[i]??0)}${discounts[i] ? ` (${fa ? 'تخفیف' : 'discount'} ${discounts[i]}٪)` : ''}`));
+  lines.push('', `💵 ${fa ? 'مجموع' : 'Total'}: $${money(totalUsd)}${totalTon?` · ${tonText(Math.round(totalTon*10000)/10000)}`:''}${totalToman ? ` · ${money(totalToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
     `👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${balText(balance, lang)}`);
   const rows = items.map((p, i) => [cb(`🗑️ ${i + 1}. ${fa ? p.nameFa : p.nameEn}`, `cart:remove:${i}`, 'danger')]);
   if (totalToman && balance != null && balance >= totalToman) rows.push([cb(fa ? '👛 پرداخت همه با کیف پول' : '👛 Pay all with wallet', 'cart:checkout:wallet', 'success')]);
@@ -799,7 +805,7 @@ export function onboardingView(lang='fa', name='') {
 export function termsView(lang='fa') {
   const fa=lang==='fa';
   return { text:[fa?'📜 قوانین و شرایط':'📜 Terms','',
-    fa?'• پروبات خدمت فعال‌سازی اشتراک با پرداخت دلاری است؛ قیمت نهایی = قیمت رسمی + ۲۰٪ کارمزد، با نرخ دلار آزاد و رند به ۱۰۰ هزار تومان.':'• ProBot is a subscription activation service; final price = official price + 20% fee at the free-market USD rate, rounded to 100k Toman.',
+    fa?'• پروبات خدمت فعال‌سازی اشتراک با پرداخت دلاری است؛ قیمت نهایی = قیمت رسمی + ۱۰٪ سود، با نرخ زنده دلار آزاد و بدون رند؛ تلگرام با نرخ زنده تون.':'• ProBot is a subscription activation service; final price = official price + 10% margin at the live free-market USD rate, no rounding; Telegram at the live TON rate.',
     fa?'• فعال‌سازی معمولاً تا ۲۴ ساعت بعد از پرداخت انجام می‌شود.':'• Activation usually completes within 24h of payment.',
     fa?'• ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد، مبلغ کامل به کیف پول برمی‌گردد یا استارز برگشت داده می‌شود.':'• Activation guarantee: if activation is impossible, full refund to wallet or Stars back.',
     fa?'• رمز عبور اکانتت را هرگز اینجا نفرست.':'• Never send your account password here.',
@@ -809,7 +815,7 @@ export function termsView(lang='fa') {
 export function aboutView(lang='fa') {
   const fa=lang==='fa';
   return { text:[fa?'ℹ️ درباره پروبات':'ℹ️ About ProBot','',
-    fa?'پروبات فروشگاه فعال‌سازی اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی است؛ شفافیت قیمت: قیمت رسمی دلاری + ۲۰٪ کارمزد خدمت، بدون موجودی و فروش اکانت آماده.':'ProBot activates digital subscriptions and AI tools; transparent pricing: official USD price + 20% service fee, no stock and no ready-made accounts.',
+    fa?'پروبات فروشگاه فعال‌سازی اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی است؛ شفافیت قیمت: قیمت رسمی دلاری + ۱۰٪ کارمزد خدمت، بدون موجودی و فروش اکانت آماده.':'ProBot activates digital subscriptions and AI tools; transparent pricing: official USD price + 10% service fee, no stock and no ready-made accounts.',
     '',fa?`پشتیبانی: @${SUPPORT_USERNAME}`:`Support: @${SUPPORT_USERNAME}`].join('\n'),
     reply_markup:{inline_keyboard:[[cb(fa?'📜 قوانین':'📜 Terms','terms'),{text:t(lang).supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],navRow(lang,'info')]}};
 }

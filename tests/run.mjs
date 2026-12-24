@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { __test, kv } from './sdk-stub.mjs';
-import { rateCategoryView, fetchJsonWithRetry } from '../tgcloud/lib/rates.js';
+import { rateCategoryView, fetchJsonWithRetry, getTonUsd, getPricingRates } from '../tgcloud/lib/rates.js';
 import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
 import {
   getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
@@ -23,7 +23,7 @@ import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listA
 import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
-import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, discountedToman, finalPriceUsd, roundToman } from '../tgcloud/lib/shop.js';
+import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, discountedToman, finalPriceUsd, finalPriceTon, priceTomanFor, SERVICE_MARGIN, roundToman } from '../tgcloud/lib/shop.js';
 import { getLang, setLang } from '../tgcloud/lib/user.js';
 import { createGiftCardFromWallet, listUserGiftCards, recoverPendingGiftCards } from '../tgcloud/lib/features.js';
 import { recordInterest, registerKnownUser } from '../tgcloud/lib/extras.js';
@@ -89,7 +89,7 @@ await test('product availability flag blocks unavailable orders and snapshots pr
   assert.equal(order.productSnapshot.id, product.id);
   assert.equal(order.productSnapshot.listPriceUsd, product.priceUsd);
   assert.equal(order.usdTomanRate, 289500);
-  assert.equal(order.priceUsd, 24);
+  assert.equal(order.priceUsd, 22, '10% margin');
   assert.equal(isProductAvailable({ ...product, available: false }), false);
   assert.equal(await createOrder({ id: 7 }, { ...product, available: false }, 289500), null);
 });
@@ -196,13 +196,13 @@ await test('popular ids all resolve and sold counts come from orders', async () 
 });
 
 await test('cart checkout validates all, duplicates as quantity, rollback on failure', async () => {
-  const rate = 100000; // claude-pro final $24 -> 2,400,000 toman each
+  const rate = 100000; // claude-pro final $22 -> 2,200,000 toman each
   __test.store.set('wallet:41', { balance: 5000000, topups: [], ledger: [], locked: false });
   const ok = await checkoutWallet({ id: 41 }, ['claude-pro', 'claude-pro'], rate);
   assert.equal(ok.ok, true);
   assert.equal(ok.orders.length, 2);
   assert.notEqual(ok.orders[0].id, ok.orders[1].id);
-  assert.equal((await getWallet(41)).balance, 5000000 - 4800000);
+  assert.equal((await getWallet(41)).balance, 5000000 - 4400000);
   // Insufficient for whole cart: nothing charged, no orders left paid.
   __test.store.set('wallet:42', { balance: 1000000, topups: [], ledger: [], locked: false });
   const no = await checkoutWallet({ id: 42 }, ['claude-pro', 'claude-pro'], rate);
@@ -221,7 +221,7 @@ await test('loyalty discount actually applied in checkout', async () => {
   assert.equal(r.ok, true);
   assert.equal(r.discount, 5);
   assert.equal(r.orders[0].discount, 5);
-  assert.equal(r.orders[0].priceUsd, 22.8);
+  assert.equal(r.orders[0].priceUsd, 20.9);
 });
 
 await test('refund idempotent, states, success only after money moves', async () => {
@@ -265,7 +265,7 @@ await test('round4: debit idempotent by ref, promo in wallet checkout, support r
   await setPromoApplied(71, 'claude-pro', 10);
   const r = await checkoutWallet({ id: 71 }, ['claude-pro'], 100000);
   assert.equal(r.ok, true); assert.equal(r.orders[0].discount, 10);
-  assert.equal(r.orders[0].priceUsd, 21.6);
+  assert.equal(r.orders[0].priceUsd, 19.8);
   const noRate = await checkoutSupport({ id: 71 }, ['claude-pro'], null);
   assert.equal(noRate.ok, false); assert.equal(noRate.code, 'NO_RATE');
   const badRate = await checkoutSupport({ id: 71 }, ['claude-pro'], -5);
@@ -300,7 +300,7 @@ await test('round4: extras cart/favorites error honesty', async () => {
 
 await test('round5: product warranty/SLA/badges/duration filled', async () => {
   for (const p of SHOP_PRODUCTS) {
-    assert.ok(p.slaHours > 0 && (p.durationMonths >= 1 || p.apiInputPer1M != null) && Array.isArray(p.badges));
+    assert.ok(p.slaHours > 0 && (p.durationMonths >= 1 || p.apiInputPer1M != null || p.tonAmount > 0) && Array.isArray(p.badges));
     assert.match(p.warrantyFa, /ضمانت فعال‌سازی/);
     assert.ok(p.details.length >= 2);
   }
@@ -491,7 +491,7 @@ await test('round7: discount quota consumed only on payment, once', async () => 
 
 await test('round7: cart totals include discounts, topups paginate, duration + AI hub', async () => {
   const view = await cartView([shopProduct('claude-pro')], 'fa', 10000000, [10]);
-  assert.match(view.caption, /\$21\.60/);
+  assert.match(view.caption, /\$19\.80/);
   assert.match(view.caption, /تخفیف 10/);
   const topups = Array.from({ length: 12 }, (_, i) => ({ id: 'TU-' + i, amountToman: 100000, status: 'paid', createdAt: Date.now() }));
   const page1 = topupsView(topups, 'fa', 0, 1);
@@ -668,11 +668,11 @@ await test('catalog expansion: renames, virtual numbers coming soon, telegram su
   assert.equal(shopCategory('linkedin').nameFa, 'لینکدین');
   assert.deepEqual(brandsInGroup('virtualnumbers').map(c=>c.id).slice(0,4), ['vn-usa','vn-germany','vn-turkey','vn-italy']);
   for (const c of brandsInGroup('virtualnumbers')) assert.equal(shopProducts(c.id).length, 0, 'no fake virtual number delivery');
-  assert.deepEqual(TELEGRAM_SUBCATEGORIES.map(c=>c.id), ['tg-stars','tg-premium','tg-ton','tg-ads','tg-boost']);
+  assert.deepEqual(TELEGRAM_SUBCATEGORIES.map(c=>c.id), ['tg-stars','tg-premium','tg-ton'], 'Ads/Boost removed');
   assert.deepEqual(shopProducts('telegram','tg-stars').map(p=>p.id),
     [50,75,100,150,250,350,500,750,1000,1500,2500].map(n=>`tg-stars-${n}`));
   assert.equal(starsCustomProduct(49), null);
-  assert.equal(shopProduct('tg-stars-custom-123').priceUsd, 2.46);
+  assert.equal(shopProduct('tg-stars-custom-123').priceUsd, 1.85, 'Fragment $0.015/Star');
   const tg = shopTelegramView('fa');
   assert.ok(tg.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:tgsub:tg-stars'));
   const stars = await shopTelegramStarsView('fa');
@@ -1146,14 +1146,14 @@ await test('admin discount code: 10% really reaches invoice, order and gateway a
   assert.equal(check.ok,true); assert.equal(check.percent,10);
   const p = shopProduct('google-ai-plus'); const rate=289500;
   const base = roundToman(finalPriceUsd(p)*rate);
-  assert.equal(base,1734105,'exact toman, no 100k rounding (5.99 x 289500)');
-  assert.equal(discountedToman(finalPriceUsd(p),rate,10),1560694,'exactly 10% below exact base, floored to 1 toman');
+  assert.equal(base,1589355,'exact toman, no 100k rounding (5.49 x 289500, 10% margin)');
+  assert.equal(discountedToman(finalPriceUsd(p),rate,10),1430419,'exactly 10% below exact base, floored to 1 toman');
   await setPromoApplied(1401,p.id,check.percent,'FIRST10');
   assert.equal(await effectiveDiscount(1401,p.id),10);
   const order = await createOrder({id:1401},p,rate,{paymentMethod:'card',discount:10,discountCode:'FIRST10'});
-  assert.equal(order.priceUsd,5.39);
-  assert.equal(order.priceToman,1560694,'gateway amount (order.priceToman) is discounted exact');
-  assert.equal(order.priceToman*10,15606940,'CardGozar rials amount');
+  assert.equal(order.priceUsd,4.94);
+  assert.equal(order.priceToman,1430419,'gateway amount (order.priceToman) is discounted exact');
+  assert.equal(order.priceToman*10,14304190,'CardGozar rials amount');
   // quota consumed only on payment, then exhausted for everyone
   assert.equal((await validateDiscountForUser('FIRST10',1402)).ok,true,'not consumed before payment');
   await updateOrder(1401,order.id,{status:'paid',paidAt:Date.now()});
@@ -1301,6 +1301,43 @@ await test('audit: AI right in catalog, marketing opt-out + pending campaign, gi
   assert.equal(rec.activated, 1, 'paid pending card activates');
   assert.equal(rec.cancelled, 1, 'unpaid pending card cancels');
   assert.equal((await kv.get('gift:stuckpaid')).status, 'active');
+});
+
+await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () => {
+  assert.equal(SERVICE_MARGIN, 0.10);
+  assert.equal(finalPriceUsd(shopProduct('chatgpt-plus')), 22);
+  assert.equal(shopProduct('tg-ads-starter'), null);
+  assert.equal(shopProduct('tg-boost-1'), null);
+  assert.equal(shopProduct('tg-ton-1').priceUsd, null, 'no stale hardcoded TON USD price');
+  assert.equal(shopProduct('tg-ton-1').tonAmount, 1);
+  // Live TON source: CoinGecko the-open-network at $0.73 (not stale $1.60)
+  __test.fetchHandler = async (url) => url.includes('coingecko')
+    ? jsonResponse({ bitcoin:{usd:90000}, ethereum:{usd:3000}, 'the-open-network':{usd:0.73,usd_24h_change:1}, tether:{usd:1} })
+    : jsonResponse(tgjuPayload(2895000));
+  assert.equal(await getTonUsd(), 0.73);
+  const rates = await getPricingRates();
+  assert.equal(rates.usdToman, 289500); assert.equal(rates.tonUsd, 0.73);
+  assert.equal(Math.round(rates.tonToman), 211335, 'TON toman like USD rate');
+  const cur = await rateCategoryView('currency', 'fa', true);
+  assert.match(cur.text, /TON: 211,335 تومان \(\$0\.7300\)/, 'TON in currency rates');
+  // Premium: $28.99 list +10% converted at live TON
+  const prem = shopProduct('tg-premium-12m');
+  assert.equal(finalPriceTon(prem, 0.73), 43.6836);
+  const o1 = await createOrder({ id: 1801 }, prem, rates, { paymentMethod: 'card' });
+  assert.equal(o1.priceTon, 43.6836); assert.equal(o1.tonUsdRate, 0.73);
+  assert.equal(o1.priceUsd, 31.89);
+  assert.equal(o1.priceToman, priceTomanFor(prem, rates));
+  // TON package: pay 1.1 TON worth for 1 TON (+10%), USD equiv at live rate
+  const ton1 = shopProduct('tg-ton-1');
+  assert.equal(finalPriceTon(ton1, 0.73), 1.1);
+  assert.equal(finalPriceUsd(ton1, 0.73), 0.8);
+  assert.equal(finalPriceUsd(ton1), null, 'fail closed without live TON rate');
+  const o2 = await createOrder({ id: 1802 }, ton1, rates, { paymentMethod: 'card' });
+  assert.equal(o2.priceTon, 1.1); assert.equal(o2.priceToman, 232469);
+  assert.equal(await createOrder({ id: 1803 }, ton1, 289500, { paymentMethod: 'card' }), null, 'no TON rate, no order');
+  const view = await shopProductView(prem, 'fa', 'ProBotTest', false);
+  assert.match(view.text, /43\.6836 TON/, 'product page shows TON price');
+  assert.match(view.text, /۱۰٪/, '10% fee note');
 });
 console.log(`TESTS PASS (${passed})`);
 

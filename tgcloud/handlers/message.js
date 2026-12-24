@@ -17,7 +17,7 @@ import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
-import { getUsdToman } from '../lib/rates.js';
+import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { setMarketingOptOut } from '../lib/marketing.js';
@@ -422,7 +422,7 @@ export default async function (payload) {
     if (promoProductId && shopProduct(promoProductId)) {
       await clearAllWaiting(user.id);
       const product = shopProduct(promoProductId);
-      const check = await validateDiscountForUser(text, user.id, { priceUsd: finalPriceUsd(product) });
+      const check = await validateDiscountForUser(text, user.id, { priceUsd: finalPriceUsd(product, (await getPricingRates()).tonUsd) });
       const limits = check.ok ? await checkDiscountLimits(text, user.id) : check;
       if (!check.ok || !limits.ok) {
         const reason = !check.ok ? check.reason : limits.reason;

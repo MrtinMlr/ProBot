@@ -76,9 +76,42 @@ export const groupProducts = (groupId) => {
   return SHOP_PRODUCTS.filter((p) => brands.has(p.category));
 };
 
-// 20% service margin on top of the official USD list price (Martin, 2026-12-23).
-export const SERVICE_MARGIN = 0.20;
-export const finalPriceUsd = (product) => Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
+// 10% service margin on top of the official list price (Martin, 2026-12-24).
+export const SERVICE_MARGIN = 0.10;
+export const isTelegramProduct = (product) => product?.category === 'telegram';
+// Telegram products are priced in TON: Premium/Stars have a USD list price
+// (Fragment) converted at the LIVE TON/USD rate; TON packages carry a fixed
+// tonAmount. Never hardcode a TON/USD value here (it was stale at $1.60
+// while the market was ~$0.73).
+export const basePriceTon = (product, tonUsd) => {
+  if (!isTelegramProduct(product)) return null;
+  if (Number(product.tonAmount) > 0) return Number(product.tonAmount);
+  return Number(tonUsd) > 0 && Number(product.priceUsd) > 0 ? product.priceUsd / tonUsd : null;
+};
+export const finalPriceTon = (product, tonUsd, discount = 0) => {
+  const base = basePriceTon(product, tonUsd);
+  if (base == null) return null;
+  const d = Math.min(90, Math.max(0, Number(discount) || 0));
+  return Math.round(base * (1 + SERVICE_MARGIN) * (1 - d / 100) * 10000) / 10000;
+};
+export const finalPriceUsd = (product, tonUsd = null) => {
+  if (Number(product?.tonAmount) > 0)
+    return Number(tonUsd) > 0 ? Math.round(product.tonAmount * tonUsd * (1 + SERVICE_MARGIN) * 100) / 100 : null;
+  return Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
+};
+// Rates bundle: { usdToman, tonUsd, tonToman }; a plain number is legacy usdToman.
+export const normalizeRates = (rates) => typeof rates === 'number'
+  ? { usdToman: rates, tonUsd: null, tonToman: null }
+  : { usdToman: rates?.usdToman ?? null, tonUsd: rates?.tonUsd ?? null,
+      tonToman: rates?.tonToman ?? (rates?.tonUsd && rates?.usdToman ? rates.tonUsd * rates.usdToman : null) };
+export const priceTomanFor = (product, rates, discount = 0) => {
+  const r = normalizeRates(rates);
+  if (isTelegramProduct(product)) {
+    const ton = finalPriceTon(product, r.tonUsd);
+    return ton == null || !r.tonToman ? null : discountedToman(ton, r.tonToman, discount);
+  }
+  return discountedToman(finalPriceUsd(product, r.tonUsd), r.usdToman, discount);
+};
 // Toman prices are EXACT (Martin, 2026-12-24): USD x live free-market
 // rate, rounded only to the nearest single Toman. No 100k rounding.
 export const roundToman = (v) => v==null?null:Math.round(v);
@@ -263,8 +296,8 @@ const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => ({
   id, category, ...(subcategory ? { subcategory } : {}), nameEn, nameFa, priceUsd, sold: 0, available: true,
   durationMonths: durationMonthsOf(nameEn), slaHours: 24,
   badges: [...(POPULAR_SET.has(id) ? ['popular'] : []), ...(NEW_SET.has(id) ? ['new'] : [])],
-  descriptionEn: 'Subscription activation service: you pay us, and we activate this official plan for you with USD payment. Final price includes our 20% service fee on top of the official US list price.',
-  descriptionFa: 'خدمت فعال‌سازی اشتراک: شما به ما پرداخت می‌کنید و ما این پلن رسمی را با پرداخت دلاری برایتان فعال می‌کنیم. قیمت نهایی شامل ۲۰٪ کارمزد خدمت ما روی قیمت رسمی لیست آمریکاست.',
+  descriptionEn: category === 'telegram' ? 'Telegram service priced in TON at the live TON rate. Final price includes our 10% service fee.' : 'Subscription activation service: you pay us, and we activate this official plan for you with USD payment. Final price includes our 10% service fee on top of the official US list price.',
+  descriptionFa: category === 'telegram' ? 'خدمت تلگرام با قیمت تونی و نرخ زنده تون. قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.' : 'خدمت فعال‌سازی اشتراک: شما به ما پرداخت می‌کنید و ما این پلن رسمی را با پرداخت دلاری برایتان فعال می‌کنیم. قیمت نهایی شامل ۱۰٪ کارمزد خدمت ما روی قیمت رسمی لیست آمریکاست.',
   warrantyEn: 'Activation guarantee: if we cannot activate it, you get a full refund to your wallet (or Stars back).', warrantyFa: 'ضمانت فعال‌سازی: اگه نتونیم فعالش کنیم، مبلغ کامل به کیف پولت برمی‌گرده (یا استارز برگشت داده می‌شه).',
   formatEn: 'Activation on your account', formatFa: 'فعال‌سازی روی اکانت شما',
   details: [
@@ -288,8 +321,8 @@ const apiPlan = (company, modelEn, modelFa, inputPer1M, outputPer1M, noteFa = ''
       `کلید API ${c.nameFa} — ${modelFa} (اعتبار ۱۰ دلاری · ورودی ${faNum(inputPer1M)} دلار / خروجی ${faNum(outputPer1M)} دلار هر ۱ میلیون توکن)`,
       API_CREDIT_USD),
     durationMonths: 0, apiCompany: company, apiInputPer1M: inputPer1M, apiOutputPer1M: outputPer1M,
-    descriptionEn: `API credit activation service: we activate $10 of ${c.name} API credit for you with USD payment. Usage is deducted at $${inputPer1M} per 1M input tokens and $${outputPer1M} per 1M output tokens.${noteEn ? ' ' + noteEn : ''} Final price includes our 20% service fee.`,
-    descriptionFa: `خدمت فعال‌سازی اعتبار API: ما ۱۰ دلار اعتبار API ${c.nameFa} را با پرداخت دلاری برایتان فعال می‌کنیم. مصرف بر اساس هر ۱ میلیون توکن ورودی ${faNum(inputPer1M)} دلار و هر ۱ میلیون توکن خروجی ${faNum(outputPer1M)} دلار از اعتبار کم می‌شود.${noteFa ? ' ' + noteFa : ''} قیمت نهایی شامل ۲۰٪ کارمزد خدمت ماست.`,
+    descriptionEn: `API credit activation service: we activate $10 of ${c.name} API credit for you with USD payment. Usage is deducted at $${inputPer1M} per 1M input tokens and $${outputPer1M} per 1M output tokens.${noteEn ? ' ' + noteEn : ''} Final price includes our 10% service fee.`,
+    descriptionFa: `خدمت فعال‌سازی اعتبار API: ما ۱۰ دلار اعتبار API ${c.nameFa} را با پرداخت دلاری برایتان فعال می‌کنیم. مصرف بر اساس هر ۱ میلیون توکن ورودی ${faNum(inputPer1M)} دلار و هر ۱ میلیون توکن خروجی ${faNum(outputPer1M)} دلار از اعتبار کم می‌شود.${noteFa ? ' ' + noteFa : ''} قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.`,
     formatEn: 'API credit activation', formatFa: 'فعال‌سازی اعتبار API',
     details: [
       { labelFa: 'هزینه ورودی', labelEn: 'Input price', valueFa: `${faNum(inputPer1M)} دلار به ازای هر ۱ میلیون توکن`, valueEn: `$${inputPer1M} per 1M tokens` },
@@ -436,14 +469,9 @@ export const SHOP_PRODUCTS = [
   officialPlan("youtubemusic-individual", "youtubemusic", null, "YouTube Music Premium Individual — 1 month", "یوتیوب موزیک پریمیوم شخصی — یک ماه", 11.99),
   officialPlan("youtubemusic-student", "youtubemusic", null, "YouTube Music Premium Student — 1 month", "یوتیوب موزیک پریمیوم دانشجویی — یک ماه", 5.99),
   officialPlan("soundcloud-goplus", "soundcloud", null, "SoundCloud Go+ — 1 month", "ساوندکلاد گو پلاس — یک ماه", 11.99),
-  // Telegram subcategories: Stars packages (Fragment-style amounts, ~$0.02/Star list), TON, Ads, Boost
-  ...[50,75,100,150,250,350,500,750,1000,1500,2500].map((n)=>officialPlan(`tg-stars-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars`,`استارز تلگرام — ${n} استارز`,Math.round(n*2)/100)),
-  officialPlan("tg-ton-1", "telegram", "tg-ton", "Toncoin (TON) — 1 TON (approx.)", "تون‌کوین — ۱ تون (تقریبی)", 1.6),
-  officialPlan("tg-ton-5", "telegram", "tg-ton", "Toncoin (TON) — 5 TON (approx.)", "تون‌کوین — ۵ تون (تقریبی)", 8),
-  officialPlan("tg-ton-10", "telegram", "tg-ton", "Toncoin (TON) — 10 TON (approx.)", "تون‌کوین — ۱۰ تون (تقریبی)", 16),
-  officialPlan("tg-ads-starter", "telegram", "tg-ads", "Telegram Ads — starter budget (approx.)", "تبلیغات تلگرام — بودجه شروع (تقریبی)", 20),
-  officialPlan("tg-boost-1", "telegram", "tg-boost", "Telegram Channel Boost — 1 boost (approx.)", "بوست کانال تلگرام — ۱ بوست (تقریبی)", 5),
-  officialPlan("tg-boost-4", "telegram", "tg-boost", "Telegram Channel Boost — 4 boosts (approx.)", "بوست کانال تلگرام — ۴ بوست (تقریبی)", 20),
+  // Telegram subcategories: Stars (Fragment $0.015/Star list), Premium, TON packages priced in TON at the live rate.
+  ...[50,75,100,150,250,350,500,750,1000,1500,2500].map((n)=>officialPlan(`tg-stars-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars`,`استارز تلگرام — ${n} استارز`,Math.round(n*1.5)/100)),
+  ...[1,5,10].map((n)=>({ ...officialPlan(`tg-ton-${n}`,"telegram","tg-ton",`Toncoin (TON) — ${n} TON`,`تون‌کوین — ${n} تون`,null), tonAmount:n, durationMonths:0 })),
   officialPlan("youtube-family", "youtube", null, "YouTube Premium Family — 1 month", "یوتیوب پریمیوم خانوادگی — یک ماه", 26.99),
   officialPlan("lovable-pro", "lovable", null, "Lovable Pro (100 credits) — 1 month", "لاوابل پرو (۱۰۰ اعتبار) — یک ماه", 25),
   officialPlan("lovable-pro-year", "lovable", null, "Lovable Pro (100 credits) — 1 year", "لاوابل پرو (۱۰۰ اعتبار) — یک سال", 250),
@@ -465,15 +493,13 @@ export const TELEGRAM_SUBCATEGORIES = [
   { id:'tg-stars', icon:'⭐', name:'Telegram Stars', nameFa:'خرید استارز' },
   { id:'tg-premium', icon:'✈️', name:'Telegram Premium', nameFa:'خرید پریمیوم' },
   { id:'tg-ton', icon:'🔵', name:'Toncoin (TON)', nameFa:'خرید تون' },
-  { id:'tg-ads', icon:'📣', name:'Telegram Ads', nameFa:'خرید تبلیغات' },
-  { id:'tg-boost', icon:'🚀', name:'Channel Boost', nameFa:'خرید بوست' },
 ];
 export const telegramSubcategory = (id) => TELEGRAM_SUBCATEGORIES.find(c=>c.id===id) ?? null;
 export const STARS_CUSTOM_MIN = 50;
 export const starsCustomProduct = (amount) => {
   const n = Math.floor(Number(amount));
   if (!Number.isFinite(n) || n < STARS_CUSTOM_MIN || n > 10000000) return null;
-  return officialPlan(`tg-stars-custom-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars (custom)`,`استارز تلگرام — ${n} استارز (دلخواه)`,Math.round(n*2)/100);
+  return officialPlan(`tg-stars-custom-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars (custom)`,`استارز تلگرام — ${n} استارز (دلخواه)`,Math.round(n*1.5)/100);
 };
 export const shopProduct = (id) => {
   const m = /^tg-stars-custom-(\d+)$/.exec(String(id ?? ''));

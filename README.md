@@ -7,7 +7,7 @@ Stars payments, live rates, and a Mini App with an admin panel.
 ## Features
 
 - Persian / English menu with colored buttons and a persistent reply keyboard
-- Catalog of official subscription plans (USD list price + 20% service fee,
+- Catalog of official subscription plans (USD list price + 10% margin; Telegram products priced in TON at the live TON rate,
   Toman at the exact live free-market rate, refreshed about every 90 seconds; no rounding)
 - Payments: Telegram Stars (automatic), wallet balance, and manual
   card-to-card / USDT / TON / TRX confirmed by admin with `/paid`

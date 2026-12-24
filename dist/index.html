@@ -321,6 +321,7 @@ const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('fa-IR');
+const fmtTon=(v)=>v==null?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:4});
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const ICONS={
@@ -412,8 +413,8 @@ function productCard(p){
   <h3>${esc(p.nameFa)}</h3>
   <div class="pmeta"><span class="dur">${p.apiInputPer1M!=null?`ورودی $${p.apiInputPer1M} · خروجی $${p.apiOutputPer1M} / ۱ میلیون توکن`:p.duration==='year'?'اشتراک یک‌ساله':p.durationMonths===3?'اشتراک سه‌ماهه':p.durationMonths===6?'اشتراک شش‌ماهه':'اشتراک یک‌ماهه'}</span>${(p.badges||[]).map(b=>`<span class="badgechip">${b==='popular'?'🔥 پرفروش':'🆕 جدید'}</span>`).join('')}${p.sold?`<span class="sold">${icon('flame')} ${fmt(p.sold)} فروش موفق</span>`:''}</div>
   <div class="muted">فعال‌سازی تا ${fmt(p.slaHours||24)} ساعت · ضمانت فعال‌سازی${p.rating&&p.rating.count?` · ⭐ ${p.rating.average}/5 (${fmt(p.rating.count)} رأی)`:''}</div>
-  <div class="price">${p.available?fmt(p.priceToman)+' <span class="cur">تومان</span>':'ناموجود'}</div>
-  <div class="usd">$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)} استارز<br>قیمت نهایی با کارمزد فعال‌سازی</div>
+  <div class="price">${p.available?(p.priceTon!=null?fmtTon(p.priceTon)+' <span class="cur">TON</span>':fmt(p.priceToman)+' <span class="cur">تومان</span>'):'ناموجود'}</div>
+  <div class="usd">${p.priceTon!=null?fmt(p.priceToman)+' تومان · ':''}$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)} استارز<br>قیمت نهایی با ۱۰٪ سود${p.priceTon!=null?' · نرخ زنده تون':''}</div>
   <div class="row"><button class="act" ${p.available?'':'disabled'} onclick="openBuy('${p.id}')">خرید</button>
   <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div>
   <div class="row">${[1,2,3,4,5].map(n=>`<button class="ghost" onclick="rateProduct('${p.id}',${n})">${n}⭐</button>`).join('')}</div></div>`;
@@ -441,7 +442,7 @@ function viewShop(){
   </div>
   ${S.maintenance?'<div class="card">فروشگاه موقتاً در حال تعمیره.</div>':''}
   <div class="grid">${products.map(productCard).join('')||'<div class="empty"><span class="big">'+icon('search')+'</span>محصولی با این فیلتر پیدا نشد.</div>'}</div>
-  <p class="muted">خدمت فعال‌سازی اشتراک: قیمت رسمی + ۲۰٪ کارمزد، با نرخ دلار بازار آزاد و رند تومانی.</p>`;
+  <p class="muted">خدمت فعال‌سازی اشتراک: قیمت رسمی + ۱۰٪ سود، با نرخ زنده دلار بازار آزاد و بدون رند؛ محصولات تلگرام با نرخ زنده تون.</p>`;
 }
 let catalogSeq = 0;
 async function loadCatalog(extra={}){
@@ -488,7 +489,7 @@ function openBuy(id){
   const p=products.find(x=>x.id===id) || S.popular.find(x=>x.id===id);
   if(!p) return;
   openSheet(`<div class="card-head">${plogo(p,'lg')}<div><h3>${esc(p.nameFa)}</h3><div class="muted">${p.duration==='year'?'اشتراک یک‌ساله':'اشتراک یک‌ماهه'} · فعال‌سازی روی اکانت شما</div></div></div>
-  <div class="kv"><span>مبلغ قابل پرداخت</span><b>${fmt(p.priceToman)} تومان</b></div>
+  <div class="kv"><span>مبلغ قابل پرداخت</span><b>${p.priceTon!=null?fmtTon(p.priceTon)+' TON · ':''}${fmt(p.priceToman)} تومان</b></div>
   <div class="kv"><span>دلاری / استارز</span><b>$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)}</b></div>
   <div class="kv"><span>موجودی کیف پول</span><b>${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</b></div>
   <div class="row"><input id="promoCode" placeholder="کد تخفیف (اگه داری)" autocomplete="off">
@@ -503,7 +504,7 @@ async function applyPromo(id){ await guard(async()=>{
   if(!code) return toast('کد تخفیف رو وارد کن.');
   const r=await call('promo:apply',{productId:id,code});
   const msg=document.getElementById('promoMsg');
-  if(msg) msg.textContent=`✅ تخفیف ${fmt(r.discount)}٪ اعمال شد؛ قیمت نهایی $${r.priceUsd} (در پرداخت کیف پول/استارز/کارت محاسبه می‌شه)`;
+  if(msg) msg.textContent=`✅ تخفیف ${fmt(r.discount)}٪ اعمال شد؛ قیمت نهایی ${r.priceTon!=null?fmtTon(r.priceTon)+' TON · ':''}$${r.priceUsd} (در پرداخت کیف پول/استارز/کارت محاسبه می‌شه)`;
   toast('کد تخفیف اعمال شد ✅');
 }); }
 async function buy(id,method){ await guard(async()=>{
@@ -543,7 +544,7 @@ function viewServices(){
   ${list.length?`<div class="list">${list.map(o=>`<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
     <div class="kv"><span>وضعیت سرویس</span><span class="badge ${o.serviceStatus==='active'?'ok':o.serviceStatus==='pending_activation'?'wait':'bad'}">${stLabel[o.serviceStatus]||esc(o.serviceStatus)}</span></div>
     <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
-    <div class="kv"><span>مبلغ</span><b>${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
+    <div class="kv"><span>مبلغ</span><b>${o.priceTon!=null?fmtTon(o.priceTon)+' TON · ':''}${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
     <div class="muted">خرید: ${new Date(o.createdAt).toLocaleString('fa-IR')}${o.paidAt?' · پرداخت: '+new Date(o.paidAt).toLocaleString('fa-IR'):''}</div>
     <div class="row">${o.productId?`<button class="act" onclick="addCart('${o.productId}')">${icon('repeat')} تمدید / خرید دوباره</button>`:''}
     <button class="ghost" onclick="toast('برای پشتیبانی این سرویس به @${esc(p.support)} پیام بده و شماره سفارش رو بفرست.')">${icon('help')} گزارش مشکل</button></div></div>`).join('')}</div>`
@@ -555,7 +556,7 @@ function viewCart(){
   if(c.error) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سبد خرید موقتاً قابل خواندن نیست؛ خالی فرضش نکردیم.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   if(!c.items.length) return '<div class="empty"><span class="big">'+icon('cart')+'</span>سبد خرید خالیه.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="go(\'shop\')">رفتن به فروشگاه</button></div>';
   return `<div class="list">${c.items.map(i=>`<div class="card"><div class="card-head">${plogo(i,'sm')}<h3>${esc(i.nameFa)}</h3></div>
-  <div class="price">${fmt(i.priceToman)} <span class="cur">تومان</span></div><div class="usd">$${i.priceUsd}</div>
+  <div class="price">${i.priceTon!=null?fmtTon(i.priceTon)+' <span class="cur">TON</span>':fmt(i.priceToman)+' <span class="cur">تومان</span>'}</div><div class="usd">${i.priceTon!=null?fmt(i.priceToman)+' تومان · ':''}$${i.priceUsd}</div>
   <div class="row"><button class="ghost" onclick="removeCart(${i.index})">${icon('trash')} حذف</button></div></div>`).join('')}</div>
   <div class="card" style="margin-top:12px">
   <div class="kv"><span>مجموع سبد</span><b>${fmt(c.totalToman)} تومان</b></div>
@@ -610,7 +611,7 @@ function orderCard(o,admin=false){
   const st=STATUS[o.fulfillmentStatus||o.status]||[o.status,''];
   return `<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
   <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
-  <div class="kv"><span>مبلغ</span><b>${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
+  <div class="kv"><span>مبلغ</span><b>${o.priceTon!=null?fmtTon(o.priceTon)+' TON · ':''}${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
   ${o.discount?`<div class="kv"><span>تخفیف اعمال‌شده</span><b>${fmt(o.discount)}٪</b></div>`:''}
   <div class="kv"><span>وضعیت</span><span class="badge ${st[1]}">${st[0]}</span></div>
   ${o.refundStatus&&o.refundStatus!=='succeeded'?`<div class="kv"><span>بازپرداخت</span><span class="badge wait">${o.refundStatus==='failed'?'ناموفق — قابل تلاش دوباره':'در حال انجام'}</span></div>`:''}
@@ -838,11 +839,15 @@ setInterval(async()=>{
   if(!S||busy||document.hidden||document.querySelector('#overlay.show')) return;
   try{
     const r=await call('rate');
-    if(r.usdToman&&r.usdToman!==S.usdToman){
-      const ratio=S.usdToman?r.usdToman/S.usdToman:1;
-      S.usdToman=r.usdToman;
+    if((r.usdToman&&r.usdToman!==S.usdToman)||(r.tonUsd&&r.tonUsd!==S.tonUsd)){
+      S.usdToman=r.usdToman||S.usdToman; S.tonUsd=r.tonUsd||S.tonUsd; S.tonToman=r.tonToman||S.tonToman;
       $('#ratePill').textContent=fmt(S.usdToman)+' تومان';
-      const reprice=(p)=>{ if(p&&p.priceUsd!=null) p.priceToman=Math.round(p.priceUsd*S.usdToman); };
+      const reprice=(p)=>{ if(!p) return;
+        if(p.pricing==='ton'){ // Premium/Stars: USD list fixed, TON amount moves; TON packages: amount fixed, USD moves
+          if(p.tonAmount){ p.priceTon=Math.round(p.tonAmount*1.1*(1-(p.discount||0)/100)*10000)/10000; p.priceUsd=S.tonUsd?Math.round(p.priceTon*S.tonUsd*100)/100:p.priceUsd; }
+          else if(S.tonUsd&&p.priceUsd!=null) p.priceTon=Math.round(p.priceUsd/S.tonUsd*10000)/10000;
+          if(p.priceTon!=null&&S.tonToman) p.priceToman=Math.round(p.priceTon*S.tonToman);
+        } else if(p.priceUsd!=null&&S.usdToman) p.priceToman=Math.round(p.priceUsd*S.usdToman); };
       (S.popular||[]).forEach(reprice); (products||[]).forEach(reprice);
       if(S.cart){ (S.cart.items||[]).forEach(reprice);
         S.cart.totalToman=(S.cart.items||[]).reduce((a,i)=>a+(i.priceToman||0),0); }
