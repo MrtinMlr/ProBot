@@ -350,6 +350,7 @@ const ICONS={
   mega:'<path d="m4 11 14-6v13L4 13.5V11z"/><path d="M7 13v5a2 2 0 0 0 4 0v-3.8M18 8.5a4.5 4.5 0 0 1 0 6"/>',
   medal:'<circle cx="12" cy="14.5" r="5.5"/><path d="m8.8 9.8-2.3-6h4L12 8l1.5-4.2h4l-2.3 6"/><path d="m12 11.8 1 2 2.2.3-1.6 1.6.4 2.2-2-1-2 1 .4-2.2-1.6-1.6 2.2-.3 1-2z"/>',
   check:'<path d="m4.5 12.5 5 5 10-11"/>',
+  shield:'<path d="M12 3 19 6v5c0 4.5-2.8 8.2-7 10-4.2-1.8-7-5.5-7-10V6l7-3z"/><path d="m9 12 2 2 4-4"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.5 2"/>',
 };
 const icon=(n,cls='')=>`<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||''}</svg>`;
@@ -403,6 +404,7 @@ async function refresh(){
   S = await call('bootstrap');
   $('#ratePill').textContent = S.usdToman ? fmt(S.usdToman)+' تومان' : '—';
   if(cat==='popular') products = S.popular;
+  if(cat==='configs') S.configPlans = S.configPlans || [];
   renderNav(); render();
 }
 
@@ -418,8 +420,16 @@ function productCard(p){
   <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div>
   <div class="row">${[1,2,3,4,5].map(n=>`<button class="ghost" onclick="rateProduct('${p.id}',${n})">${n}⭐</button>`).join('')}</div></div>`;
 }
+function viewConfig(){
+  const plans=S.configPlans||[];
+  return `<div class="hero"><h2>🛡 فروش کانفیگ</h2><p>پلن‌های فعال را ببین و بعد از تأیید ادمین کانفیگ واقعی خودت را دریافت کن.</p></div><div class="grid">${plans.map(p=>`<div class="card pcard"><div class="ptop">${plogo({id:p.id,nameFa:p.name})}</div><h3>${esc(p.name)}</h3><div class="muted">${esc(p.description||'پلن اتصال امن')}<br>🌍 ${esc(p.serverId||'—')} · 🔌 ${esc(p.protocol||'—')}<br>📦 ${esc(p.volume||'نامشخص')} · ⏱ ${esc(p.duration||'—')}</div><div class="price">${fmt(p.price)} <span class="cur">تومان</span></div><div class="row"><button class="act" onclick="buyConfig('${p.id}')">ثبت سفارش</button></div></div>`).join('')||'<div class="empty"><span class="big">'+icon('shield')+'</span>فعلاً پلن فعالی ثبت نشده.</div>'}</div>`;
+}
+async function openConfigs(){ cat='configs'; group=null; tab='shop'; $('#app').innerHTML=skeletons(4); try{ const r=await call('config:plans'); S.configPlans=r.plans||[]; render(); }catch(e){ toast(e.message); render(); } }
+async function buyConfig(planId){ await guard(async()=>{ const r=await call('config:order',{planId,idempotencyKey:`${planId}:${Date.now()}`}); toast(`سفارش ${r.order.id} ثبت شد؛ برای پرداخت با پشتیبانی تماس بگیر.`); await refresh(); go('services'); }); }
+async function revealConfig(serviceId){ await guard(async()=>{ const r=await call('config:get',{serviceId}); openSheet(`<h3>کانفیگ سرویس</h3><pre dir="ltr" style="user-select:all;word-break:break-all">${esc(r.config)}</pre><div class="row"><button class="act" onclick="navigator.clipboard?.writeText(${JSON.stringify(r.config)});toast('کپی شد ✅')">کپی لینک</button></div>`); }); }
 function viewShop(){
-  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},...(S.groups||[]).map(g=>({id:'group:'+g.id,name:g.icon+' '+g.nameFa}))];
+  if(cat==='configs') return viewConfig();
+  const cats=[{id:'configs',svg:'shield',name:'🛡 کانفیگ'},{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},...(S.groups||[]).map(g=>({id:'group:'+g.id,name:g.icon+' '+g.nameFa}))];
   const apiMode=cat==='aihub'||String(cat).startsWith('api:');
   const brandCats=group?((S.groups||[]).find(g=>g.id===group)?.brands||[]).map(id=>S.categories.find(c=>c.id===id)).filter(Boolean):[];
   return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن</h2>
@@ -445,6 +455,7 @@ function viewShop(){
 }
 let catalogSeq = 0;
 async function loadCatalog(extra={}){
+  if(cat==='configs'){ await openConfigs(); return; }
   const seq = ++catalogSeq;
   const r = await call('catalog',{category:cat,...filter,...extra});
   if(seq !== catalogSeq) return; // stale response must not overwrite newer
@@ -536,10 +547,12 @@ function viewServices(){
   const p=S.profile;
   if(p.ordersError) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سرویس‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   const all=p.services||[];
+  const configServices=p.configServices||[];
+  const configHtml=configServices.length?`<h3 class="sec"><span class="sec-ic">${icon('shield')}</span>کانفیگ‌های من</h3><div class="list">${configServices.map(s=>`<div class="card"><div class="card-head">${plogo({id:s.id,nameFa:s.planSnapshot?.name||'Config'},'sm')}<h3>${esc(s.planSnapshot?.name||'سرویس کانفیگ')}</h3></div><div class="kv"><span>وضعیت</span><span class="badge ${s.status==='active'?'ok':s.status==='expired'?'bad':'wait'}">${s.status==='active'?'فعال':s.status==='expired'?'منقضی':'لغوشده'}</span></div><div class="kv"><span>پروتکل</span><b>${esc(s.planSnapshot?.protocol||'—')}</b></div><div class="kv"><span>انقضا</span><b>${new Date(s.expiresAt).toLocaleDateString('fa-IR')}</b></div>${s.status!=='revoked'?`<div class="row"><button class="act" onclick="revealConfig('${s.id}')">نمایش کانفیگ</button></div>`:''}</div>`).join('')}</div>`:'<div class="card"><p class="muted">هنوز کانفیگی تحویل نگرفتی.</p><div class="row"><button class="act" onclick="openConfigs()">رفتن به کانفیگ</button></div></div>';
   const filters=[['all','همه'],['active','فعال'],['pending_activation','در انتظار فعال‌سازی'],['ended','پایان‌یافته']];
   const list=all.filter(x=>serviceFilter==='all'||x.serviceStatus===serviceFilter||(serviceFilter==='ended'&&['refunded','failed'].includes(x.serviceStatus)));
   const stLabel={active:'فعال',pending_activation:'در انتظار فعال‌سازی',refunded:'بازپرداخت‌شده',failed:'ناموفق'};
-  return `<div class="chips">${filters.map(([id,l])=>`<button class="chip ${serviceFilter===id?'on':''}" onclick="setServiceFilter('${id}')">${l}</button>`).join('')}</div>
+  return `${configHtml}<div class="chips">${filters.map(([id,l])=>`<button class="chip ${serviceFilter===id?'on':''}" onclick="setServiceFilter('${id}')">${l}</button>`).join('')}</div>
   ${list.length?`<div class="list">${list.map(o=>`<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
     <div class="kv"><span>وضعیت سرویس</span><span class="badge ${o.serviceStatus==='active'?'ok':o.serviceStatus==='pending_activation'?'wait':'bad'}">${stLabel[o.serviceStatus]||esc(o.serviceStatus)}</span></div>
     <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
