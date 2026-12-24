@@ -29,9 +29,12 @@ export const STRINGS = {
     addFundsTitle: '➕ افزایش اعتبار',
     addFundsBody: 'مبلغ شارژ رو انتخاب کن یا مبلغ دلخواه بفرست:',
     purchasesTitle: '🧾 خریدهای من', purchasesEmpty: 'هنوز سفارشی ثبت نشده.',
+    orderBtn: '🛒 ثبت سفارش', orderConfirmBtn: '✅ تأیید سفارش', orderCancelBtn: '❌ انصراف',
+    orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.',
     orderCreatedTitle: '✅ سفارش ثبت شد', orderId: 'شماره سفارش', orderStatus: 'وضعیت',
     statusPending: '⏳ در انتظار پرداخت', statusPaid: '✅ پرداخت‌شده', statusCancelled: '❌ لغوشده', statusRefunded: '↩️ بازپرداخت‌شده', statusExpired: '⌛ منقضی‌شده', statusProcessing: '⚙️ در حال انجام', statusFulfilled: '✅ انجام‌شده', statusFailed: '❌ ناموفق',
     orderPayNote: (id) => `برای پرداخت، شماره سفارش ${id} رو به پشتیبانی @${SUPPORT_USERNAME} بفرست.\nرمز عبور یا اطلاعات ورود اکانتت رو اینجا نفرست.`,
+    orderConfirmNote: 'با تأیید، سفارش با وضعیت «در انتظار پرداخت» ثبت می‌شه و برای پرداخت به پشتیبانی راهنمایی می‌شی.',
     topupsTitle: '💳 شارژها', topupsEmpty: 'هنوز شارژی ثبت نشده.',
     promoTitle: '🏷️ کد تخفیف', promoBody: 'کد تخفیف هنوز فعال نشده.',
     apiKeyTitle: '🔑 کلید API', apiKeyBody: 'برای حسابت هنوز کلید API صادر نشده.',
@@ -68,9 +71,12 @@ export const STRINGS = {
     addFundsTitle: '➕ Add funds',
     addFundsBody: 'Choose a top-up amount or enter a custom amount:',
     purchasesTitle: '🧾 My purchases', purchasesEmpty: 'No orders yet.',
+    orderBtn: '🛒 Place order', orderConfirmBtn: '✅ Confirm order', orderCancelBtn: '❌ Cancel',
+    orderConfirmTitle: '🛒 Confirm order', feeNote: 'Final price includes our 10% service fee.',
     orderCreatedTitle: '✅ Order placed', orderId: 'Order ID', orderStatus: 'Status',
     statusPending: '⏳ Pending payment', statusPaid: '✅ Paid', statusCancelled: '❌ Cancelled', statusRefunded: '↩️ Refunded', statusExpired: '⌛ Expired', statusProcessing: '⚙️ Processing', statusFulfilled: '✅ Fulfilled', statusFailed: '❌ Failed',
     orderPayNote: (id) => `To pay, send order ID ${id} to support @${SUPPORT_USERNAME}.\nDo not send your account password or login details here.`,
+    orderConfirmNote: 'Confirming creates the order as pending payment and points you to support for payment.',
     topupsTitle: '💳 Top-ups', topupsEmpty: 'No top-ups yet.',
     promoTitle: '🏷️ Promo codes', promoBody: 'Promo codes are not enabled yet.',
     apiKeyTitle: '🔑 API key', apiKeyBody: 'No API key has been issued for your account yet.',
@@ -157,7 +163,6 @@ export function profileView(user, lang = 'fa', stats = {}) {
         [cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites:profile')],
         [cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket'), cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals')],
         [cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'), cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],
-        [cb(lang==='fa'?'📦 کانفیگ‌های من':'📦 My configs','vpn:my-services','success')],
         [cb(s.info, 'info', 'primary')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
@@ -397,7 +402,7 @@ export async function shopProductListView(title,products,lang='fa',back='shop'){
  return {text:title,reply_markup:{inline_keyboard:rows}};
 }
 export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=false){
- const fa=lang==='fa', rates=await getPricingRates(), sold=(await soldCounts())[p.id] ?? 0, rev=await productReviews(p.id).catch(()=>({count:0,average:null})); const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
+ const fa=lang==='fa', rates=await getPricingRates().catch(()=>null), sold=((await soldCounts().catch(()=>({})))[p.id] ?? 0), rev=await productReviews(p.id).catch(()=>({count:0,average:null})); const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
  const icon=SHOP_CATEGORIES.find(c=>c.id===p.category)?.icon??'🛍️';
  const dur=p.apiInputPer1M!=null?(fa?'💳 اعتبار: ۱۰ دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):p.tonAmount?(fa?`🔵 مقدار: ${p.tonAmount} تون`:`🔵 Amount: ${p.tonAmount} TON`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
  const lines=[`${icon} ${fa?p.nameFa:p.nameEn}`,'',`💰 ${fa?'قیمت':'Price'}: ${priceLabel(p,rates,lang)}`,dur,`📦 ${fa?p.formatFa:p.formatEn}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(sold?[`🛒 ${fa?'فروخته‌شده':'Sold'}: ${sold}`]:[]),...(rev.count?[`⭐ ${rev.average}/5 (${rev.count} ${fa?'نظر':'reviews'})`]:[]),...(isProductAvailable(p)?[]:[fa?'❌ فعلاً ناموجود':'❌ Currently unavailable']),'',fa?p.descriptionFa:p.descriptionEn,'','—',`🛡️ ${fa?p.warrantyFa:p.warrantyEn}`,`⏱️ ${fa?'فعال‌سازی تا ۲۴ ساعت بعد از پرداخت؛ رمز لازم نیست.':'Activation within 24h after payment; no password needed.'}`];
@@ -405,6 +410,16 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
  [...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[]),cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
  return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]}};
+}
+export async function orderConfirmView(p, lang = 'fa') {
+  const fa = lang === 'fa', s = t(lang), rates = await getPricingRates();
+  const text = [s.orderConfirmTitle, '', `🧩 ${fa ? p.nameFa : p.nameEn}`,
+    `💰 ${fa ? 'قیمت' : 'Price'}: ${priceLabel(p,rates,lang)}`, '', s.orderConfirmNote].join('\n');
+  return { text, reply_markup: { inline_keyboard: [
+    [cb(s.orderConfirmBtn, `shop:confirm:${p.id}`, 'success')],
+    [cb(s.orderCancelBtn, `shop:product:${p.id}`, 'danger')],
+    navRow(lang, `shop:product:${p.id}`),
+  ] } };
 }
 export function orderCreatedView(order, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang);
@@ -442,12 +457,9 @@ export function shopGroupView(group, lang = 'fa') {
   for (let i = 0; i < brands.length; i += 2)
     rows.push(brands.slice(i, i + 2).map((c) => cb(`${c.icon} ${fa ? (FA_CAT[c.id] ?? c.nameFa ?? c.name) : c.name}`, `shop:cat:${c.id}`, 'primary')));
   rows.push(navRow(lang, 'shop'));
-  const intro = fa ? 'یه برند رو انتخاب کن:' : 'Pick a brand:';
-  const title = `${group.icon} ${fa ? group.nameFa : group.name}\n\n${intro}`;
-  return { text: title,
+  return { text: `${group.icon} ${fa ? group.nameFa : group.name}\n\n${fa ? 'یه برند رو انتخاب کن:' : 'Pick a brand:'}`,
     reply_markup: { inline_keyboard: rows } };
 }
-
 
 export function shopCategoryView(category, lang = 'fa', notified = false, notifyError = false) {
   const s = t(lang);
@@ -556,6 +568,7 @@ export function paymentInstructionsView(order, method, lang='fa'){
 
 
 // ---- CardGozar card-to-card invoice / polling status ----
+const allowedPayUrl=(u)=>{try{const x=new URL(String(u));return x.protocol==='https:'&&(x.hostname==='cardgozar.ir'||x.hostname.endsWith('.cardgozar.ir'));}catch{return false;}};
 export function cardGozarOrderView(order, lang='fa', note=null){
   const fa=lang==='fa', s=t(lang);
   const paid=order?.status==='paid';
@@ -567,13 +580,13 @@ export function cardGozarOrderView(order, lang='fa', note=null){
     ...(note?[note,'']:[]),
     paid
       ? (fa?'✅ پرداخت تأیید شد و فعال‌سازی شروع می‌شود.':'✅ Payment verified; activation will start.')
-      : order.cardgozarPaymentUrl
+      : allowedPayUrl(order.cardgozarPaymentUrl)
       ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
       : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
   return {text,reply_markup:{inline_keyboard:[
-    ...(!paid && order.cardgozarPaymentUrl?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
-    ...(!paid && order.cardgozarPaymentUrl?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
-    ...(!paid && !order.cardgozarPaymentUrl?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
+    ...(!paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
+    ...(!paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
+    ...(!paid && !allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'purchases'),
   ]}};
@@ -589,13 +602,13 @@ export function cardGozarTopupView(topup, lang='fa', balance=null, note=null){
     ...(note?[note,'']:[]),
     paid
       ? (fa?'✅ پرداخت تأیید و کیف پول شارژ شد.':'✅ Payment verified and wallet credited.')
-      : topup.cardgozarPaymentUrl
+      : allowedPayUrl(topup.cardgozarPaymentUrl)
       ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
       : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
   return {text,reply_markup:{inline_keyboard:[
-    ...(!paid && topup.cardgozarPaymentUrl?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:topup.cardgozarPaymentUrl,style:'success'}]]:[]),
-    ...(!paid && topup.cardgozarPaymentUrl?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:topup:${topup.id}`,'primary')]]:[]),
-    ...(!paid && !topup.cardgozarPaymentUrl?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:topup:${topup.id}`,'success')]]:[]),
+    ...(!paid && allowedPayUrl(topup.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:topup.cardgozarPaymentUrl,style:'success'}]]:[]),
+    ...(!paid && allowedPayUrl(topup.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:topup:${topup.id}`,'primary')]]:[]),
+    ...(!paid && !allowedPayUrl(topup.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:topup:${topup.id}`,'success')]]:[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'topups'),
   ]}};

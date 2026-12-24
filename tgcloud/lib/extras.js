@@ -1,5 +1,6 @@
 import { kv } from 'sdk';
 import { MAINTENANCE_MODE } from './config.js';
+import { withLock } from './reliability.js';
 
 // Extra user state in kv: cart, favorites, price watchlist, known-user
 // registry (for admin broadcast/stats), first-seen date, maintenance override.
@@ -78,15 +79,17 @@ export async function getLastSearchQuery(uid) { try { const v = await kv.get(sea
 const KNOWN_KEY = 'admin:known-users';
 export async function registerKnownUser(user) {
   if (!user?.id) return;
-  try {
-    const v = await kv.get(KNOWN_KEY);
-    const list = Array.isArray(v) ? v : [];
-    const i = list.findIndex((u) => u.id === user.id);
-    const entry = { id: user.id, username: user.username ?? null, lastSeen: Date.now() };
-    if (i >= 0) { if (Date.now() - (list[i].lastSeen ?? 0) < 3600000) return; list[i] = { ...list[i], ...entry }; }
-    else list.unshift({ ...entry, firstSeen: Date.now() });
-    await kv.set(KNOWN_KEY, list.slice(0, 5000));
-  } catch { /* best effort */ }
+  const l=await withLock('known-users',async()=>{
+    const v=await kv.get(KNOWN_KEY);
+    if(v!=null&&!Array.isArray(v))return false; // corrupt: never wipe registry
+    const list=Array.isArray(v)?v:[];
+    const i=list.findIndex((u)=>u.id===user.id);
+    const entry={id:user.id,username:user.username??null,lastSeen:Date.now()};
+    if(i>=0){if(Date.now()-(list[i].lastSeen??0)<3600000)return true;list[i]={...list[i],...entry};}
+    else list.unshift({...entry,firstSeen:Date.now()});
+    await kv.set(KNOWN_KEY,list.slice(0,5000));return true;
+  },{retries:25});
+  return l.ok&&l.value===true;
 }
 export const listKnownUsers = () => getArr(KNOWN_KEY);
 

@@ -3,7 +3,7 @@ import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
 import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, validateDiscountForUser } from './shop.js';
 import { loyaltyFor } from './extras.js';
-import { grantOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent } from './features.js';
+import { grantOrderRewards, revokeOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent, featureOn } from './features.js';
 import { journal, enqueueNotification, withLock } from './reliability.js';
 
 // Shared checkout/refund/activation logic for bot + Mini App.
@@ -102,6 +102,7 @@ export async function checkoutWallet(user, productIds, rate) {
   return locked.ok ? locked.value : { ok: false, code: 'LOCKED', orders: [] };
 }
 async function checkoutWalletInner(user, productIds, rateInput) {
+  if(!await featureOn('shop'))return{ok:false,code:'SHOP_DISABLED',orders:[]};
   const rate = normalizeRates(rateInput);
   if (!rate.usdToman) return { ok: false, code: 'NO_RATE', orders: [] };
   if (!Array.isArray(productIds) || !productIds.length) return { ok: false, code: 'EMPTY', orders: [] };
@@ -178,6 +179,7 @@ export async function checkoutSupport(user, productIds, rate) {
  return l.ok?l.value:{ok:false,code:'LOCKED',orders:[]};
 }
 async function checkoutSupportInner(user, productIds, rateInput) {
+  if(!await featureOn('shop'))return{ok:false,code:'SHOP_DISABLED',orders:[]};
   const rate = normalizeRates(rateInput);
   if (!Number.isFinite(rate.usdToman) || rate.usdToman <= 0) return { ok: false, code: 'NO_RATE', orders: [] };
   const products = (productIds ?? []).map((id) => shopProduct(id));
@@ -296,6 +298,9 @@ async function refundOrderInner(api, userId, order) {
   });
   if (!updated || updated.status !== 'refunded')
     return { ok: false, code: 'UPDATE_FAILED', order: updated ?? order, method };
+  const clawback=await revokeOrderRewards(updated).catch(()=>null);
+  if(clawback&&(clawback.cashbackClawed||clawback.referralRevoked||clawback.referralClawed))
+    await auditLog('order.rewards.revoked',userId,{orderId:order.id,...clawback}).catch(()=>{});
   try {
     await api.sendMessage({
       chat_id: userId,

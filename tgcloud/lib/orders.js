@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reservePersonalDiscount, releasePersonalDiscount } from './shop.js';
+import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
 export { isExpired };
@@ -93,9 +93,10 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   // Personal (referral) codes are one-time: reserve for this order so the
   // same code cannot discount a second pending order. Released if this
   // order is cancelled/expires, consumed only when it is paid.
-  if (order.discountCode && !await reservePersonalDiscount(order.discountCode, user.id, order.id)) return null;
+  if (order.discountCode && !await reserveDiscount(order.discountCode, user.id, order.id)) return null;
   orders.unshift(order);
-  await kv.set(key(user.id), orders.slice(0, MAX_ORDERS));
+  try{await kv.set(key(user.id), orders.slice(0, MAX_ORDERS));}
+  catch{if(order.discountCode)await releaseDiscount(order.discountCode,order.id);return null;}
   await indexOrder(order);
   // The applied promo now lives on this order; clear the applied state so
   // the same code cannot discount a second pending order. Quota itself is
@@ -146,7 +147,7 @@ async function updateOrderInner(userId, orderId, patch) {
   if (wasPending && orders[i].status === 'paid' && orders[i].discountCode)
     await redeemDiscount(orders[i].discountCode, userId, orders[i].id);
   if (wasPending && ['cancelled', 'expired'].includes(orders[i].status) && orders[i].discountCode)
-    await releasePersonalDiscount(orders[i].discountCode, orders[i].id);
+    await releaseDiscount(orders[i].discountCode, orders[i].id);
   return orders[i];
 }
 
@@ -163,6 +164,7 @@ const orderSummary = (order) => ({ id: order.id, userId: order.userId, username:
 async function indexOrderInner(order) {
   try {
     const v = await kv.get(ADMIN_ORDERS_KEY);
+    if(v!=null&&!Array.isArray(v))return false;
     const list = Array.isArray(v) ? v : [];
     const summary = orderSummary(order);
     const i = list.findIndex((o) => o.id === order.id);
@@ -186,6 +188,7 @@ export async function rebuildOrderIndex(userIds = []) {
   }
   const l = await withLock('admin:orders-index', async () => {
     const v = await kv.get(ADMIN_ORDERS_KEY);
+    if(v!=null&&!Array.isArray(v))throw new Error('admin orders corrupt');
     const scanned = new Set(ids.map(String));
     const byId = new Map((Array.isArray(v) ? v : []).filter((o) => !scanned.has(String(o.userId))).map((o) => [o.id, o]));
     for (const s of fresh) byId.set(s.id, s);

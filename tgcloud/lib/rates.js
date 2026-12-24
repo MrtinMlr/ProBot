@@ -4,7 +4,8 @@ import { fetch, kv } from 'sdk';
 // Responses are cached in the Serverless kv store for 90 seconds so taps
 // don't hammer the providers. Any failure lands on a graceful message.
 
-export const RATE_CACHE_MS = 90 * 1000; // live USD: refresh every 1-2 minutes
+export const RATE_CACHE_MS = 90 * 1000;
+export const RATE_MAX_STALE_MS = 15 * 60 * 1000; // pricing never uses older stale data // live USD: refresh every 1-2 minutes
 const CACHE_MS = RATE_CACHE_MS;
 // TGJU free-market (بازار آزاد) mirrors, no key. Values are rial strings.
 const TGJU_HOSTS = ['call2', 'call3', 'call1'];
@@ -141,8 +142,26 @@ async function loadTabdeal() {
 }
 const tabdeal = (force) => cached('tabdeal', loadTabdeal, force);
 async function freeMarket(force) {
-  try { return await tgju(force); } catch { /* next */ }
-  try { return await wallex(force); } catch { return tabdeal(force); }
+  // Cross-check independent free-market sources when more than one is
+  // reachable: a manipulated/broken single source must not price the shop.
+  const settled=await Promise.allSettled([tgju(force),wallex(force),tabdeal(force)]);
+  let ok=settled.filter(x=>x.status==='fulfilled'&&x.value?.toman?.USD).map(x=>x.value);
+  if(!ok.length)throw settled[0]?.reason??new Error('free market unavailable');
+  // A stale cached source must never poison fresh ones: drop stale
+  // entries older than the pricing cap when any fresher source exists.
+  const fresh=ok.filter(x=>!x._stale||Date.now()-(x._at??0)<=RATE_MAX_STALE_MS);
+  if(fresh.length)ok=fresh;
+  // Pick the largest cluster of sources agreeing within 5%; a lone
+  // broken/manipulated source is ignored instead of hiding the shop.
+  // Two fresh sources disagreeing with no majority still fail closed.
+  const sorted=[...ok].sort((a,b)=>a.toman.USD-b.toman.USD);
+  let cluster=[sorted[0]];
+  for(const x of sorted){const c=sorted.filter(y=>y.toman.USD>=x.toman.USD&&y.toman.USD<=x.toman.USD*1.05);if(c.length>cluster.length)cluster=c;}
+  if(ok.length>1&&cluster.length<2)throw new Error('free-market sources disagree');
+  const values=cluster.map(x=>x.toman.USD).sort((a,b)=>a-b);
+  const median=values[Math.floor(values.length/2)];
+  const primary=cluster[0];
+  return {...primary,toman:{...primary.toman,USD:median},_sources:cluster.length,_stale:cluster.every(x=>x._stale),_at:Math.max(...cluster.map(x=>x._at??0))||primary._at};
 }
 
 const LOADERS = {
@@ -173,8 +192,13 @@ const LOADERS = {
     try {
       const j = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true');
       if (!plausible(j?.bitcoin?.usd, 100, 10000000) || !plausible(j?.tether?.usd, 0.5, 2) || !plausible(j?.['the-open-network']?.usd, 0.01, 100)) throw new Error('implausible crypto price');
-      return { ...j, _source: 'CoinGecko' };
-    } catch { /* CoinGecko rate-limits shared IPs: Coinbase spot fallback */ }
+      // Cross-check TON against Coinbase when reachable.
+      try{const cb=await getJson('https://api.coinbase.com/v2/prices/TON-USD/spot');const ton2=Number(cb?.data?.amount);
+        if(plausible(ton2,0.01,100)){const ton=j['the-open-network'].usd;
+          if(Math.max(ton,ton2)/Math.min(ton,ton2)>1.05)throw new Error('ton sources disagree');
+          j['the-open-network']={...j['the-open-network'],usd:(ton+ton2)/2};}}catch(e){if(e?.message==='ton sources disagree')throw e;}
+      return { ...j, _source: 'CoinGecko+Coinbase' };
+    } catch (e) { if(e?.message==='ton sources disagree')throw e; /* CoinGecko rate-limits shared IPs: Coinbase spot fallback */ }
     const spot = async (pair) => { try { const j = await getJson(`https://api.coinbase.com/v2/prices/${pair}/spot`); return Number(j?.data?.amount) || null; } catch { return null; } };
     const [btc, eth, ton] = await Promise.all([spot('BTC-USD'), spot('ETH-USD'), spot('TON-USD')]);
     if (!plausible(btc, 100, 10000000)) throw new Error('crypto unavailable');
@@ -202,13 +226,16 @@ const LOADERS = {
 export async function getUsdToman() {
   // Pricing rate: free-market only, fail closed. The official IRR rate
   // (a few thousand Toman) must never price the shop.
-  try { const f=await freeMarket(false); if (f?.toman?.USD) return f.toman.USD; } catch { /* no rate */ }
+  try { const f=await freeMarket(false);
+    if (f?._stale && Date.now()-(f._at??0)>RATE_MAX_STALE_MS) return null;
+    if (f?.toman?.USD) return f.toman.USD; } catch { /* no rate */ }
   return null;
 }
 // Live TON/USD (CoinGecko, Coinbase spot fallback), 90s cache like USD.
 // Exact market rate, never a hardcoded constant.
 export async function getTonUsd() {
   try { const c = await cached('crypto', LOADERS.crypto, false);
+    if(c?._stale&&Date.now()-(c._at??0)>RATE_MAX_STALE_MS)return null;
     const v = c?.['the-open-network']?.usd; return plausible(v, 0.01, 100) ? v : null; } catch { return null; }
 }
 export async function getPricingRates() {

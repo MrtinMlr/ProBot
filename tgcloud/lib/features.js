@@ -1,6 +1,7 @@
 import { kv } from 'sdk';
 import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN_ACCOUNT_AGE_MS, REFERRAL_DAILY_REWARD_CAP, GIFT_CARD_MIN_TOMAN, GIFT_CARD_MAX_TOMAN, SPIN_PRIZES, VIP_DISCOUNT_PERCENT } from './config.js';
-import { creditWallet, debitWallet, refundWallet, getBalance, getWallet, randomId, tehranDayStart } from './wallet.js';
+import { creditWallet, debitWallet, debitWalletClawback, refundWallet, getBalance, getWallet, randomId, tehranDayStart } from './wallet.js';
+import { getOrder } from './orders.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
 import { withLock } from './reliability.js';
@@ -10,6 +11,10 @@ import { withLock } from './reliability.js';
 const get = async (k, fb = null) => { try { const v = await kv.get(k); return v ?? fb; } catch { return fb; } };
 const set = async (k, v) => { try { await kv.set(k, v); return true; } catch { return false; } };
 const getArr = async (k) => { const v = await get(k, []); return Array.isArray(v) ? v : []; };
+// Strict list read for mutations: a KV error/corrupt value must never be
+// treated as an empty list and then overwritten (that wipes tickets/audit).
+async function strictArr(k){const v=await kv.get(k);if(v==null)return[];if(!Array.isArray(v))throw new Error('list corrupt');return v;}
+async function lockedList(k,fn){try{const l=await withLock(`list:${k}`,async()=>{const list=await strictArr(k);const out=await fn(list);if(out?.save!==false&&!await set(k,out?.list??list))return null;return out?.value??out;},{retries:25});return l.ok?l.value:null;}catch{return null;}}
 
 export function paginate(list, page = 0, size = 5) {
   const totalPages = Math.max(1, Math.ceil(list.length / size));
@@ -63,26 +68,26 @@ export async function isBlacklisted(uid) {
   return list.some((x) => x.userId === uid);
 }
 export async function setBlacklisted(uid, on, reason = '') {
-  let list;
-  try { list = await kv.get('admin:blacklist'); } catch { return null; }
-  if (list == null) list = [];
-  if (!Array.isArray(list)) return null;
-  list = list.filter((x) => x.userId !== uid);
-  if (on) list.unshift({ userId: uid, reason: String(reason).slice(0, 200), at: Date.now() });
-  return await set('admin:blacklist', list.slice(0, 2000)) ? list : null;
+  return lockedList('admin:blacklist', async (list0) => {
+    const list=list0.filter((x) => x.userId !== uid);
+    if (on) list.unshift({ userId: uid, reason: String(reason).slice(0, 200), at: Date.now() });
+    return { list:list.slice(0,2000), value:list.slice(0,2000) };
+  });
 }
 export const listBlacklist = () => getArr('admin:blacklist');
 export async function addAdminNote(uid, text, by = null) {
-  const k = `admin:notes:${uid}`;
-  const list = await getArr(k);
-  list.unshift({ text: String(text).slice(0, 500), by, at: Date.now() });
-  return await set(k, list.slice(0, 50)) ? list : null;
+  return lockedList(`admin:notes:${uid}`, async (list) => {
+    list.unshift({ text: String(text).slice(0, 500), by, at: Date.now() });
+    return { list:list.slice(0,50), value:list.slice(0,50) };
+  });
 }
 export const listAdminNotes = (uid) => getArr(`admin:notes:${uid}`);
 export async function auditLog(action, actor, detail = {}) {
-  const list = await getArr('admin:audit');
-  list.unshift({ id: randomId('AU'), action, actor, detail, at: Date.now() });
-  await set('admin:audit', list.slice(0, 2000));
+  const r=await lockedList('admin:audit', async (list) => {
+    list.unshift({ id: randomId('AU'), action, actor, detail, at: Date.now() });
+    return { list:list.slice(0,2000), value:true };
+  });
+  return r===true;
 }
 export const listAuditLog = (limit = 50) => getArr('admin:audit').then((l) => l.slice(0, limit));
 
@@ -96,11 +101,9 @@ export async function createTicket(user, text, orderId = null) {
   const body = String(text ?? '').trim().slice(0, 1500);
   if (!body) return null;
   const ticket = { id: randomId('TK'), userId: user.id, username: user.username ?? null, orderId, text: body, status: 'open', replies: [], createdAt: Date.now() };
-  const list = await getArr(TICKETS_KEY);
-  list.unshift(ticket);
-  if (!await set(TICKETS_KEY, list.slice(0, 2000))) return null;
-  const mine = await getArr(`tickets:${user.id}`); mine.unshift(ticket.id);
-  await set(`tickets:${user.id}`, mine.slice(0, 200));
+  const saved=await lockedList(TICKETS_KEY,async(list)=>{list.unshift(ticket);return{list:list.slice(0,2000),value:true};});
+  if(saved!==true)return null;
+  await lockedList(`tickets:${user.id}`,async(mine)=>{mine.unshift(ticket.id);return{list:mine.slice(0,200),value:true};});
   return ticket;
 }
 export const listTickets = (limit = 50) => getArr(TICKETS_KEY).then((l) => l.slice(0, limit));
@@ -110,12 +113,11 @@ export async function listUserTickets(uid) {
   return ids.map((id) => all.find((t) => t.id === id)).filter(Boolean);
 }
 export async function updateTicket(id, patch) {
-  const list = await getArr(TICKETS_KEY);
-  const i = list.findIndex((t) => t.id === id);
-  if (i < 0) return null;
-  const { id: _id, userId: _u, ...safe } = patch;
-  list[i] = { ...list[i], ...safe };
-  return await set(TICKETS_KEY, list) ? list[i] : null;
+  return lockedList(TICKETS_KEY,async(list)=>{
+    const i=list.findIndex((t)=>t.id===id);if(i<0)return{save:false,value:null};
+    const { id: _id, userId: _u, ...safe } = patch;
+    list[i]={...list[i],...safe};return{list,value:list[i]};
+  });
 }
 export const ticketWaitingKey = (uid) => `ticket-wait:${uid}`;
 export const setTicketWaiting = (uid, orderId = null) => set(ticketWaitingKey(uid), orderId ?? 1);
@@ -126,16 +128,18 @@ export const clearTicketWaiting = (uid) => set(ticketWaitingKey(uid), null);
 export async function addReview(uid, productId, stars, text = '') {
   const s = Number(stars);
   if (!Number.isInteger(s) || s < 1 || s > 5) return null;
-  const k = `reviews:${productId}`;
-  const list = (await getArr(k)).filter((r) => r.userId !== uid);
-  list.unshift({ userId: uid, stars: s, text: String(text).slice(0, 300), at: Date.now() });
-  return await set(k, list.slice(0, 200)) ? reviewSummary(list) : null;
+  return lockedList(`reviews:${productId}`,async(list0)=>{
+    const list=list0.filter((r)=>r.userId!==uid);
+    list.unshift({ userId: uid, stars: s, text: String(text).slice(0, 300), at: Date.now() });
+    return{list:list.slice(0,200),value:reviewSummary(list)};
+  });
 }
 export function reviewSummary(list = []) {
   if (!list.length) return { count: 0, average: null };
   return { count: list.length, average: Math.round((list.reduce((a, r) => a + r.stars, 0) / list.length) * 10) / 10 };
 }
-export const productReviews = async (productId) => { const list = await getArr(`reviews:${productId}`); return { ...reviewSummary(list), reviews: list.slice(0, 10) }; };
+// Public catalog only needs aggregate rating; never expose reviewer ids/text.
+export const productReviews = async (productId) => reviewSummary(await getArr(`reviews:${productId}`));
 
 // ---- Renewal / expiry data derived from real activated orders ----
 export function orderExpiry(order, durationMonths = null) {
@@ -183,12 +187,9 @@ async function issueReferralDiscountCode(referrerId, order) {
   const event = { orderId: order.id, referredUserId: order.userId, referredUsername: order.username ?? null,
     productId: order.productId ?? null, nameFa: order.nameFa ?? null, nameEn: order.nameEn ?? null,
     priceToman: order.priceToman, percent, code, expiresAt, at: Date.now() };
-  events.unshift(event);
-  await set(`referral-events:${referrerId}`, events.slice(0, 200));
-  const codes = await getArr(`referral-codes:${referrerId}`);
-  codes.unshift({ code, percent, status: 'active', expiresAt, createdAt: event.at,
-    referredUserId: order.userId, orderId: order.id, priceToman: order.priceToman });
-  await set(`referral-codes:${referrerId}`, codes.slice(0, 100));
+  await lockedList(`referral-events:${referrerId}`,async(list)=>{if(!list.some(e=>e.orderId===order.id))list.unshift(event);return{list:list.slice(0,200),value:true};});
+  await lockedList(`referral-codes:${referrerId}`,async(codes)=>{if(!codes.some(c=>c.code===code))codes.unshift({ code, percent, status: 'active', expiresAt, createdAt: event.at,
+    referredUserId: order.userId, orderId: order.id, priceToman: order.priceToman });return{list:codes.slice(0,100),value:true};});
   return event;
 }
 
@@ -232,6 +233,38 @@ export async function grantOrderRewards(order) {
   return out;
 }
 
+
+// Reverse activation rewards when the order is refunded: cashback is
+// clawed back from the buyer; an unused referral code is revoked, and a
+// used one is clawed back from the referrer at its realized discount value.
+export async function revokeOrderRewards(order){
+ const out={cashbackClawed:0,referralRevoked:false,referralClawed:0};
+ if(!order?.priceToman)return out;
+ const cashback=Math.floor(order.priceToman*CASHBACK_PERCENT/100);
+ if(cashback>0){
+  const w=await getWallet(order.userId).catch(()=>({error:true,ledger:[]}));
+  const granted=!w.error&&(w.ledger??[]).some(x=>x.type==='cashback'&&x.ref===`cashback:${order.id}`);
+  if(granted&&await debitWalletClawback(order.userId,cashback,`cashback-reversal:${order.id}`,'cashback-reversal')!=null)out.cashbackClawed=cashback;
+ }
+ const referrerId=await getReferrer(order.userId).catch(()=>null);
+ if(referrerId&&referrerId!==order.userId){
+  const event=(await listReferralEvents(referrerId)).find(e=>e.orderId===order.id&&e.code);
+  if(event){
+   const entry=await personalDiscountEntry(event.code).catch(()=>null);
+   if(entry&&(entry.status==='active')){
+    const key=`personal-discount:${entry.code}`;
+    if(await set(key,{...entry,status:'revoked',reservedByOrderId:null,revokedAt:Date.now(),revokeReason:'order_refunded'}))out.referralRevoked=true;
+   }else if(entry?.status==='used'&&entry.usedByOrderId){
+    const usedOrder=await getOrder(referrerId,entry.usedByOrderId).catch(()=>null);
+    const value=usedOrder?.priceToman&&usedOrder.discount?Math.floor(usedOrder.priceToman*usedOrder.discount/(100-usedOrder.discount)):0;
+    if(value>0&&await debitWalletClawback(referrerId,value,`referral-reversal:${order.id}`,'referral-reversal')!=null)out.referralClawed=value;
+    else await auditLog('referral.clawback.pending',referrerId,{orderId:order.id,code:event.code}).catch(()=>{});
+   }
+  }
+ }
+ return out;
+}
+
 // ---- Spend chart data (last N Tehran-ish months from paid orders) ----
 export function monthlySpend(orders = [], months = 6) {
   const out = [];
@@ -257,14 +290,37 @@ export function dailyRevenue(orders = [], days = 14) {
   return out;
 }
 
+async function updateGiftIndex(fn){return lockedList('admin:gift-cards',async(index)=>{const out=await fn(index);return{list:(out?.list??index).slice(0,500),value:true};});}
 // ---- Gift cards (admin-issued wallet credit codes) ----
 // Codes are stored by a non-reversible-ish key hash so a kv dump / admin
 // list never exposes a redeemable code; only the creation response shows it.
-const giftHash = (code) => {
+
+// Synchronous SHA-256 (serverless has no node:crypto import guarantee and
+// gift lookup is synchronous-key based). Verified against the "abc" vector
+// in tests. Legacy FNV-style hashes remain readable for cards already sold.
+const SHA256_K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+export function sha256Hex(input){
+ const bytes=[...new TextEncoder().encode(String(input))];const bitLen=bytes.length*8;
+ bytes.push(0x80);while(bytes.length%64!==56)bytes.push(0);
+ for(let i=7;i>=0;i--)bytes.push(Math.floor(bitLen/2**(8*i))%256);
+ let h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+ const rr=(x,n)=>(x>>>n)|(x<<(32-n));
+ for(let off=0;off<bytes.length;off+=64){const w=new Array(64);
+  for(let i=0;i<16;i++)w[i]=(bytes[off+i*4]<<24)|(bytes[off+i*4+1]<<16)|(bytes[off+i*4+2]<<8)|bytes[off+i*4+3];
+  for(let i=16;i<64;i++){const s0=rr(w[i-15],7)^rr(w[i-15],18)^(w[i-15]>>>3);const s1=rr(w[i-2],17)^rr(w[i-2],19)^(w[i-2]>>>10);w[i]=(w[i-16]+s0+w[i-7]+s1)|0;}
+  let[a,b,c,d,e,f,g,hh]=h;
+  for(let i=0;i<64;i++){const S1=rr(e,6)^rr(e,11)^rr(e,25);const ch=(e&f)^(~e&g);const t1=(hh+S1+ch+SHA256_K[i]+w[i])|0;const S0=rr(a,2)^rr(a,13)^rr(a,22);const maj=(a&b)^(a&c)^(b&c);const t2=(S0+maj)|0;hh=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;}
+  h=h.map((x,i)=>(x+[a,b,c,d,e,f,g,hh][i])|0);}
+ return h.map(x=>(x>>>0).toString(16).padStart(8,'0')).join('');
+}
+export const giftCardHash=(code)=>sha256Hex(`probot-gift:${normalizeGiftCode(code)}`);
+const legacyGiftHash = (code) => {
   let h1 = 0x811c9dc5, h2 = 0x01000193;
   for (const c of String(code)) { h1 = Math.imul(h1 ^ c.charCodeAt(0), 0x01000193) >>> 0; h2 = Math.imul(h2 + c.charCodeAt(0), 0x85ebca6b) >>> 0; }
   return `${h1.toString(36)}${h2.toString(36)}`;
 };
+const giftHash = giftCardHash;
+
 export const normalizeGiftCode = (code) => String(code ?? '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40);
 export async function createGiftCard(amountToman, { expiresDays = 90, note = '', by = null } = {}) {
   const amount = Number(amountToman);
@@ -276,9 +332,7 @@ export async function createGiftCard(amountToman, { expiresDays = 90, note = '',
     createdAt: Date.now(), expiresAt: Date.now() + Math.max(1, Number(expiresDays) || 90) * 86400000,
     status: 'active', redeemedBy: null, redeemedAt: null };
   if (!await set(`gift:${giftHash(code)}`, card)) return null;
-  const index = await getArr('admin:gift-cards');
-  index.unshift({ id: giftHash(code), amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt, note: card.note });
-  await set('admin:gift-cards', index.slice(0, 500));
+  await updateGiftIndex(async(index)=>{index.unshift({ id: giftHash(code), amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt, note: card.note });});
   await auditLog('gift.create', by, { amountToman: amount }).catch(() => {});
   return { code, ...card };
 }
@@ -295,9 +349,11 @@ async function redeemGiftCardInner(uid, codeInput) {
   if (!uid || !await featureOn('giftCards')) return { ok: false, code: 'DISABLED' };
   const code = normalizeGiftCode(codeInput);
   if (!code) return { ok: false, code: 'INVALID' };
-  const key = `gift:${giftHash(code)}`;
+  let foundId=giftHash(code);let key=`gift:${foundId}`;
   let card;
-  try { card = await kv.get(key); } catch { return { ok: false, code: 'ERROR' }; }
+  try { card = await kv.get(key);
+    if(!card){const legacy=legacyGiftHash(code);const old=await kv.get(`gift:${legacy}`);if(old){card=old;foundId=legacy;key=`gift:${legacy}`;}}
+  } catch { return { ok: false, code: 'ERROR' }; }
   if (!card) return { ok: false, code: 'INVALID' };
   if (card.status === 'redeemed') return { ok: false, code: card.redeemedBy === uid ? 'ALREADY_YOURS' : 'USED' };
   if (card.status !== 'active') return { ok: false, code: 'DISABLED' };
@@ -308,11 +364,9 @@ async function redeemGiftCardInner(uid, codeInput) {
   // the claim so the legitimate holder can retry; never report fake success.
   const claimed = { ...card, status: 'redeemed', redeemedBy: uid, redeemedAt: Date.now() };
   if (!await set(key, claimed)) return { ok: false, code: 'ERROR' };
-  const balance = await creditWallet(uid, card.amountToman, `gift:${giftHash(code)}`, 'gift');
+  const balance = await creditWallet(uid, card.amountToman, `gift:${foundId}`, 'gift');
   if (balance == null) { await set(key, card); return { ok: false, code: 'ERROR' }; }
-  const index = await getArr('admin:gift-cards');
-  const i = index.findIndex((x) => x.id === giftHash(code));
-  if (i >= 0) { index[i] = { ...index[i], status: 'redeemed', redeemedBy: uid, redeemedAt: claimed.redeemedAt }; await set('admin:gift-cards', index); }
+  await updateGiftIndex(async(index)=>{const i=index.findIndex((x)=>x.id===foundId);if(i>=0)index[i]={...index[i],status:'redeemed',redeemedBy:uid,redeemedAt:claimed.redeemedAt};});
   await auditLog('gift.redeem', uid, { amountToman: card.amountToman }).catch(() => {});
   return { ok: true, amountToman: card.amountToman, balance };
 }
@@ -355,9 +409,7 @@ async function createGiftCardFromWalletInner(uid, amountToman, { expiresDays = 9
   if (!await set(`gift:${hash}`, card)) return { ok: false, code: 'ERROR' };
   // Index the pending card too, so recovery can find and settle it if the
   // process dies between debit and activation.
-  const pendingIndex = await getArr('admin:gift-cards');
-  pendingIndex.unshift({ id: hash, amountToman: amount, status: 'pending_funding', createdAt: card.createdAt, expiresAt: card.expiresAt, note: `user:${uid}` });
-  await set('admin:gift-cards', pendingIndex.slice(0, 500));
+  await updateGiftIndex(async(index)=>{index.unshift({ id: hash, amountToman: amount, status: 'pending_funding', createdAt: card.createdAt, expiresAt: card.expiresAt, note: `user:${uid}` });});
   const after = await debitWallet(uid, amount, `gift-create:${hash}`);
   if (after == null) { await set(`gift:${hash}`, { ...card, status: 'cancelled' });
     return { ok: false, code: 'INSUFFICIENT', balance: await getBalance(uid) }; }
@@ -366,12 +418,8 @@ async function createGiftCardFromWalletInner(uid, amountToman, { expiresDays = 9
     await refundWallet(uid, amount, `gift-create-refund:${hash}`);
     return { ok: false, code: 'ERROR', balance: await getBalance(uid) };
   }
-  const mine = await getArr(`gift-created:${uid}`);
-  mine.unshift({ id: hash, amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt });
-  await set(`gift-created:${uid}`, mine.slice(0, 100));
-  const index = await getArr('admin:gift-cards');
-  index.unshift({ id: hash, amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt, note: `user:${uid}` });
-  await set('admin:gift-cards', index.slice(0, 500));
+  await lockedList(`gift-created:${uid}`,async(mine)=>{mine.unshift({ id: hash, amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt });return{list:mine.slice(0,100),value:true};});
+  await updateGiftIndex(async(index)=>{const i=index.findIndex(x=>x.id===hash);const row={ id: hash, amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt, note: `user:${uid}` };if(i>=0)index[i]=row;else index.unshift(row);});
   await set(`gift-create-dedupe:${uid}`, { key: idempotencyKey ? `k:${idempotencyKey}` : `a:${amount}`, at: Date.now() });
   await auditLog('gift.create.user', uid, { amountToman: amount }).catch(() => {});
   return { ok: true, code, amountToman: amount, balance: after, expiresAt: card.expiresAt };
@@ -406,7 +454,7 @@ export async function recoverPendingGiftCards(now = Date.now(), minAgeMs = 60000
       if (next === 'active') activated++; else cancelled++;
     }
   }
-  if (checked) await set('admin:gift-cards', index);
+  if (checked) await updateGiftIndex(async(fresh)=>{for(const row of index){const i=fresh.findIndex(x=>x.id===row.id);if(i>=0&&row.status!=='pending_funding')fresh[i]={...fresh[i],status:row.status};}});
   return { checked, activated, cancelled };
 }
 export const setGiftCreateWaiting = (uid) => set(`gift-create-wait:${uid}`, 1);
@@ -470,7 +518,7 @@ export async function vipStatus(uid, spentToman = 0) {
   const earned = spentToman >= 50000000; // diamond loyalty level
   const active = granted || earned;
   return { vip: active && await featureOn('vip'), granted, earned, expiresAt: granted ? rec.expiresAt : null,
-    discountPercent: active ? VIP_DISCOUNT_PERCENT : 0 };
+    discountPercent: active && await featureOn('vip') ? VIP_DISCOUNT_PERCENT : 0 };
 }
 export async function vipDiscountPercent(uid, spentToman = 0) {
   return (await vipStatus(uid, spentToman)).discountPercent;

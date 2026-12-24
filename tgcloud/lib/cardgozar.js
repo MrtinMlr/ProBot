@@ -5,6 +5,7 @@ import {
   CARDGOZAR_RETURN_URL,
 } from './config.js';
 import { updateOrder } from './orders.js';
+import { isExpired } from './wallet.js';
 import { creditTopup } from './wallet.js';
 
 // CardGozar card-to-card client (researched API):
@@ -33,6 +34,14 @@ const first = (obj, keys) => {
   return null;
 };
 const invoiceIdOf = (p) => first(p, ['order_token', 'invoice_id', 'invoiceId', 'id', 'payment_id', 'paymentId']);
+export function isAllowedCardGozarUrl(url, baseUrl=CARDGOZAR_API_BASE_URL){
+ try{const u=new URL(String(url));const b=new URL(String(baseUrl));
+  if(u.protocol!=='https:')return false;
+  const host=u.hostname.toLowerCase(),base=b.hostname.toLowerCase();
+  const root=(h)=>h.split('.').slice(-2).join('.');
+  return host==='cardgozar.ir'||host.endsWith('.cardgozar.ir')||host===base||host.endsWith('.'+root(base));
+ }catch{return false}
+}
 const paymentUrlOf = (p) => first(p, ['payment_url', 'paymentUrl', 'pay_url', 'payUrl', 'url', 'link']);
 const statusOf = (p) => String(first(p, ['status', 'payment_status', 'paymentStatus', 'state']) ?? '').trim().toLowerCase();
 const rialsOf = (v) => {
@@ -115,7 +124,7 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
       const invoiceId = invoiceIdOf(r.payload);
       const paymentUrl = paymentUrlOf(r.payload);
       const finalAmountRials = finalAmountRialsOf(r.payload);
-      if (invoiceId && paymentUrl && /^https:\/\//i.test(String(paymentUrl))
+      if (invoiceId && paymentUrl && isAllowedCardGozarUrl(paymentUrl, opts.baseUrl ?? CARDGOZAR_API_BASE_URL)
           && !(r.payload.final_amount != null && finalAmountRials == null)) break;
       r = { ok: false, code: 'INVALID_RESPONSE', status: r.status ?? null };
     }
@@ -169,6 +178,8 @@ export async function verifyCardGozarInvoice({ invoiceId, reference, amountToman
 export async function confirmCardGozarOrder(userId, order, verification) {
   if (!order) return { ok: false, code: 'NOT_FOUND', order: null, newlyPaid: false };
   if (order.status === 'paid') return { ok: true, order, newlyPaid: false };
+  if (verification?.ok && verification.paid===true && (['cancelled','expired','refunded'].includes(order.status)||isExpired(order)))
+    return { ok:false, code:'PAID_AFTER_EXPIRY', order, newlyPaid:false };
   if (!verification?.ok || verification.paid !== true)
     return { ok: false, code: verification?.code ?? 'NOT_PAID', order, newlyPaid: false };
   if (verification.amountRials !== tomanToRials(order.priceToman))
@@ -187,6 +198,8 @@ export async function confirmCardGozarOrder(userId, order, verification) {
 export async function confirmCardGozarTopup(userId, topup, verification) {
   if (!topup) return { ok: false, code: 'NOT_FOUND', topup: null, balance: null, newlyPaid: false };
   if (topup.status === 'paid') return { ok: true, topup, balance: null, newlyPaid: false };
+  if (verification?.ok && verification.paid===true && (['cancelled','expired','refunded'].includes(topup.status)||isExpired(topup)))
+    return { ok:false, code:'PAID_AFTER_EXPIRY', topup, balance:null, newlyPaid:false };
   if (!verification?.ok || verification.paid !== true)
     return { ok: false, code: verification?.code ?? 'NOT_PAID', topup, balance: null, newlyPaid: false };
   if (verification.amountRials !== tomanToRials(topup.amountToman))

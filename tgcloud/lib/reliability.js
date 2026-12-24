@@ -3,6 +3,7 @@ import { randomId } from './wallet.js';
 // KV has no CAS/transactions. Locks/journal/queue below are mitigation:
 // owner-token + expiry + idempotency keys, never a claim of atomicity.
 const getArr=async k=>{try{const v=await kv.get(k);return Array.isArray(v)?v:[]}catch{return[]}};
+const strictArr=async k=>{const v=await kv.get(k);if(v==null)return[];if(!Array.isArray(v))throw new Error('list corrupt');return v;};
 const set=async(k,v)=>{try{await kv.set(k,v);return true}catch{return false}};
 const localLocks=new Map();
 // Best-effort lock ONLY: KV has no CAS, so two independent runtimes can
@@ -40,7 +41,7 @@ export async function journal(entry){
  return locked.ok?locked.value:{ok:false,code:'JOURNAL_ERROR',id:entry.id??null};
 }
 async function journalInner(entry){
- const list=await getArr('admin:journal');
+ let list;try{list=await strictArr('admin:journal')}catch{return{ok:false,code:'JOURNAL_ERROR',id:entry.id??null}}
  const rec={id:entry.id??randomId('JR'),at:Date.now(),...entry};
  const i=list.findIndex(x=>x.id===rec.id);
  if(i>=0)list[i]={...list[i],...rec,steps:[...(list[i].steps??[]),...(rec.steps??[])].slice(-30)};
@@ -55,7 +56,7 @@ export async function enqueueNotification(chatId,text,dedupeKey=null,replyMarkup
  return locked.ok?locked.value:{ok:false,code:'QUEUE_ERROR'};
 }
 async function enqueueInner(chatId,text,dedupeKey,replyMarkup=null){
- const list=await getArr('admin:notify-queue');
+ let list;try{list=await strictArr('admin:notify-queue')}catch{return{ok:false,code:'QUEUE_ERROR'}}
  if(dedupeKey&&list.some(x=>x.dedupeKey===dedupeKey&&x.status!=='failed'))return{ok:true,duplicate:true};
  const item={id:randomId('NQ'),chatId,text:String(text).slice(0,3500),dedupeKey,...(replyMarkup?{replyMarkup}:{}),status:'pending',attempts:0,createdAt:Date.now(),nextAt:Date.now()};
  if(list.filter(x=>x.status==='pending'||x.status==='processing').length>=1000)return{ok:false,code:'QUEUE_FULL'};
@@ -66,7 +67,7 @@ export const listNotificationQueue=(limit=50)=>getArr('admin:notify-queue').then
 export async function processNotificationQueue(api,limit=20){
  // Phase 1 (locked, short): recover expired claims, claim due items.
  const claim=await withLock('notify-queue',async()=>{
-  const owner=randomId('W');const list=await getArr('admin:notify-queue');const now=Date.now();
+  const owner=randomId('W');let list;try{list=await strictArr('admin:notify-queue')}catch{return{error:true,due:[],owner}}const now=Date.now();
   for(const x of list)if(x.status==='processing'&&x.claimExpiresAt<=now){x.status='pending';x.owner=null}
   const due=list.filter(x=>x.status==='pending'&&x.nextAt<=now).slice(0,limit);
   for(const x of due){x.status='processing';x.owner=owner;x.claimExpiresAt=now+120000;x.attempts++}
@@ -90,7 +91,7 @@ export async function processNotificationQueue(api,limit=20){
  // to its new owner; a duplicate send remains possible in that rare path
  // and is not hidden).
  const merge=await withLock('notify-queue',async()=>{
-  const list=await getArr('admin:notify-queue');let sent=0,failed=0;
+  let list;try{list=await strictArr('admin:notify-queue')}catch{return{sent:0,failed:0,pending:claim.value.pending,error:true}}let sent=0,failed=0;
   for(const x of list){const r=results.get(x.id);
    if(r&&x.status==='processing'&&x.owner===owner){Object.assign(x,r);
     if(r.status==='sent')sent++;if(r.status==='failed')failed++;}}

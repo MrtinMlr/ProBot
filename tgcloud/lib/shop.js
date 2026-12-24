@@ -1,4 +1,5 @@
 import { kv } from 'sdk';
+import { withLock } from './reliability.js';
 
 // ProShop categories. Activation service: no inventory/stock anywhere;
 // products are not live yet, so a category tap lands on a "coming soon"
@@ -68,7 +69,6 @@ export const SHOP_GROUPS = [
   { id: 'social', icon: '🌐', name: 'Social', nameFa: 'شبکه اجتماعی', brands: ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch','spotify','netflix','applemusic','youtubemusic','soundcloud'] },
   { id: 'tools', icon: '🛠️', name: 'Tools', nameFa: 'ابزارها', brands: ['notion','canva','duolingo','capcut','grammarly','tradingview','figma','inshot','adobe','microsoft365','googleone'] },
   { id: 'virtualnumbers', icon: '📱', name: 'Virtual Numbers', nameFa: 'شماره مجازی', brands: ['vn-usa','vn-germany','vn-turkey','vn-italy','vn-uk','vn-france','vn-netherlands','vn-uae','vn-canada','vn-spain'] },
-  { id: 'config', icon: '🚀', name: 'Config', nameFa: 'کانفینگ', brands: [] },
 ];
 export const shopGroup = (id) => SHOP_GROUPS.find((g) => g.id === id) ?? null;
 export const groupOfBrand = (brandId) => SHOP_GROUPS.find((g) => g.brands.includes(brandId)) ?? null;
@@ -103,7 +103,6 @@ export const finalPriceTon = (product, tonUsd, discount = 0) => {
 export const finalPriceUsd = (product, tonUsd = null) => {
   if (Number(product?.tonAmount) > 0)
     return Number(tonUsd) > 0 ? Math.round(product.tonAmount * tonUsd * (1 + SERVICE_MARGIN) * 100) / 100 : null;
-  if (product?.priceUsd == null) return null;
   return Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
 };
 // Rates bundle: { usdToman, tonUsd, tonToman }; a plain number is legacy usdToman.
@@ -180,18 +179,29 @@ export async function adminDiscountEntry(code){const c=normalizeDiscountCode(cod
 export async function createAdminDiscountCode({code,percent,days=30,maxUses=0,perUserLimit=1,by=null}={}){
  const c=normalizeDiscountCode(code);const pct=Math.round(Number(percent)||0);
  if(!/^[A-Z0-9][A-Z0-9-]{2,39}$/.test(c)||pct<1||pct>90)return null;
- if(await adminDiscountEntry(c))return null;
- const entry={code:c,percent:pct,createdAt:Date.now(),createdBy:by,expiresAt:days>0?Date.now()+Math.min(3650,days)*86400000:null,maxUses:Math.max(0,Math.floor(Number(maxUses)||0))||null,perUserLimit:Math.max(0,Math.floor(Number(perUserLimit)||0))||null,active:true};
- try{await kv.set(adminDiscountKey(c),entry);const list=await kv.get('admin-discount-codes').catch(()=>null);const arr=Array.isArray(list)?list:[];if(!arr.includes(c)){arr.unshift(c);await kv.set('admin-discount-codes',arr.slice(0,500))}}catch{return null}
- return entry}
-export async function listAdminDiscountCodes(){try{const list=await kv.get('admin-discount-codes');const codes=Array.isArray(list)?list:[];const out=[];for(const c of codes.slice(0,100)){const e=await adminDiscountEntry(c);if(e)out.push({...e,uses:Number(await kv.get(usesKey(c)).catch(()=>0)||0)})}return out}catch{return[]}}
+ const locked=await withLock(`discount:${c}`,async()=>{
+  if(await adminDiscountEntry(c))return null;
+  const entry={code:c,percent:pct,createdAt:Date.now(),createdBy:by,expiresAt:days>0?Date.now()+Math.min(3650,days)*86400000:null,maxUses:Math.max(0,Math.floor(Number(maxUses)||0))||null,perUserLimit:Math.max(0,Math.floor(Number(perUserLimit)||0))||null,active:true};
+  await kv.set(adminDiscountKey(c),entry);
+  const listLock=await withLock('admin-discount-codes',async()=>{
+    const v=await kv.get('admin-discount-codes');
+    if(v!=null&&!Array.isArray(v))return false;
+    const arr=Array.isArray(v)?v:[];
+    if(!arr.includes(c)){arr.unshift(c);await kv.set('admin-discount-codes',arr.slice(0,500));}
+    return true;
+  },{retries:25});
+  return listLock.ok?entry:null;
+ },{retries:25});
+ return locked.ok?locked.value:null;
+}
+export async function listAdminDiscountCodes(){try{const list=await kv.get('admin-discount-codes');const codes=Array.isArray(list)?list:[];const out=[];for(const c of codes.slice(0,100)){const e=await adminDiscountEntry(c);if(e)out.push({...e,uses:Number(await kv.get(usesKey(c)).catch(()=>0)||0),reserved:(await discountReservations(c)).length})}return out}catch{return[]}}
 export async function validateDiscountForUser(code, userId, opts = {}) {
   const statik = validateDiscount(code, opts);
   if (statik.ok) return statik;
   const admin=await adminDiscountEntry(code);
   if(admin&&admin.active!==false&&Number(admin.percent)>0){
     if(admin.expiresAt&&(opts.now??Date.now())>admin.expiresAt)return{ok:false,reason:'expired',percent:0};
-    const lim=await checkDiscountLimits(code,userId);if(!lim.ok)return{ok:false,reason:lim.reason,percent:0};
+    const lim=await checkDiscountLimits(code,userId,opts);if(!lim.ok)return{ok:false,reason:lim.reason,percent:0};
     return{ok:true,percent:Math.min(90,Number(admin.percent)),entry:admin,admin:true};
   }
   const e = await personalDiscountEntry(code);
@@ -202,6 +212,43 @@ export async function validateDiscountForUser(code, userId, opts = {}) {
   if (e.expiresAt && (opts.now ?? Date.now()) > e.expiresAt) return { ok: false, reason: 'expired', percent: 0 };
   if (e.reservedByOrderId && e.reservedByOrderId !== opts.orderId) return { ok: false, reason: 'reserved', percent: 0 };
   return { ok: true, percent: Math.min(20, Number(e.percent)), entry: e, personal: true };
+}
+
+const reservationsKey=(code)=>`discount-reservations:${normalizeDiscountCode(code)}`;
+export async function discountReservations(code){
+ try{const v=await kv.get(reservationsKey(code));const now=Date.now();
+  return Array.isArray(v)?v.filter(x=>x&&x.orderId&&(!x.expiresAt||x.expiresAt>now)):[];}catch{return[]}
+}
+async function saveReservations(code,list){await kv.set(reservationsKey(code),list.slice(-500));}
+// Reserve quota at pending-order creation (not only payment): several
+// pending orders can no longer each claim a maxUses=1 / per-user code.
+// Reservation expires with the pending order (24h) and is released on
+// cancel/expire, converted to a consumed use on payment.
+export async function reserveDiscount(code,userId,orderId){
+ const personal=await personalDiscountEntry(code);
+ if(personal)return reservePersonalDiscount(code,userId,orderId);
+ const e=discountEntry(code)||await adminDiscountEntry(code);
+ if(!e||e.active===false)return false;
+ const locked=await withLock(`discount:${normalizeDiscountCode(code)}`,async()=>{
+  const list=await discountReservations(code);
+  if(list.some(x=>x.orderId===orderId))return true;
+  const uses=Number(await kv.get(usesKey(code))||0);
+  const userUses=Number(await kv.get(userUsesKey(code,userId))||0);
+  if(e.maxUses&&uses+list.length>=e.maxUses)return false;
+  if(e.perUserLimit&&userUses+list.filter(x=>x.userId===userId).length>=e.perUserLimit)return false;
+  list.push({orderId,userId,at:Date.now(),expiresAt:Date.now()+86400000});
+  await saveReservations(code,list);return true;
+ },{retries:25});
+ return locked.ok&&locked.value===true;
+}
+export async function releaseDiscount(code,orderId){
+ const personal=await personalDiscountEntry(code);
+ if(personal)return releasePersonalDiscount(code,orderId);
+ const locked=await withLock(`discount:${normalizeDiscountCode(code)}`,async()=>{
+  const list=await discountReservations(code);const next=list.filter(x=>x.orderId!==orderId);
+  if(next.length!==list.length)await saveReservations(code,next);return true;
+ },{retries:25});
+ return locked.ok;
 }
 export async function reservePersonalDiscount(code, userId, orderId) {
   const e = await personalDiscountEntry(code);
@@ -219,7 +266,7 @@ export async function releasePersonalDiscount(code, orderId) {
   catch { return false; }
 }
 // Check maxUses / perUserLimit without consuming.
-export async function checkDiscountLimits(code, userId) {
+export async function checkDiscountLimits(code, userId, opts={}) {
   const personal = await personalDiscountEntry(code);
   if (personal) {
     const v = await validateDiscountForUser(code, userId);
@@ -227,8 +274,9 @@ export async function checkDiscountLimits(code, userId) {
   }
   const e = discountEntry(code) || await adminDiscountEntry(code); if (!e || e.active===false) return { ok: false, reason: 'invalid' };
   try {
-    if (e.maxUses && Number(await kv.get(usesKey(code)) || 0) >= e.maxUses) return { ok: false, reason: 'exhausted' };
-    if (e.perUserLimit && Number(await kv.get(userUsesKey(code, userId)) || 0) >= e.perUserLimit) return { ok: false, reason: 'perUser' };
+    const reservations=(await discountReservations(code)).filter(x=>x.orderId!==opts.orderId);
+    if (e.maxUses && Number(await kv.get(usesKey(code)) || 0)+reservations.length >= e.maxUses) return { ok: false, reason: 'exhausted' };
+    if (e.perUserLimit && Number(await kv.get(userUsesKey(code, userId)) || 0)+reservations.filter(x=>x.userId===userId).length >= e.perUserLimit) return { ok: false, reason: 'perUser' };
   } catch { return { ok: false, reason: 'error' }; }
   return { ok: true };
 }
@@ -249,10 +297,22 @@ export async function redeemDiscount(code, userId, ref = null) {
       if (claimKey) await kv.set(claimKey, normalizeDiscountCode(code));
       return true;
     }
-    await kv.set(usesKey(code), Number(await kv.get(usesKey(code)) || 0) + 1);
-    await kv.set(userUsesKey(code, userId), Number(await kv.get(userUsesKey(code, userId)) || 0) + 1);
-    if (claimKey) await kv.set(claimKey, String(code).trim().toUpperCase());
-    return true;
+    const locked=await withLock(`discount:${normalizeDiscountCode(code)}`,async()=>{
+      if(claimKey&&await kv.get(claimKey))return true;
+      const e=discountEntry(code)||await adminDiscountEntry(code);if(!e||e.active===false)return false;
+      const reservations=await discountReservations(code);
+      const others=reservations.filter(x=>x.orderId!==ref);
+      const uses=Number(await kv.get(usesKey(code))||0);
+      const userUses=Number(await kv.get(userUsesKey(code,userId))||0);
+      if(e.maxUses&&uses+others.length>=e.maxUses)return false;
+      if(e.perUserLimit&&userUses+others.filter(x=>x.userId===userId).length>=e.perUserLimit)return false;
+      await kv.set(usesKey(code),uses+1);
+      await kv.set(userUsesKey(code,userId),userUses+1);
+      await saveReservations(code,others);
+      if(claimKey)await kv.set(claimKey,normalizeDiscountCode(code));
+      return true;
+    },{retries:25});
+    return locked.ok&&locked.value===true;
   } catch { return false; }
 }
 
@@ -431,7 +491,6 @@ export const API_PRODUCTS = [
   apiPlan('cohere', 'Command A+', 'کامند ای پلاس', 0.3, 1.5),
   apiPlan('cohere', 'Command R7B', 'کامند آر۷بی', 0.0375, 0.15),
 ];
-
 
 export const SHOP_PRODUCTS = [
   officialPlan("chatgpt-plus", "chatgpt", null, "ChatGPT Plus — 1 month", "چت‌جی‌پی‌تی پلاس — یک ماه", 20),

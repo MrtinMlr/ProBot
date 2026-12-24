@@ -198,6 +198,18 @@ async function refundWalletInner(uid, amountToman, ref = null) {
   return w.balance;
 }
 
+// Clawback of previously granted rewards on refund: idempotent by ref,
+// may take balance negative (spending then blocks until topped up), and
+// is not stopped by wallet lock/daily cap because it reverses our credit.
+export async function debitWalletClawback(uid, amountToman, ref, type='clawback') { return withWalletLock(`wallet:${uid}`,()=>debitWalletClawbackInner(uid, amountToman, ref, type)); }
+async function debitWalletClawbackInner(uid, amountToman, ref, type) {
+  if (!Number.isInteger(amountToman) || amountToman <= 0 || !ref) return null;
+  const w = await getWallet(uid); if (w.error) return null;
+  if ((w.ledger ?? []).some((x) => x.type === type && x.ref === ref)) return w.balance;
+  w.balance -= amountToman; addLedger(w, type, -amountToman, ref);
+  try { await saveWallet(uid, w); } catch { return null; }
+  return w.balance;
+}
 // Generic idempotent credit (cashback / referral reward). Ref is required
 // so a retry can never credit twice; locked wallets still receive rewards.
 export async function creditWallet(uid, amountToman, ref, type = 'credit') { return withWalletLock(`wallet:${uid}`,()=>creditWalletInner(uid, amountToman, ref, type)); }
