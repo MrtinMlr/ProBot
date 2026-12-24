@@ -2,9 +2,9 @@ import { api, InputFile } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
   channelsView, supportView, helpView, settingsView, shopView,
-  addFundsView, purchasesView, topupsView, promoView, preorderView,
+  addFundsView, purchasesView, topupsView, promoView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
@@ -20,7 +20,7 @@ import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupW
 import { getUsdToman } from '../lib/rates.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting } from '../lib/waiting.js';
-import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, listGiftCards, setGiftWaiting, getGiftWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
+import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listGiftCards, listUserGiftCards, setGiftWaiting, getGiftWaiting, setGiftCreateWaiting, getGiftCreateWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
 
 export default async function (payload) {
   const chatId = payload?.chat?.id;
@@ -173,7 +173,6 @@ export default async function (payload) {
     purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
     promo: async () => promoView(lang, await listReferralCodes(user.id)),
-    preorder: () => preorderView(lang),
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
     profile: async () => { const [w, orders, jd, fs] = await Promise.all([getWallet(user.id), listOrders(user.id), joinDate(user.id), firstSeen(user)]);
@@ -198,7 +197,8 @@ export default async function (payload) {
     ticket: async () => ticketsView(await listUserTickets(user.id), lang),
     renewals: async () => renewalsView(await listOrders(user.id), lang),
     spin: async () => spinView(await spinStatus(user.id), lang),
-    gift: () => giftCardView(lang),
+    gift: async () => giftCardView(lang, await getBalance(user.id), await listUserGiftCards(user.id).catch(() => [])),
+    'gift:create': async () => giftCreateView(lang, await getBalance(user.id)),
     vip: async () => { const orders = await listOrders(user.id); const spent = orders.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman??0),0); return vipView(await vipStatus(user.id, spent), lang); },
     status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
   };
@@ -209,7 +209,7 @@ export default async function (payload) {
   const commands = {
     '/rates': 'rates', '/shop': 'shop', '/catalog': 'shop', '/credit': 'addfunds', '/addfunds': 'addfunds',
     '/purchases': 'purchases', '/topups': 'topups', '/promo': 'promo',
-    '/preorder': 'preorder', '/apikey': 'apikey', '/info': 'info',
+'/apikey': 'apikey', '/info': 'info',
     '/profile': 'profile', '/invite': 'invite', '/channels': 'channels',
     '/support': 'support', '/settings': 'settings', '/help': 'help',
     '/faq': 'faq', '/search': 'search', '/popular': 'popular', '/cart': 'cart',
@@ -477,6 +477,21 @@ export default async function (payload) {
     if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
     return runSearch(text);
   }
+  if (!command.startsWith('/') && !action && await getGiftCreateWaiting(user.id)) {
+    const amount = parseAmount(text);
+    if (!amount) return send({ text: lang==='fa' ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل ۱۰۰٬۰۰۰، یا با دکمه‌های پایین برگرد.' : '❌ Invalid amount. Send a number in Toman, minimum 100,000, or go back below.',
+      reply_markup: { inline_keyboard: [navRow(lang, 'gift:create')] } });
+    await clearAllWaiting(user.id);
+    const r = await createGiftCardFromWallet(user.id, amount);
+    if (!r.ok) return send({ text: r.code === 'INSUFFICIENT'
+      ? (lang==='fa' ? `❌ موجودی کیف پولت کافی نیست. موجودی: ${(r.balance ?? 0).toLocaleString('en-US')} تومان` : `❌ Insufficient wallet balance: ${(r.balance ?? 0).toLocaleString('en-US')} Toman`)
+      : (lang==='fa' ? '❌ ساخت کارت هدیه انجام نشد و چیزی از کیف پولت کم نشد. دوباره تلاش کن.' : '❌ Could not create the gift card; nothing was deducted. Try again.'),
+      reply_markup: { inline_keyboard: [navRow(lang, 'gift')] } });
+    return send({ text: lang==='fa'
+      ? `🎁 کارت هدیه ساخته شد!\n\nکد: ${r.code}\nمبلغ: ${r.amountToman.toLocaleString('en-US')} تومان\nموجودی کیف پول: ${r.balance.toLocaleString('en-US')} تومان\n\nاین کد رو به دوستت بده؛ فقط یک‌بار و تا ${new Date(r.expiresAt).toISOString().slice(0,10)} قابل استفاده‌ست. خودت نمی‌تونی استفاده‌ش کنی.`
+      : `🎁 Gift card created!\n\nCode: ${r.code}\nAmount: ${r.amountToman.toLocaleString('en-US')} Toman\nWallet balance: ${r.balance.toLocaleString('en-US')} Toman\n\nGive this code to your friend; single use, valid until ${new Date(r.expiresAt).toISOString().slice(0,10)}. You cannot redeem it yourself.`,
+      reply_markup: { inline_keyboard: [navRow(lang, 'gift')] } });
+  }
   if (!command.startsWith('/') && !action && await getGiftWaiting(user.id)) {
     await clearAllWaiting(user.id);
     const r = await redeemGiftCard(user.id, text);
@@ -484,7 +499,7 @@ export default async function (payload) {
       USED: lang==='fa'?'❌ این کارت هدیه قبلاً استفاده شده.':'❌ This gift card was already used.',
       ALREADY_YOURS: lang==='fa'?'ℹ️ این کارت هدیه قبلاً به کیف پول خودت اضافه شده.':'ℹ️ Already redeemed to your wallet.',
       EXPIRED: lang==='fa'?'❌ این کارت هدیه منقضی شده.':'❌ This gift card has expired.',
-      DISABLED: lang==='fa'?'🛠️ کارت هدیه موقتاً غیرفعاله.':'🛠️ Gift cards are temporarily disabled.' }[r.code]
+      DISABLED: lang==='fa'?'🛠️ کارت هدیه موقتاً غیرفعاله.':'🛠️ Gift cards are temporarily disabled.', SELF: lang==='fa'?'ℹ️ کارتی که خودت ساختی رو نمی‌تونی استفاده کنی؛ کد رو به دوستت بده.':'ℹ️ You cannot redeem a card you created yourself; give the code to your friend.' }[r.code]
       ?? (lang==='fa'?'❌ ثبت کارت هدیه انجام نشد. دوباره تلاش کن.':'❌ Could not redeem. Try again.'), reply_markup: mainMenu(lang) });
     return send({ text: lang==='fa' ? `🎁 ${r.amountToman.toLocaleString('en-US')} تومان به کیف پولت اضافه شد. موجودی: ${r.balance.toLocaleString('en-US')} تومان` : `🎁 ${r.amountToman.toLocaleString('en-US')} Toman added to your wallet. Balance: ${r.balance.toLocaleString('en-US')} Toman`, reply_markup: mainMenu(lang) });
   }

@@ -1,10 +1,11 @@
 import { fetch, kv } from 'sdk';
 
 // Live rates (نرخ): currency / gold / crypto / forex from free no-key APIs.
-// Responses are cached in the Serverless kv store for 5 minutes so taps
+// Responses are cached in the Serverless kv store for 90 seconds so taps
 // don't hammer the providers. Any failure lands on a graceful message.
 
-const CACHE_MS = 5 * 60 * 1000;
+export const RATE_CACHE_MS = 90 * 1000; // live USD: refresh every 1-2 minutes
+const CACHE_MS = RATE_CACHE_MS;
 // TGJU free-market (بازار آزاد) mirrors, no key. Values are rial strings.
 const TGJU_HOSTS = ['call2', 'call3', 'call1'];
 const TGJU_KEYS = { USD:'price_dollar_rl', EUR:'price_eur', GBP:'price_gbp', AED:'price_aed', TRY:'price_try' };
@@ -197,8 +198,10 @@ const LOADERS = {
 };
 
 export async function getUsdToman() {
-  try { const f=await freeMarket(false); if (f?.toman?.USD) return f.toman.USD; } catch { /* fallback */ }
-  try { const d=await cached('currency', LOADERS.currency, false); return d?.free?.toman?.USD ?? (d?.rates?.IRR ? d.rates.IRR/10 : null); } catch { return null; }
+  // Pricing rate: free-market only, fail closed. The official IRR rate
+  // (a few thousand Toman) must never price the shop.
+  try { const f=await freeMarket(false); if (f?.toman?.USD) return f.toman.USD; } catch { /* no rate */ }
+  return null;
 }
 export const RATE_CATEGORIES = ['currency', 'gold', 'crypto', 'forex'];
 

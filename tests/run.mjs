@@ -24,6 +24,11 @@ import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
 import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, discountedToman, finalPriceUsd, roundToman } from '../tgcloud/lib/shop.js';
+import { getLang, setLang } from '../tgcloud/lib/user.js';
+import { createGiftCardFromWallet, listUserGiftCards } from '../tgcloud/lib/features.js';
+import { recordInterest, registerKnownUser } from '../tgcloud/lib/extras.js';
+import { runAbandonedNudges, runPromoBroadcast } from '../tgcloud/lib/marketing.js';
+import { infoView } from '../tgcloud/lib/menu.js';
 import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep, listNotificationQueue } from '../tgcloud/lib/reliability.js';
 
 let passed = 0;
@@ -1141,14 +1146,14 @@ await test('admin discount code: 10% really reaches invoice, order and gateway a
   assert.equal(check.ok,true); assert.equal(check.percent,10);
   const p = shopProduct('google-ai-plus'); const rate=289500;
   const base = roundToman(finalPriceUsd(p)*rate);
-  assert.equal(base,1700000);
-  assert.equal(discountedToman(finalPriceUsd(p),rate,10),1530000,'exactly 10% below displayed base');
+  assert.equal(base,1734105,'exact toman, no 100k rounding (5.99 x 289500)');
+  assert.equal(discountedToman(finalPriceUsd(p),rate,10),1560694,'exactly 10% below exact base, floored to 1 toman');
   await setPromoApplied(1401,p.id,check.percent,'FIRST10');
   assert.equal(await effectiveDiscount(1401,p.id),10);
   const order = await createOrder({id:1401},p,rate,{paymentMethod:'card',discount:10,discountCode:'FIRST10'});
   assert.equal(order.priceUsd,5.39);
-  assert.equal(order.priceToman,1530000,'gateway amount (order.priceToman) is discounted');
-  assert.equal(order.priceToman*10,15300000,'CardGozar rials amount');
+  assert.equal(order.priceToman,1560694,'gateway amount (order.priceToman) is discounted exact');
+  assert.equal(order.priceToman*10,15606940,'CardGozar rials amount');
   // quota consumed only on payment, then exhausted for everyone
   assert.equal((await validateDiscountForUser('FIRST10',1402)).ok,true,'not consumed before payment');
   await updateOrder(1401,order.id,{status:'paid',paidAt:Date.now()});
@@ -1216,6 +1221,58 @@ await test('audit round: rebuildindex routing, partial rebuild, gift/spin locks,
   assert.equal(await setMaintenance(true), false);
   __test.failKvSet = false;
 });
+
+await test('martin list: default fa, exact live price, popular 10, catalog/profile cleanup', async () => {
+  assert.equal(await getLang({ id: 1601, language_code: 'en' }), 'fa', 'everyone starts in Persian');
+  await setLang(1601, 'en');
+  assert.equal(await getLang({ id: 1601, language_code: 'fa' }), 'en', 'saved English choice respected');
+  assert.equal(roundToman(1734105.4), 1734105, 'no 100k rounding');
+  assert.equal(popularProducts().length, 10, 'popular is exactly 10');
+  const cat = shopView('fa');
+  assert.equal(cat.caption, '', 'catalog: banner image + buttons, no text under banner');
+  assert.ok(cat.photo && cat.reply_markup.inline_keyboard.length > 2);
+  const prof = profileView({ id: 1601, first_name: 'M' }, 'fa', { balance: 0, spent: 0, orders: 0, paidCount: 0 });
+  const cbs = prof.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  for (const gone of ['vip', 'status', 'terms', 'preorder']) assert.ok(!cbs.includes(gone), gone + ' removed from profile');
+  assert.ok(cbs.includes('ledger'), 'ledger kept: real wallet history');
+  const infoCbs = infoView('fa').reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.ok(infoCbs.includes('terms'), 'terms kept inside Information');
+});
+await test('user gift cards from wallet: debit once, friend redeems, self cannot', async () => {
+  await creditWallet(1602, 500000, 'seed-1602');
+  const r = await createGiftCardFromWallet(1602, 200000);
+  assert.equal(r.ok, true); assert.match(r.code, /^GIFT-/);
+  assert.equal(await getBalance(1602), 300000, 'wallet debited exactly the card amount');
+  assert.equal((await redeemGiftCard(1602, r.code)).code, 'SELF', 'creator cannot redeem own card');
+  const friend = await redeemGiftCard(1603, r.code);
+  assert.equal(friend.ok, true); assert.equal(await getBalance(1603), 200000);
+  assert.equal((await redeemGiftCard(1604, r.code)).code, 'USED', 'single use');
+  assert.equal((await listUserGiftCards(1602))[0].status, 'redeemed');
+  const poor = await createGiftCardFromWallet(1602, 400000);
+  assert.equal(poor.code, 'INSUFFICIENT'); assert.equal(await getBalance(1602), 300000, 'no debit on failure');
+});
+await test('marketing: abandoned interest 10% after a day, promo broadcast every 3 days', async () => {
+  const now = Date.now();
+  await registerKnownUser({ id: 1605, username: 'buyer' });
+  await recordInterest(1605, 'chatgpt-plus', 'cart', now - 25 * 3600000);
+  const first = await runAbandonedNudges(now);
+  assert.equal(first.sent, 1, 'one abandoned nudge after a day');
+  const queue = await listNotificationQueue();
+  const msg = queue.find((x) => x.chatId === 1605);
+  assert.ok(msg && /WINBACK-/.test(msg.text) && msg.replyMarkup, 'personal 10% code + product button');
+  const code = msg.text.match(/WINBACK-[A-Z0-9]+/)[0];
+  assert.equal((await validateDiscountForUser(code, 1605)).percent, 10);
+  assert.equal((await validateDiscountForUser(code, 1606)).ok, false, 'owner-bound');
+  assert.equal((await runAbandonedNudges(now + 3600000)).sent, 0, 'no repeat nudge same cycle');
+  const boot = await runPromoBroadcast(now);
+  assert.equal(boot.sent, 0, 'first broadcast run only starts the clock');
+  const due = await runPromoBroadcast(now + 3 * 86400000);
+  assert.equal(due.sent, 1, 'promo broadcast after 3 days');
+  const promo = (await listNotificationQueue()).find((x) => x.chatId === 1605 && /PROMO-/.test(x.text));
+  assert.ok(promo, 'personal promo code in broadcast');
+  assert.equal((await validateDiscountForUser(promo.text.match(/PROMO-[A-Z0-9]+/)[0], 1605)).percent, 5);
+});
+
 console.log(`TESTS PASS (${passed})`);
 
 

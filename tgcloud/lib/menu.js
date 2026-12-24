@@ -23,7 +23,7 @@ export const STRINGS = {
     profileTitle: '👤 پروفایل', telegramId: 'شناسه تلگرام', username: 'نام کاربری',
     balance: 'موجودی', spent: 'خرج‌شده', orders: 'سفارش‌ها', zeroMoney: '۰ تومان', zero: '۰',
     pPurchases: '🧾 خریدها', pLanguage: '🌐 زبان', pTopups: '💳 شارژها',
-    pPromo: '🏷️ کد تخفیف', pPreorder: '📦 پیش‌سفارش', pInvite: '🎁 معرفی دوستان',
+    pPromo: '🏷️ کد تخفیف', pInvite: '🎁 معرفی دوستان',
     pApiKey: '🔑 کلید API',
     none: '—',
     addFundsTitle: '➕ افزایش اعتبار',
@@ -37,7 +37,6 @@ export const STRINGS = {
     orderConfirmNote: 'با تأیید، سفارش با وضعیت «در انتظار پرداخت» ثبت می‌شه و برای پرداخت به پشتیبانی راهنمایی می‌شی.',
     topupsTitle: '💳 شارژها', topupsEmpty: 'هنوز شارژی ثبت نشده.',
     promoTitle: '🏷️ کد تخفیف', promoBody: 'کد تخفیف هنوز فعال نشده.',
-    preorderTitle: '📦 پیش‌سفارش', preorderEmpty: 'هنوز پیش‌سفارشی ثبت نشده.',
     apiKeyTitle: '🔑 کلید API', apiKeyBody: 'برای حسابت هنوز کلید API صادر نشده.',
     infoTitle: 'ℹ️ اطلاعات',
     infoBody: 'پروبات؛ فروشگاه محصولات و اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی.\nاز کاتالوگ دسته‌ها رو ببین و از پروفایل خریدها و اعتبارت رو مدیریت کن.',
@@ -66,7 +65,7 @@ export const STRINGS = {
     profileTitle: '👤 Profile', telegramId: 'Telegram ID', username: 'Username',
     balance: 'Balance', spent: 'Spent', orders: 'Orders', zeroMoney: '$0.00', zero: '0',
     pPurchases: '🧾 Purchases', pLanguage: '🌐 Language', pTopups: '💳 Top-ups',
-    pPromo: '🏷️ Promo codes', pPreorder: '📦 Preorders', pInvite: '🎁 Referrals',
+    pPromo: '🏷️ Promo codes', pInvite: '🎁 Referrals',
     pApiKey: '🔑 API key',
     none: '—',
     addFundsTitle: '➕ Add funds',
@@ -80,7 +79,6 @@ export const STRINGS = {
     orderConfirmNote: 'Confirming creates the order as pending payment and points you to support for payment.',
     topupsTitle: '💳 Top-ups', topupsEmpty: 'No top-ups yet.',
     promoTitle: '🏷️ Promo codes', promoBody: 'Promo codes are not enabled yet.',
-    preorderTitle: '📦 Preorders', preorderEmpty: 'No preorders yet.',
     apiKeyTitle: '🔑 API key', apiKeyBody: 'No API key has been issued for your account yet.',
     infoTitle: 'ℹ️ Information',
     infoBody: 'ProBot: digital products, subscriptions and AI tools.\nBrowse the catalog and manage your purchases and balance from your profile.',
@@ -160,9 +158,11 @@ export function profileView(user, lang = 'fa', stats = {}) {
       inline_keyboard: [
         [cb(s.addFunds, 'addfunds'), cb(s.pPurchases, 'purchases')],
         [cb(s.pLanguage, 'settings'), cb(s.pTopups, 'topups')],
-        [cb(s.pPromo, 'promo'), cb(s.pPreorder, 'preorder')],
-        [cb(s.pInvite, 'invite'), cb(s.pApiKey, 'apikey')],
-        [cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger'), cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart')],[cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites:profile'),cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket')],[cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals'),cb(lang==='fa'?'📜 قوانین':'📜 Terms','terms')],[cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'),cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],[cb(lang==='fa'?'💎 VIP':'💎 VIP','vip'),cb(lang==='fa'?'🟢 وضعیت سیستم':'🟢 System status','status')],
+        [cb(s.pPromo, 'promo'), cb(s.pInvite, 'invite')],
+        [cb(s.pApiKey, 'apikey'), cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger')],
+        [cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites:profile')],
+        [cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket'), cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals')],
+        [cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'), cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],
         [cb(s.info, 'info', 'primary')],
         [cb(s.menuBtn, 'menu', 'success')],
       ],
@@ -290,7 +290,6 @@ export function promoView(lang = 'fa', codes = []) {
   lines.push(fa ? 'موقع خرید، توی پیش‌فاکتور «ثبت کد تخفیف» رو بزن و کد رو وارد کن.' : 'At checkout, tap Enter discount code on the invoice and send the code.');
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: [navRow(lang, 'profile')] } };
 }
-export const preorderView = (lang = 'fa') => simpleView(t(lang).preorderTitle, t(lang).preorderEmpty, lang);
 export const apiKeyView = (lang = 'fa') => simpleView(t(lang).apiKeyTitle, t(lang).apiKeyBody, lang);
 
 export function infoView(lang = 'fa') {
@@ -442,7 +441,7 @@ export function shopView(lang = 'fa', recentProducts = []) {
     rows.push([cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')]);
   rows.push([cb(fa?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(fa?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
   rows.push([cb(s.menuBtn, 'menu', 'success')]);
-  return { photo: CATALOG_BANNER_URL, caption: [s.shopTitle, '', s.shopBody].join('\n').slice(0,1024), reply_markup: { inline_keyboard: rows } };
+  return { photo: CATALOG_BANNER_URL, caption: '', reply_markup: { inline_keyboard: rows } };
 }
 
 export function shopGroupView(group, lang = 'fa') {
@@ -862,11 +861,39 @@ export function spinView(status = {}, lang = 'fa') {
     navRow(lang, 'profile'),
   ] } };
 }
-export function giftCardView(lang = 'fa') {
+export function giftCardView(lang = 'fa', balance = null, mine = []) {
   const fa = lang === 'fa';
-  return { text: [fa ? '🎁 کارت هدیه پروبات' : '🎁 ProBot gift card', '',
-    fa ? 'اگه کد کارت هدیه داری، روی دکمه زیر بزن و کد رو بفرست؛ مبلغش به کیف پولت اضافه می‌شه. هر کد فقط یک‌بار قابل استفاده‌ست.' : 'If you have a gift card code, tap below and send it; the amount is added to your wallet. Each code works once.'].join('\n'),
-    reply_markup: { inline_keyboard: [[cb(fa ? '🎁 وارد کردن کد' : '🎁 Enter code', 'gift:redeem', 'success')], navRow(lang, 'profile')] } };
+  const lines = [fa ? '🎁 کارت هدیه پروبات' : '🎁 ProBot gift card', '',
+    fa ? 'اگه کد کارت هدیه داری واردش کن تا مبلغش به کیف پولت اضافه بشه. یا از موجودی کیف پولت برای دوستت کارت هدیه بساز و کدش رو بهش بده؛ هر کد فقط یک‌بار قابل استفاده‌ست.' : 'Enter a gift code to add it to your wallet, or create a gift card from your wallet balance for a friend. Each code works once.'];
+  if (balance !== null) lines.push('', `👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${balText(balance, lang)}`);
+  if (mine.length) {
+    lines.push('', fa ? 'کارت‌هایی که ساختی:' : 'Cards you created:');
+    for (const c of mine.slice(0, 10))
+      lines.push(`🎁 ${money(c.amountToman, 0)} ${fa ? 'تومان' : 'Toman'} · ${c.status === 'redeemed' ? (fa ? 'استفاده شده' : 'Redeemed') : c.status === 'active' ? (fa ? 'فعال' : 'Active') : c.status}`);
+  }
+  return { text: lines.join('\n'),
+    reply_markup: { inline_keyboard: [
+      [cb(fa ? '🎁 وارد کردن کد' : '🎁 Enter code', 'gift:redeem', 'success')],
+      [cb(fa ? '💝 ساخت کارت هدیه از کیف پول' : '💝 Create gift card from wallet', 'gift:create', 'primary')],
+      navRow(lang, 'profile')] } };
+}
+export function giftCreateView(lang = 'fa', balance = null) {
+  const fa = lang === 'fa';
+  const presets = [200000, 500000, 1000000, 2000000];
+  const rows = [];
+  for (let i = 0; i < presets.length; i += 2)
+    rows.push(presets.slice(i, i + 2).map((a) => cb(`🎁 ${money(a, 0)} ${fa ? 'تومان' : 'Toman'}`, `gift:create:${a}`, 'success')));
+  rows.push([cb(fa ? '✏️ مبلغ دلخواه' : '✏️ Custom amount', 'gift:create:custom', 'primary')]);
+  rows.push(navRow(lang, 'gift'));
+  return { text: [fa ? '💝 ساخت کارت هدیه' : '💝 Create gift card', '',
+    `👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${balText(balance, lang)}`, '',
+    fa ? 'مبلغ کارت از کیف پولت کم می‌شه و یه کد بهت می‌دیم که بدی به دوستت. حداقل ۱۰۰٬۰۰۰ تومان. کارت ساخته‌شده رو خودت نمی‌تونی استفاده کنی.' : 'The amount is deducted from your wallet and you get a code to give your friend. Minimum 100,000 Toman. You cannot redeem your own card.'].join('\n'),
+    reply_markup: { inline_keyboard: rows } };
+}
+export function giftCreatePromptView(lang = 'fa') {
+  const fa = lang === 'fa';
+  return { text: fa ? '✏️ مبلغ کارت هدیه رو به تومان بفرست (حداقل ۱۰۰٬۰۰۰):' : '✏️ Send the gift card amount in Toman (minimum 100,000):',
+    reply_markup: { inline_keyboard: [navRow(lang, 'gift:create')] } };
 }
 export function giftPromptView(lang = 'fa') {
   const fa = lang === 'fa';

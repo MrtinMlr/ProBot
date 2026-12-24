@@ -2,9 +2,9 @@ import { api } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, profileView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
-  addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView, preorderView,
+  addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, vipView, systemStatusView, invoiceTextView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
@@ -12,7 +12,7 @@ import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
-import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
+import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
@@ -174,7 +174,6 @@ export default async function (payload) {
     purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
     promo: async () => promoView(lang, await listReferralCodes(user.id)),
-    preorder: () => preorderView(lang),
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
     profile: async () => profileView(user, lang, await profileStats(user)),
@@ -197,8 +196,10 @@ export default async function (payload) {
     'ticket:new': async () => { await setTicketWaiting(user.id); return ticketPromptView(lang); },
     renewals: async () => renewalsView(await listOrders(user.id), lang),
     spin: async () => spinView(await spinStatus(user.id), lang),
-    gift: () => giftCardView(lang),
+    gift: async () => giftCardView(lang, await getBalance(user.id), await listUserGiftCards(user.id).catch(() => [])),
     'gift:redeem': async () => { await setGiftWaiting(user.id); return giftPromptView(lang); },
+    'gift:create': async () => giftCreateView(lang, await getBalance(user.id)),
+    'gift:create:custom': async () => { await setGiftCreateWaiting(user.id); return giftCreatePromptView(lang); },
     vip: async () => { const orders = await listOrders(user.id); const spent = orders.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman??0),0); return vipView(await vipStatus(user.id, spent), lang); },
     status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
     noop: () => ({ text: '…', reply_markup: mainMenu(lang) }),
@@ -226,6 +227,21 @@ export default async function (payload) {
     return;
   }
   let view=null;
+  const giftCreateM = /^gift:create:(\d+)$/.exec(data);
+  if (giftCreateM) {
+    const r = await createGiftCardFromWallet(user.id, Number(giftCreateM[1]));
+    view = r.ok
+      ? { text: lang==='fa'
+          ? `🎁 کارت هدیه ساخته شد!\n\nکد: ${r.code}\nمبلغ: ${r.amountToman.toLocaleString('en-US')} تومان\nموجودی کیف پول: ${r.balance.toLocaleString('en-US')} تومان\n\nاین کد رو به دوستت بده؛ فقط یک‌بار و تا ${new Date(r.expiresAt).toISOString().slice(0,10)} قابل استفاده‌ست. خودت نمی‌تونی استفاده‌ش کنی.`
+          : `🎁 Gift card created!\n\nCode: ${r.code}\nAmount: ${r.amountToman.toLocaleString('en-US')} Toman\nWallet balance: ${r.balance.toLocaleString('en-US')} Toman\n\nGive this code to your friend; single use, valid until ${new Date(r.expiresAt).toISOString().slice(0,10)}. You cannot redeem it yourself.`,
+          reply_markup: { inline_keyboard: [navRow(lang, 'gift')] } }
+      : { text: r.code === 'INSUFFICIENT'
+          ? (lang==='fa' ? `❌ موجودی کیف پولت کافی نیست. موجودی: ${(r.balance ?? 0).toLocaleString('en-US')} تومان` : `❌ Insufficient wallet balance: ${(r.balance ?? 0).toLocaleString('en-US')} Toman`)
+          : (lang==='fa' ? '❌ ساخت کارت هدیه انجام نشد و چیزی از کیف پولت کم نشد. دوباره تلاش کن.' : '❌ Could not create the gift card; nothing was deducted. Try again.'),
+          reply_markup: { inline_keyboard: [navRow(lang, 'gift:create')] } };
+    try{await editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{}
+    return;
+  }
   if (data === 'spin:go') {
     const r = await spinWheel(user.id);
     view = r.ok

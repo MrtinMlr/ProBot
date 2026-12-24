@@ -11,7 +11,7 @@ import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, 
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
 import { listJournal, listNotificationQueue, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
-import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
+import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listUserGiftCards, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
 // admin actions are re-checked server-side against ADMIN_CHAT_ID.
@@ -50,7 +50,7 @@ async function profile(user) {
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets: await listUserTickets(user.id).catch(()=>[]),
     joinedAt: joined, referrals: refs, referralStats: refStats, referralList: await listReferrals(user.id).catch(() => []), referralEvents: await listReferralEvents(user.id).catch(() => []), referralCodes: await listReferralCodes(user.id).catch(() => []),
     loyalty: loyaltyFor(spent), support: SUPPORT_USERNAME,
-    vip: await vipStatus(user.id, spent).catch(() => null), spin: await spinStatus(user.id).catch(() => null),
+    vip: await vipStatus(user.id, spent).catch(() => null), spin: await spinStatus(user.id).catch(() => null), myGiftCards: await listUserGiftCards(user.id).catch(() => []),
   };
 }
 
@@ -83,7 +83,7 @@ export default async function (input, ctx) {
   registerKnownUser(user);
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','spin:go','cardgozar:check','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','catalog','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
@@ -324,6 +324,9 @@ export default async function (input, ctx) {
       if (!r) throw new EndpointError('امتیاز معتبر نیست (۱ تا ۵).');
       return { ok: true, rating: r };
     }
+    case 'rate':
+      // Lightweight live-USD poll for the Mini App (every ~90s).
+      return { ok: true, usdToman: rate };
     case 'status':
       return { ok: true, systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }) };
     case 'spin:go': {
@@ -335,9 +338,19 @@ export default async function (input, ctx) {
       const r = await redeemGiftCard(user.id, String(input.code ?? ''));
       if (!r.ok) throw new EndpointError({ INVALID: 'این کد کارت هدیه معتبر نیست.', USED: 'این کارت هدیه قبلاً استفاده شده.',
         ALREADY_YOURS: 'این کارت هدیه قبلاً به کیف پول خودت اضافه شده.', EXPIRED: 'این کارت هدیه منقضی شده.',
-        DISABLED: 'کارت هدیه موقتاً غیرفعاله.' }[r.code] ?? 'ثبت کارت هدیه انجام نشد. دوباره تلاش کن.', { code: r.code });
+        DISABLED: 'کارت هدیه موقتاً غیرفعاله.', SELF: 'کارتی که خودت ساختی رو نمی‌تونی استفاده کنی؛ کد رو به دوستت بده.' }[r.code] ?? 'ثبت کارت هدیه انجام نشد. دوباره تلاش کن.', { code: r.code });
       return { ok: true, amountToman: r.amountToman, balance: r.balance, profile: await profile(user) };
     }
+    case 'gift:create': {
+      const r = await createGiftCardFromWallet(user.id, Number(input.amountToman));
+      if (!r.ok) throw new EndpointError({ INVALID_AMOUNT: 'مبلغ کارت هدیه باید بین ۱۰۰٬۰۰۰ تا ۱۰۰٬۰۰۰٬۰۰۰ تومان باشه.',
+        INSUFFICIENT: 'موجودی کیف پولت برای این کارت کافی نیست.', DISABLED: 'کارت هدیه موقتاً غیرفعاله.',
+        BLACKLISTED: 'حسابت محدود شده؛ با پشتیبانی در تماس باش.' }[r.code] ?? 'ساخت کارت هدیه انجام نشد و چیزی از کیف پولت کم نشد. دوباره تلاش کن.', { code: r.code });
+      return { ok: true, code: r.code, amountToman: r.amountToman, balance: r.balance, expiresAt: r.expiresAt,
+        myGiftCards: await listUserGiftCards(user.id), profile: await profile(user) };
+    }
+    case 'gift:mine':
+      return { ok: true, myGiftCards: await listUserGiftCards(user.id) };
     case 'invoice:get': {
       const order = await getOrder(user.id, String(input.orderId ?? ''));
       if (!order) throw new EndpointError('سفارش پیدا نشد.');

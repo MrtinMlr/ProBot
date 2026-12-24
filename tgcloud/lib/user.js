@@ -1,13 +1,14 @@
 import { api, kv } from 'sdk';
 
-// Per-user language, persisted in the Serverless kv store. Falls back to
-// the user's Telegram language, then Persian, if kv is unavailable.
+// Per-user language, persisted in the Serverless kv store. Default is
+// always Persian (Martin, 2026-12-24) whatever the Telegram language is;
+// English stays available from Settings and is then persisted.
 export async function getLang(user) {
   try {
     const saved = await kv.get(`lang:${user?.id}`);
     if (saved === 'fa' || saved === 'en') return saved;
   } catch { /* kv unavailable (local stub) */ }
-  return (user?.language_code ?? '').startsWith('en') ? 'en' : 'fa';
+  return 'fa';
 }
 
 export async function setLang(userId, lang) {

@@ -1,5 +1,5 @@
 import { clearSearchWaiting, clearWatchWaiting, clearStarsWaiting } from './extras.js';
-import { clearTicketWaiting, clearGiftWaiting } from './features.js';
+import { clearTicketWaiting, clearGiftWaiting, clearGiftCreateWaiting } from './features.js';
 import { clearPromoWaiting } from './orders.js';
 import { clearTopupWaiting } from './wallet.js';
 
@@ -17,6 +17,7 @@ export async function clearAllWaiting(uid) {
     clearStarsWaiting(uid),
     clearTicketWaiting(uid),
     clearGiftWaiting(uid),
+    clearGiftCreateWaiting(uid),
     clearPromoWaiting(uid),
     clearTopupWaiting(uid),
   ]);

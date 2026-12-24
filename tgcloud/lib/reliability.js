@@ -50,14 +50,14 @@ async function journalInner(entry){
  return{ok:true,...rec};
 }
 export const listJournal=(limit=50)=>getArr('admin:journal').then(l=>l.slice(0,limit));
-export async function enqueueNotification(chatId,text,dedupeKey=null){
- const locked=await withLock('notify-queue',()=>enqueueInner(chatId,text,dedupeKey),{retries:20});
+export async function enqueueNotification(chatId,text,dedupeKey=null,replyMarkup=null){
+ const locked=await withLock('notify-queue',()=>enqueueInner(chatId,text,dedupeKey,replyMarkup),{retries:20});
  return locked.ok?locked.value:{ok:false,code:'QUEUE_ERROR'};
 }
-async function enqueueInner(chatId,text,dedupeKey){
+async function enqueueInner(chatId,text,dedupeKey,replyMarkup=null){
  const list=await getArr('admin:notify-queue');
  if(dedupeKey&&list.some(x=>x.dedupeKey===dedupeKey&&x.status!=='failed'))return{ok:true,duplicate:true};
- const item={id:randomId('NQ'),chatId,text:String(text).slice(0,3500),dedupeKey,status:'pending',attempts:0,createdAt:Date.now(),nextAt:Date.now()};
+ const item={id:randomId('NQ'),chatId,text:String(text).slice(0,3500),dedupeKey,...(replyMarkup?{replyMarkup}:{}),status:'pending',attempts:0,createdAt:Date.now(),nextAt:Date.now()};
  if(list.filter(x=>x.status==='pending'||x.status==='processing').length>=1000)return{ok:false,code:'QUEUE_FULL'};
  list.unshift(item);const kept=list.filter((x,i)=>i<1000||x.status==='pending'||x.status==='processing');
  return await set('admin:notify-queue',kept)?{ok:true,item}:{ok:false,code:'QUEUE_ERROR'};
@@ -80,7 +80,7 @@ export async function processNotificationQueue(api,limit=20){
  // and append to the fresh list; phase 3 merges by id, so a message added
  // mid-processing is never overwritten by this processor's stale copy.
  const results=new Map();
- for(const x of due){try{await api.sendMessage({chat_id:x.chatId,text:x.text});
+ for(const x of due){try{await api.sendMessage({chat_id:x.chatId,text:x.text,...(x.replyMarkup?{reply_markup:x.replyMarkup}:{})});
    results.set(x.id,{status:'sent',sentAt:Date.now(),owner:null});}
   catch(e){const failed=x.attempts>=5;
    results.set(x.id,{status:failed?'failed':'pending',owner:null,lastError:String(e?.message??e).slice(0,200),

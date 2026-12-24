@@ -22,6 +22,7 @@ export async function addToCart(uid, productId) {
   if (cart.length >= 10) return { ok: false, cart, full: true };
   const next = [...cart, productId];
   if (!await setVal(cartKey(uid), next)) return { ok: false, error: true, cart, full: false };
+  await recordInterest(uid, productId, 'cart');
   return { ok: true, cart: next, full: false };
 }
 export async function removeFromCart(uid, index) {
@@ -134,6 +135,7 @@ export async function toggleFavorite(uid, productId) {
   const on = !list.includes(productId);
   list = on ? [...list, productId].slice(-50) : list.filter((x) => x !== productId);
   const ok = await setVal(favKey(uid), list);
+  if (ok && on) await recordInterest(uid, productId, 'favorite');
   return { ok, favorites: list, favorite: on };
 }
 
@@ -146,6 +148,7 @@ export async function recordRecentView(uid, productId) {
   if (read.error) return [];
   const next = [productId, ...read.items.filter((x) => x !== productId)].slice(0, 3);
   await setVal(recentKey(uid), next);
+  await recordInterest(uid, productId, 'view');
   return next;
 }
 
@@ -153,3 +156,35 @@ const starsWaitKey=(uid)=>`stars-wait:${uid}`;
 export const setStarsWaiting=(uid)=>setVal(starsWaitKey(uid),1);
 export async function getStarsWaiting(uid){try{return await kv.get(starsWaitKey(uid));}catch{return null;}}
 export const clearStarsWaiting=(uid)=>setVal(starsWaitKey(uid),null);
+
+// ---- Product interest (abandoned view/cart/favorite -> discount nudge) ----
+// interest:<uid> = { [productId]: { firstAt, lastAt, sources:[], notifiedAt } }
+// A fresh interaction after a nudge starts a new cycle (notifiedAt reset),
+// so the user can be nudged again only after another full day of silence.
+const interestKey = (uid) => `interest:${uid}`;
+export async function getInterests(uid) {
+  try { const v = await kv.get(interestKey(uid)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
+  catch { return {}; }
+}
+export async function recordInterest(uid, productId, source = 'view', now = Date.now()) {
+  if (!uid || !productId) return null;
+  const all = await getInterests(uid);
+  const cur = all[productId];
+  const freshCycle = !cur || (cur.notifiedAt && now > cur.notifiedAt);
+  all[productId] = {
+    firstAt: freshCycle ? now : cur.firstAt,
+    lastAt: now,
+    sources: [...new Set([...(freshCycle ? [] : cur.sources ?? []), source])],
+    notifiedAt: freshCycle ? null : cur.notifiedAt ?? null,
+  };
+  // Keep the map bounded: newest 30 products.
+  const kept = Object.fromEntries(Object.entries(all).sort((a, b) => b[1].lastAt - a[1].lastAt).slice(0, 30));
+  await setVal(interestKey(uid), kept);
+  return kept[productId];
+}
+export async function markInterestNotified(uid, productId, now = Date.now()) {
+  const all = await getInterests(uid);
+  if (!all[productId]) return false;
+  all[productId] = { ...all[productId], notifiedAt: now };
+  return setVal(interestKey(uid), all);
+}

@@ -4,5 +4,8 @@
     "source": "dist",
     "spa": true,
     "headers": [{ "path": "/*", "set": { "Referrer-Policy": "no-referrer" } }]
+  },
+  "schedules": {
+    "marketing-daily": { "task": "marketing", "cron": "30 6 * * *" }
   }
 }

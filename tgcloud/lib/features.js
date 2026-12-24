@@ -1,6 +1,6 @@
 import { kv } from 'sdk';
 import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN_ACCOUNT_AGE_MS, REFERRAL_DAILY_REWARD_CAP, GIFT_CARD_MIN_TOMAN, GIFT_CARD_MAX_TOMAN, SPIN_PRIZES, VIP_DISCOUNT_PERCENT } from './config.js';
-import { creditWallet, randomId, tehranDayStart } from './wallet.js';
+import { creditWallet, debitWallet, refundWallet, getBalance, randomId, tehranDayStart } from './wallet.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
 import { withLock } from './reliability.js';
@@ -302,6 +302,7 @@ async function redeemGiftCardInner(uid, codeInput) {
   if (card.status === 'redeemed') return { ok: false, code: card.redeemedBy === uid ? 'ALREADY_YOURS' : 'USED' };
   if (card.status !== 'active') return { ok: false, code: 'DISABLED' };
   if (card.expiresAt && Date.now() > card.expiresAt) return { ok: false, code: 'EXPIRED' };
+  if (card.source === 'user_wallet' && card.createdBy === uid) return { ok: false, code: 'SELF' };
   if (await isBlacklisted(uid)) return { ok: false, code: 'BLACKLISTED' };
   // Claim first, then credit (idempotent by ref). If credit fails, release
   // the claim so the legitimate holder can retry; never report fake success.
@@ -316,6 +317,58 @@ async function redeemGiftCardInner(uid, codeInput) {
   return { ok: true, amountToman: card.amountToman, balance };
 }
 export const listGiftCards = () => getArr('admin:gift-cards');
+
+// User-funded gift cards: a user turns wallet balance into a gift code
+// for a friend (Martin, 2026-12-24). Money safety order: create the card
+// record as 'pending_funding' (not redeemable), debit the wallet
+// idempotently by card ref, then activate. Any failure after the debit
+// refunds idempotently; a crash mid-way leaves a non-redeemable card and
+// a ledger ref admin can trace, never free money.
+export async function createGiftCardFromWallet(uid, amountToman, { expiresDays = 90 } = {}) {
+  const amount = Number(amountToman);
+  if (!uid || !Number.isInteger(amount) || amount < GIFT_CARD_MIN_TOMAN || amount > GIFT_CARD_MAX_TOMAN)
+    return { ok: false, code: 'INVALID_AMOUNT' };
+  if (!await featureOn('giftCards')) return { ok: false, code: 'DISABLED' };
+  if (await isBlacklisted(uid)) return { ok: false, code: 'BLACKLISTED' };
+  const balance = await getBalance(uid);
+  if (balance == null) return { ok: false, code: 'WALLET_ERROR' };
+  if (balance < amount) return { ok: false, code: 'INSUFFICIENT', balance };
+  const raw = randomId('GIFT').replace(/[^A-Z0-9]/gi, '').slice(-12).toUpperCase();
+  const code = `GIFT-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+  const hash = giftHash(code);
+  const card = { amountToman: amount, note: '', createdBy: uid, source: 'user_wallet',
+    createdAt: Date.now(), expiresAt: Date.now() + Math.max(1, Number(expiresDays) || 90) * 86400000,
+    status: 'pending_funding', redeemedBy: null, redeemedAt: null };
+  if (!await set(`gift:${hash}`, card)) return { ok: false, code: 'ERROR' };
+  const after = await debitWallet(uid, amount, `gift-create:${hash}`);
+  if (after == null) { await set(`gift:${hash}`, { ...card, status: 'cancelled' });
+    return { ok: false, code: 'INSUFFICIENT', balance: await getBalance(uid) }; }
+  const active = { ...card, status: 'active' };
+  if (!await set(`gift:${hash}`, active)) {
+    await refundWallet(uid, amount, `gift-create-refund:${hash}`);
+    return { ok: false, code: 'ERROR', balance: await getBalance(uid) };
+  }
+  const mine = await getArr(`gift-created:${uid}`);
+  mine.unshift({ id: hash, amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt });
+  await set(`gift-created:${uid}`, mine.slice(0, 100));
+  const index = await getArr('admin:gift-cards');
+  index.unshift({ id: hash, amountToman: amount, status: 'active', createdAt: card.createdAt, expiresAt: card.expiresAt, note: `user:${uid}` });
+  await set('admin:gift-cards', index.slice(0, 500));
+  await auditLog('gift.create.user', uid, { amountToman: amount }).catch(() => {});
+  return { ok: true, code, amountToman: amount, balance: after, expiresAt: card.expiresAt };
+}
+export async function listUserGiftCards(uid) {
+  const mine = await getArr(`gift-created:${uid}`);
+  const out = [];
+  for (const x of mine.slice(0, 20)) {
+    const live = await get(`gift:${x.id}`, null);
+    out.push({ ...x, status: live?.status ?? x.status, redeemedAt: live?.redeemedAt ?? null });
+  }
+  return out;
+}
+export const setGiftCreateWaiting = (uid) => set(`gift-create-wait:${uid}`, 1);
+export const getGiftCreateWaiting = (uid) => get(`gift-create-wait:${uid}`);
+export const clearGiftCreateWaiting = (uid) => set(`gift-create-wait:${uid}`, null);
 
 // ---- Daily spin wheel (discount, one per Tehran day) ----
 export const tehranDayKey = (now = Date.now()) =>

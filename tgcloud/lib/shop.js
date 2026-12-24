@@ -79,18 +79,15 @@ export const groupProducts = (groupId) => {
 // 20% service margin on top of the official USD list price (Martin, 2026-12-23).
 export const SERVICE_MARGIN = 0.20;
 export const finalPriceUsd = (product) => Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
-// Toman prices always rounded to nearest 100,000 (e.g. 4,500,000).
-export const roundToman = (v) => v==null?null:Math.round(v/100000)*100000;
-// Discounted toman must be at least `discount`% below the DISPLAYED
-// (100k-rounded) base price, otherwise rounding silently eats the
-// discount (1,700,000 -10% must reach the gateway as 1,530,000, not
-// 1,600,000). Floor to 10,000 so the customer never pays more.
+// Toman prices are EXACT (Martin, 2026-12-24): USD x live free-market
+// rate, rounded only to the nearest single Toman. No 100k rounding.
+export const roundToman = (v) => v==null?null:Math.round(v);
 export const discountedToman = (baseUsd, rate, discount=0) => {
   if(!rate) return null;
   const base = roundToman(baseUsd*rate);
   const d = Math.min(90, Math.max(0, Number(discount)||0));
   if(!d) return base;
-  return Math.floor(base*(1-d/100)/10000)*10000;
+  return Math.floor(base*(1-d/100));
 };
 // Discount codes. Structure per code (all fields optional except percent):
 // { CODE: { percent, expiresAt: '2027-01-01' | epochMs, maxUses, perUserLimit, minUsd } }
@@ -119,14 +116,14 @@ export const normalizeDiscountCode = (code) => String(code ?? '').trim().toUpper
 const personalKey = (code) => `personal-discount:${normalizeDiscountCode(code)}`;
 export async function personalDiscountEntry(code) {
   const c = normalizeDiscountCode(code);
-  if (!c.startsWith('REF-')) return null;
+  if (!/^(REF|WINBACK|PROMO)-/.test(c)) return null;
   try { const v = await kv.get(personalKey(c)); return v && typeof v === 'object' ? { ...v, code: c } : null; }
   catch { return null; }
 }
 export async function createPersonalDiscountCode({ code, percent, ownerId, expiresAt = null, source = null }) {
   const c = normalizeDiscountCode(code);
   const pct = Math.min(20, Math.max(1, Math.round(Number(percent) || 0)));
-  if (!c.startsWith('REF-') || !ownerId) return null;
+  if (!/^(REF|WINBACK|PROMO)-/.test(c) || !ownerId) return null;
   const existing = await personalDiscountEntry(c);
   if (existing) return existing.ownerId === ownerId ? existing : null;
   const entry = { code: c, percent: pct, ownerId, source, status: 'active',
@@ -135,7 +132,7 @@ export async function createPersonalDiscountCode({ code, percent, ownerId, expir
   return entry;
 }
 const adminDiscountKey=(code)=>`admin-discount:${normalizeDiscountCode(code)}`;
-export async function adminDiscountEntry(code){const c=normalizeDiscountCode(code);if(!c||c.startsWith('REF-'))return null;try{const v=await kv.get(adminDiscountKey(c));return v&&typeof v==='object'?{...v,code:c}:null}catch{return null}}
+export async function adminDiscountEntry(code){const c=normalizeDiscountCode(code);if(!c||/^(REF|WINBACK|PROMO)-/.test(c))return null;try{const v=await kv.get(adminDiscountKey(c));return v&&typeof v==='object'?{...v,code:c}:null}catch{return null}}
 export async function createAdminDiscountCode({code,percent,days=30,maxUses=0,perUserLimit=1,by=null}={}){
  const c=normalizeDiscountCode(code);const pct=Math.round(Number(percent)||0);
  if(!/^[A-Z0-9][A-Z0-9-]{2,39}$/.test(c)||pct<1||pct>90)return null;
@@ -495,7 +492,7 @@ export function searchProducts(query, limit = 20) {
     return tokens.every((tok) => hay.includes(tok));
   }).slice(0, limit);
 }
-export const POPULAR_PRODUCT_IDS = ['chatgpt-plus','claude-pro','tg-premium-12m','google-ai-pro','spotify-individual','netflix-standard','youtube-individual','midjourney-basic','canva-pro','perplexity-pro','cursor-plus','discord-nitro','grok-plus','capcut-pro'];
+export const POPULAR_PRODUCT_IDS = ['chatgpt-plus','claude-pro','tg-premium-12m','google-ai-pro','spotify-individual','netflix-standard','youtube-individual','midjourney-basic','canva-pro','perplexity-pro']; // exactly 10 (Martin, 2026-12-24)
 export const popularProducts = () => POPULAR_PRODUCT_IDS.map((id) => shopProduct(id)).filter(Boolean);
 
 // Availability is explicit per product. Anything not marked available is

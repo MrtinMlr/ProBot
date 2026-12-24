@@ -32,10 +32,10 @@
   --ease:cubic-bezier(.32,.72,0,1);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{scroll-behavior:smooth}
+html{scroll-behavior:smooth;overflow-x:hidden}
 body{margin:0;font-family:"Vazirmatn","Inter",system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;
   background:var(--bg);color:var(--text);padding-bottom:108px;line-height:1.7;
-  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden;max-width:100vw}
 body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   background:
     radial-gradient(560px 340px at 88% -8%,color-mix(in srgb,var(--btn) 26%,transparent),transparent 65%),
@@ -124,11 +124,11 @@ select{appearance:none;-webkit-appearance:none;padding-inline-end:34px;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
 .chip-svg{width:16px;height:16px}
 .chip.on .chip-ic{background:rgba(255,255,255,.22)}
-.filters{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 0 2px}
+.filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0 2px}
 .filters select{padding:10.5px 12px;padding-inline-end:30px;font-size:12.5px;border-radius:14px}
 
 /* cards & products */
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
 @media(max-width:339px){.grid{grid-template-columns:1fr}}
 .card{position:relative;background:linear-gradient(165deg,color-mix(in srgb,var(--surface) 96%,var(--text) 2%),var(--card2));
   border:1px solid var(--line);border-radius:var(--r);padding:17px;box-shadow:var(--shadow-sm)}
@@ -287,6 +287,23 @@ h3.sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
 .chart{display:flex;align-items:flex-end;gap:6px;height:110px;padding-top:10px}.chart .bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:10px;color:var(--muted)}.chart .bar i{display:block;width:100%;border-radius:8px 8px 3px 3px;background:linear-gradient(180deg,#38bdf8,#6366f1);min-height:3px}.badgechip{display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(245,158,11,.16);font-size:11px;font-weight:800}
+
+/* overflow hardening: nothing may spill past the phone width */
+img,svg,pre,textarea,input,select{max-width:100%}
+main,.card,.pcard,.hero,.sheet{min-width:0}
+.row>*{min-width:0}
+.row input,.row textarea,.row select{flex:1 1 0}
+.kv{gap:10px}
+.kv>*{min-width:0;overflow-wrap:anywhere}
+.kv b{text-align:end}
+.muted,p,pre{overflow-wrap:anywhere}
+.price{overflow-wrap:anywhere}
+.brand>*{min-width:0}
+.ratepill{flex:none}
+nav button{min-width:0}
+nav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.statgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.chips{max-width:100%}
 </style>
 </head>
 <body>
@@ -505,14 +522,12 @@ function viewHome(){
   <div class="row"><button class="ghost" onclick="go('shop')">${icon('bag')} فروشگاه</button>
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button>
   <button class="ghost" onclick="go('profile')">${icon('wallet')} افزایش اعتبار</button></div></div>
-  ${S.systemStatus?`<div class="card" style="margin-top:12px"><div class="kv"><span>وضعیت سیستم</span><span class="badge ${S.systemStatus.ok?'ok':'wait'}">${S.systemStatus.ok?'همه سرویس‌ها فعالن':'برخی سرویس‌ها مختلن'}</span></div>
-  ${(S.systemStatus.services||[]).map(x=>`<div class="kv"><span>${x.ok?'🟢':'🔴'} ${esc(x.fa)}</span><b>${x.ok?'فعال':'مختل'}</b></div>`).join('')}</div>`:''}
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎡 گردونه روزانه</h3>
   <p class="muted">${p.spin?.spunToday?(p.spin.percent?`امروز ${fmt(p.spin.percent)}٪ تخفیف گرفتی؛ روی خرید بعدی خودکار اعمال می‌شه.`:'امروز چرخوندی؛ فردا دوباره شانس داری.'):'هر روز یه چرخش رایگان، تا ۱۵٪ تخفیف روی خرید بعدی.'}</p>
   ${p.spin?.spunToday?'':'<div class="row"><button class="act" onclick="spinGo()">🎡 بچرخون</button></div>'}</div>
   <h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
   <h3 class="sec"><span class="sec-ic">${icon('flame')}</span>محبوب‌ها</h3>
-  <div class="grid">${S.popular.slice(0,4).map(productCard).join('')}</div>
+  <div class="grid">${S.popular.slice(0,10).map(productCard).join('')}</div>
   ${p.orders?.length?`<h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>آخرین سفارش</h3><div class="list">${orderCard(p.orders[0])}</div>`:''}`;
 }
 let serviceFilter='all';
@@ -653,15 +668,19 @@ function viewProfile(){
   ${(p.referralCodes||[]).map(c=>`<div class="kv"><span>🏷️ ${esc(c.code)} · ${fmt(c.percent)}٪</span><b>${c.status==='used'?'استفاده‌شده':c.expiresAt&&Date.now()>c.expiresAt?'منقضی‌شده':'فعال'}</b></div>`).join('')}</div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">📊 خرج ماهانه</h3>${barChart((p.spendChart||[]).map(x=>({label:x.month.slice(5),value:x.totalToman})))}</div>
   ${(p.renewals||[]).length?`<div class="card" style="margin-top:12px"><h3 style="margin-top:0">🔁 نزدیک انقضا</h3>${p.renewals.map(x=>`<div class="kv"><span>${esc(x.nameFa)}</span><b>${x.daysLeft<=0?'منقضی شده':fmt(x.daysLeft)+' روز مانده'}</b></div>`).join('')}</div>`:''}
-  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">💎 VIP</h3>
-  <p class="muted">${p.vip?.vip?`VIP فعاله${p.vip.expiresAt?' تا '+new Date(p.vip.expiresAt).toLocaleDateString('fa-IR'):''}؛ ${fmt(p.vip.discountPercent)}٪ تخفیف خودکار و اولویت فعال‌سازی.`:'با سطح الماس وفاداری (۵۰ میلیون تومان خرید) خودکار فعال می‌شه؛ تخفیف خودکار و اولویت فعال‌سازی.'}</p></div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎁 کارت هدیه</h3>
   <div class="row"><input id="giftCode" placeholder="کد کارت هدیه" autocomplete="off"><button class="act" onclick="redeemGift()">ثبت کد</button></div>
-  <p class="muted">مبلغ کارت به کیف پولت اضافه می‌شه؛ هر کد فقط یک‌بار.</p></div>
+  <p class="muted">مبلغ کارت به کیف پولت اضافه می‌شه؛ هر کد فقط یک‌بار.</p>
+  <h3 style="margin:14px 0 6px">💝 ساخت کارت هدیه از کیف پول</h3>
+  <p class="muted">مبلغ از کیف پولت کم می‌شه و یه کد می‌گیری که بدی به دوستت؛ خودت نمی‌تونی استفاده‌ش کنی.</p>
+  <div class="row">${[200000,500000,1000000,2000000].map(a=>`<button class="ghost" onclick="createGift(${a})">${fmt(a)} تومان</button>`).join('')}</div>
+  <div class="row"><input id="giftCreateAmt" inputmode="numeric" placeholder="مبلغ دلخواه (تومان) — حداقل ۱۰۰٬۰۰۰"><button class="act" onclick="createGift(Number(document.getElementById('giftCreateAmt').value.replace(/[^0-9]/g,'')))">ساخت کارت</button></div>
+  <p class="muted" id="giftCreateOut"></p>
+  ${(p.myGiftCards||[]).slice(0,10).map(c=>`<div class="kv"><span>🎁 ${fmt(c.amountToman)} تومان</span><b>${c.status==='redeemed'?'استفاده شده':c.status==='active'?'فعال':esc(c.status)}</b></div>`).join('')}</div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎫 تیکت پشتیبانی</h3>
   ${(p.tickets||[]).slice(0,5).map(x=>`<div class="kv"><span>${esc(x.id)} · ${x.status==='open'?'باز':'بسته'}</span><b>${esc(x.text.slice(0,60))}</b></div>${(x.replies||[]).slice(-1).map(r=>`<p class="muted">💬 ${esc(r.text)}</p>`).join('')}`).join('')||'<p class="muted">تیکتی نداری.</p>'}
   <textarea id="ticketText" rows="2" placeholder="مشکلت رو بنویس…"></textarea>
-  <div class="row"><button class="act" onclick="sendTicket()">ثبت تیکت</button><button class="ghost" onclick="showTerms()">قوانین و درباره</button></div></div>
+  <div class="row"><button class="act" onclick="sendTicket()">ثبت تیکت</button></div></div>
   <p class="muted">پشتیبانی: @${esc(p.support)} · رمز اکانتت رو هیچ‌وقت اینجا نفرست.</p>
   ${p.isAdmin?'<div class="row"><button class="act" onclick="go(\'admin\')">'+icon('sliders')+' پنل ادمین</button></div>':''}
   <h3 class="sec"><span class="sec-ic">${icon('wallet')}</span>کیف پول</h3>${viewWallet()}`;
@@ -785,6 +804,13 @@ async function redeemGift(){ await guard(async()=>{
   const code=$('#giftCode').value.trim(); if(!code) return toast('کد کارت هدیه رو وارد کن.');
   const r=await call('gift:redeem',{code}); S.profile=r.profile;
   toast(`🎁 ${fmt(r.amountToman)} تومان به کیف پولت اضافه شد`); render(); }); }
+async function createGift(amount){ await guard(async()=>{
+  if(!amount||amount<100000) return toast('مبلغ کارت هدیه حداقل ۱۰۰٬۰۰۰ تومانه.');
+  const r=await call('gift:create',{amountToman:amount}); S.profile=r.profile;
+  render();
+  const el=$('#giftCreateOut');
+  if(el) el.textContent=`🎁 کد کارت هدیه: ${r.code} (${fmt(r.amountToman)} تومان) — این کد رو به دوستت بده؛ فقط همین یک‌بار نشون داده می‌شه.`;
+  toast('کارت هدیه ساخته شد 🎁'); }); }
 async function adminDiscount(){const code=document.getElementById('discCode').value.trim(),percent=+document.getElementById('discPercent').value,days=+document.getElementById('discDays').value||30,maxUses=+document.getElementById('discMax').value||1;const r=await call('admin:discount-code',{code,percent,days,maxUses,perUserLimit:1});adminData.discountCodes=r.discountCodes;render();toast('کد تخفیف '+r.discountCode.code+' با '+r.discountCode.percent+'٪ ساخته شد')}
 async function adminGift(){ await guard(async()=>{
   const amount=Number($('#giftAmt').value.replace(/[^0-9]/g,''));
@@ -805,6 +831,25 @@ function render(){
   if(tab==='home') loadRates(rateCat);
   if(tab==='admin'&&!adminData) loadAdmin();
 }
+// Live USD: poll the free-market rate every 90 seconds; when it moves,
+// update the pill and re-price products in place (never while busy,
+// hidden, or a sheet is open).
+setInterval(async()=>{
+  if(!S||busy||document.hidden||document.querySelector('#overlay.show')) return;
+  try{
+    const r=await call('rate');
+    if(r.usdToman&&r.usdToman!==S.usdToman){
+      const ratio=S.usdToman?r.usdToman/S.usdToman:1;
+      S.usdToman=r.usdToman;
+      $('#ratePill').textContent=fmt(S.usdToman)+' تومان';
+      const reprice=(p)=>{ if(p&&p.priceUsd!=null) p.priceToman=Math.round(p.priceUsd*S.usdToman); };
+      (S.popular||[]).forEach(reprice); (products||[]).forEach(reprice);
+      if(S.cart){ (S.cart.items||[]).forEach(reprice);
+        S.cart.totalToman=(S.cart.items||[]).reduce((a,i)=>a+(i.priceToman||0),0); }
+      render();
+    }
+  }catch{}
+},90000);
 $('#app').innerHTML=skeletons();
 refresh().catch(e=>{ $('#app').innerHTML=`<div class="empty"><span class="big">${icon('alert')}</span>${esc(e.message)}<br>
 <button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>`; });
