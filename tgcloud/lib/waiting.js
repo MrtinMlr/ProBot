@@ -2,6 +2,7 @@ import { clearSearchWaiting, clearWatchWaiting, clearStarsWaiting } from './extr
 import { clearTicketWaiting, clearGiftWaiting, clearGiftCreateWaiting } from './features.js';
 import { clearPromoWaiting } from './orders.js';
 import { clearTopupWaiting } from './wallet.js';
+import { clearCfgAdminWaiting } from './config_admin.js';
 
 // Every "send me a text next" prompt (search, custom Stars amount, ticket,
 // gift code, top-up amount, price-watch target, promo code) stores its own
@@ -20,5 +21,6 @@ export async function clearAllWaiting(uid) {
     clearGiftCreateWaiting(uid),
     clearPromoWaiting(uid),
     clearTopupWaiting(uid),
+    clearCfgAdminWaiting(uid),
   ]);
 }

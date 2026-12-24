@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { __test, kv } from './sdk-stub.mjs';
 import { rateCategoryView, fetchJsonWithRetry, getTonUsd, getPricingRates } from '../tgcloud/lib/rates.js';
-import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, shopGroup, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES, CONFIG_PLANS, CONFIG_PRODUCTS } from '../tgcloud/lib/shop.js';
+import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, shopGroup, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
 import {
   getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
   claimChargeId, getBalance,
@@ -30,6 +30,7 @@ import { recordInterest, registerKnownUser } from '../tgcloud/lib/extras.js';
 import { runAbandonedNudges, runPromoBroadcast, setMarketingOptOut, isMarketingOptedOut } from '../tgcloud/lib/marketing.js';
 import { infoView } from '../tgcloud/lib/menu.js';
 import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep, listNotificationQueue } from '../tgcloud/lib/reliability.js';
+import { upsertConfigServer, upsertConfigPlan, upsertDurationOption, upsertVolumeOption, upsertPricingRule, getPricingRules, setConfigFlags, getConfigFlags, getConfigCatalog, pricedCombinations, validateConfigSelection, validateConfigPaymentMethod, createConfigOrder, getConfigOrder, listConfigOrders, listAllConfigOrders, findConfigOrder, payConfigOrderWithWallet, markConfigOrderPaid, deliverConfigOrder, createConfigRenewalOrder, refundConfigOrder, getPrivateConfig, getConfigService, getConfigPlan, getConfigPlans, getConfigServers, listConfigServices, revokeConfigService, expireConfigOrdersForUser, expireConfigServicesForUser, configExpirySweep, reconcileConfigServerCapacity, validateConfigLink, getConfigServer, rejectConfigOrder, cancelConfigOrder, restoreConfigService, removePricingRule, moveConfigPlan, getConfigServiceAdmin, getConfigOrderAdmin, getConfigAdminStats, configPlanLocationIds, listAllConfigServices, findPricingRule } from '../tgcloud/lib/config_store.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -83,7 +84,7 @@ await test('notify toggle reports KV failure honestly', async () => {
 });
 
 await test('product availability flag blocks unavailable orders and snapshots price', async () => {
-  assert.ok(SHOP_PRODUCTS.filter((p) => p.category !== 'config').every((p) => p.available === true));
+  assert.ok(SHOP_PRODUCTS.every((p) => p.available === true));
   assert.ok(SHOP_PRODUCTS.filter((p) => p.category === 'config').every((p) => p.available === false && p.priceUsd == null), 'config plans have no price yet');
   const product = shopProduct('chatgpt-plus');
   const order = await createOrder({ id: 7, username: 'martin' }, product, 289500, { paymentMethod: 'card' });
@@ -650,19 +651,20 @@ await test('catalog groups: API inside AI first green, groups -> brands -> plans
   assert.equal(shopGroup('entertainment'), null, 'no separate entertainment group');
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:group:entertainment'));
   assert.deepEqual(brandsInGroup('config'), []);
-  const cv = shopGroupView(SHOP_GROUPS.find(g=>g.id==='config'), 'fa');
-  assert.ok(cv.photo.endsWith('config-banner.jpg'), 'config page shows the CONFIG banner');
-  assert.equal(cv.caption.split('\n')[0], '🚀 کانفینگ');
-  const cbtns = cv.reply_markup.inline_keyboard.flat();
-  for (const [t, id] of [['🌱 پلن اقتصادی','eco'],['⭐ پلن استاندارد','std'],['💼 پلن حرفه‌ای','pro'],['🔥 پلن پرمصرف','heavy'],['👑 پلن ویژه','vip']])
-    assert.ok(cbtns.some(b=>b.text===t && b.style==='success' && b.callback_data===`shop:product:config-${id}`), t);
-  const tb = cbtns.find(b=>b.text==='🎁 اکانت تست رایگان');
-  assert.ok(tb && tb.style==='primary' && tb.callback_data==='shop:noop', 'free test account blue, not wired');
-  const ca = cbtns.find(b=>b.text==='✏️ مقدار دلخواه');
-  assert.ok(ca && ca.style==='primary' && ca.callback_data==='shop:cat:config', 'custom amount blue, lists all config products');
-  assert.ok(cbtns.indexOf(ca) < cbtns.indexOf(tb) && cbtns.indexOf(ca) === cbtns.indexOf(tb) - 1, 'custom amount right above test account');
+  // The config group opens the dynamic store (Phase 3), not fixed products.
+  // With no seed (sales off by default) the store says sales are paused.
+  await callbackHandler({ id: 'cb1', data: 'shop:group:config', from: { id: 301, first_name: 'M' }, message: { chat: { id: 301 }, message_id: 1 } });
+  const cm = __test.apiCalls.filter((c) => c.name === 'editMessageMedia' && c.payload.chat_id === 301).at(-1)?.payload;
+  assert.ok(cm?.media?.media?.endsWith('config-banner.jpg'), 'config store keeps the CONFIG banner');
+  assert.match(cm?.media?.caption ?? '', /فروشگاه کانفیگ/);
+  assert.match(cm?.media?.caption ?? '', /متوقف است/, 'sales off by default');
+  const cbtns = cm?.reply_markup?.inline_keyboard?.flat() ?? [];
+  assert.ok(!cbtns.some((b) => String(b.callback_data ?? '').startsWith('shop:product:config-')), 'no fixed config products anymore');
+  assert.ok(!cbtns.some((b) => (b.text ?? '').includes('اکانت تست')), 'free test account hidden');
+  assert.ok(!cbtns.some((b) => (b.text ?? '').includes('مقدار دلخواه')), 'custom amount removed');
+  assert.ok(cbtns.some((b) => b.callback_data === 'vpn:my-services'), 'store links to My Services');
   const grouped = new Set(SHOP_GROUPS.flatMap(g=>g.brands));
-  for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category) || p.category==='aihub' || p.category==='config', `orphan ${p.id}`); // config: reached via the config group's custom view, not via brands
+  for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category) || p.category==='aihub', `orphan ${p.id}`); // ai hub: custom product not a brand
   assert.ok(groupProducts('ai').some(p=>p.id==='claude-pro'));
   assert.equal(groupOfBrand('notion').id, 'tools');
   const gv = shopGroupView(SHOP_GROUPS[0], 'fa');
@@ -674,39 +676,6 @@ await test('catalog groups: API inside AI first green, groups -> brands -> plans
   assert.ok(gv.reply_markup.inline_keyboard.flat().some(b=>b.text.includes('لاوابل')));
   assert.ok(gv.reply_markup.inline_keyboard.flat().some(b=>b.text.includes('هاگینگ‌فیس')));
   assert.deepEqual(gv.reply_markup.inline_keyboard.at(-1), navRow('fa','shop'));
-});
-
-await test('config plans are shop products: same template, no price, not orderable', async () => {
-  assert.equal(CONFIG_PRODUCTS.length, 5);
-  const vols = { 'config-eco': [10, 15, 20], 'config-std': [30, 40, 50], 'config-pro': [70, 100], 'config-heavy': [350], 'config-vip': [1024] };
-  const faD = (n) => String(n).replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
-  for (const p of CONFIG_PRODUCTS) {
-    assert.equal(p.category, 'config');
-    assert.equal(p.available, false, 'no price yet: not orderable');
-    assert.equal(p.priceUsd, null, 'no invented price');
-    assert.equal(finalPriceUsd(p), null, 'price shows as —');
-    assert.ok(p.descriptionFa.includes('۱ تا ۴ ماه'), 'durations in description');
-    assert.ok(p.descriptionFa.includes('آلمان'), 'locations in description');
-    for (const gb of vols[p.id]) assert.ok(p.descriptionFa.includes(gb >= 1024 ? '۱ ترابایت' : faD(gb)), `${p.id} volume ${gb}`);
-    assert.equal(shopProduct(p.id), p);
-  }
-  assert.equal(shopProducts('config').length, 5);
-  assert.equal(shopProduct('config-eco').nameFa, 'پلن اقتصادی — یک ماه');
-  // Product page uses the standard template: name, price —, description, no order button.
-  const pv = await shopProductView(shopProduct('config-eco'), 'fa');
-  assert.ok(pv.text.includes('پلن اقتصادی'));
-  assert.ok(pv.text.includes('قیمت: —'), 'no fake price on the page');
-  assert.ok(pv.text.includes('۱۰ گیگ'), 'volumes in description');
-  assert.ok(pv.text.includes('ناموجود'), 'page says unavailable');
-  assert.ok(!pv.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:order:config-eco'), 'no order button while unavailable');
-  // Handler: opening the product works; ordering is refused at the invoice step.
-  const uid = 303;
-  const tap = (data) => callbackHandler({ id: 'cb1', data, from: { id: uid, first_name: 'M' }, message: { chat: { id: uid }, message_id: 1 } });
-  const lastEdit = () => __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === uid).at(-1)?.payload ?? {};
-  await tap('shop:product:config-std');
-  assert.match(lastEdit().text ?? '', /پلن استاندارد/, 'plan opens as a product page');
-  await tap('shop:order:config-std');
-  assert.match(lastEdit().text ?? '', /ناموجود/, 'order refused while unavailable');
 });
 
 await test('catalog expansion: renames, virtual numbers coming soon, telegram subcategories + custom stars', async () => {
@@ -1427,6 +1396,1023 @@ await test('Stars fixed 5,000 Toman each and clean product descriptions', async 
   const sv = await shopProductView(shopProduct('tg-stars-50'), 'fa', 'ProBotTest', false);
   assert.match(sv.text, /250,000 تومان/);
 });
+
+// ---- Config store backend (Phase 2) ----
+const cfgAdmin = ADMIN_CHAT_ID;
+const cfgUser = (id) => ({ id, username: `u${id}` });
+async function seedConfigCatalog() {
+  await setConfigFlags(cfgAdmin, { configSales: true });
+  assert.ok((await upsertConfigServer(cfgAdmin, { id: 'srv-de', name: 'Germany 1', country: 'DE', countryFa: 'آلمان', protocols: ['vless'], status: 'online', capacity: 2, published: true })).ok);
+  assert.ok((await upsertConfigServer(cfgAdmin, { id: 'srv-nl', name: 'Netherlands 1', country: 'NL', countryFa: 'هلند', protocols: ['vless', 'trojan'], status: 'online', capacity: 1, published: true })).ok);
+  assert.ok((await upsertConfigServer(cfgAdmin, { id: 'srv-off', name: 'France 1', country: 'FR', countryFa: 'فرانسه', protocols: ['vless'], status: 'offline', capacity: 5, published: true })).ok);
+  assert.ok((await upsertConfigPlan(cfgAdmin, { id: 'plan-eco', nameFa: 'پلن اقتصادی', nameEn: 'Economy', icon: '🌱', serviceType: 'vpn', locationIds: ['srv-de', 'srv-nl', 'srv-off'], available: true, published: true, maxDevices: 2 })).ok);
+  assert.ok((await upsertDurationOption(cfgAdmin, { id: 'dur-eco-30', planId: 'plan-eco', durationDays: 30, popular: true, active: true })).ok);
+  assert.ok((await upsertDurationOption(cfgAdmin, { id: 'dur-eco-60', planId: 'plan-eco', durationDays: 60, popular: false, active: true })).ok);
+  assert.ok((await upsertVolumeOption(cfgAdmin, { id: 'vol-eco-10', planId: 'plan-eco', volumeGb: 10, tier: 'eco', active: true })).ok);
+  assert.ok((await upsertVolumeOption(cfgAdmin, { id: 'vol-eco-20', planId: 'plan-eco', volumeGb: 20, tier: 'eco', active: true })).ok);
+  assert.ok((await upsertPricingRule(cfgAdmin, { id: 'rule-10-30-any', planId: 'plan-eco', volumeGb: 10, durationDays: 30, location: null, priceToman: 500000, originalPriceToman: 600000, active: true })).ok);
+  assert.ok((await upsertPricingRule(cfgAdmin, { id: 'rule-10-30-de', planId: 'plan-eco', volumeGb: 10, durationDays: 30, location: 'srv-de', priceToman: 450000, originalPriceToman: 500000, active: true })).ok);
+  assert.ok((await upsertPricingRule(cfgAdmin, { id: 'rule-20-30-any', planId: 'plan-eco', volumeGb: 20, durationDays: 30, location: null, priceToman: 900000, active: true })).ok);
+  assert.ok((await upsertPricingRule(cfgAdmin, { id: 'rule-10-60-any', planId: 'plan-eco', volumeGb: 10, durationDays: 60, location: null, priceToman: 900000, active: true })).ok);
+  assert.ok((await upsertPricingRule(cfgAdmin, { id: 'rule-20-60-expired', planId: 'plan-eco', volumeGb: 20, durationDays: 60, location: null, priceToman: 800000, active: true, validUntil: Date.now() - 1000 })).ok);
+  assert.ok((await upsertPricingRule(cfgAdmin, { id: 'rule-20-60-off', planId: 'plan-eco', volumeGb: 20, durationDays: 60, location: null, priceToman: 800000, active: false })).ok);
+}
+const cfgSel = (over = {}) => ({ planId: 'plan-eco', volumeGb: 10, durationDays: 30, location: 'srv-de', ...over });
+
+await test('config store catalog: admin seed, validation, pricing, sales flag', async () => {
+  await seedConfigCatalog();
+  assert.equal((await getConfigFlags()).configSales, true);
+  const cat = await getConfigCatalog();
+  assert.ok(cat.plans.some((p) => p.id === 'plan-eco'));
+  assert.ok(cat.servers.some((s) => s.id === 'srv-de') && cat.servers.some((s) => s.id === 'srv-nl'));
+  assert.ok(!cat.servers.some((s) => s.id === 'srv-off'), 'offline server not in catalog');
+  assert.equal((await pricedCombinations('plan-eco')).length, 4, 'only live rules are priced');
+  // Location-specific rule beats the generic rule.
+  const de = await validateConfigSelection(cfgSel());
+  assert.equal(de.ok, true); assert.equal(de.priceToman, 450000);
+  const nl = await validateConfigSelection(cfgSel({ location: 'srv-nl' }));
+  assert.equal(nl.ok, true); assert.equal(nl.priceToman, 500000, 'generic rule for other locations');
+  assert.deepEqual(await validateConfigSelection(cfgSel({ volumeGb: 30 })), { ok: false, code: 'VOLUME_INVALID' });
+  assert.deepEqual(await validateConfigSelection(cfgSel({ durationDays: 90 })), { ok: false, code: 'DURATION_INVALID' });
+  assert.deepEqual(await validateConfigSelection(cfgSel({ location: 'srv-xx' })), { ok: false, code: 'LOCATION_INVALID' });
+  assert.deepEqual(await validateConfigSelection(cfgSel({ location: 'srv-off' })), { ok: false, code: 'SERVER_OFFLINE' });
+  assert.deepEqual(await validateConfigSelection(cfgSel({ volumeGb: 20, durationDays: 60 })), { ok: false, code: 'NOT_PRICED' }, 'expired + inactive rules do not price a combination');
+  assert.deepEqual(await validateConfigSelection(cfgSel({ planId: 'plan-xx' })), { ok: false, code: 'PLAN_NOT_FOUND' });
+  assert.deepEqual(validateConfigPaymentMethod('card'), { ok: false, code: 'CARD_NOT_CONFIGURED' }, 'card stays off while the key is empty');
+  assert.equal(validateConfigPaymentMethod('wallet').ok, true);
+  // Admin-only writes + record validation.
+  assert.deepEqual(await upsertConfigServer(999, { id: 'srv-x', name: 'X', country: 'US', countryFa: 'آمریکا', protocols: ['vless'], status: 'online', capacity: 1, published: true }), { ok: false, code: 'FORBIDDEN' });
+  assert.equal((await upsertConfigServer(cfgAdmin, { id: 'srv-bad', name: 'B', country: 'US', countryFa: 'آمریکا', protocols: ['unknown-proto'], status: 'online', capacity: 1, published: true })).code, 'INVALID_PROTOCOLS');
+  assert.equal((await upsertPricingRule(cfgAdmin, { id: 'rule-zero', planId: 'plan-eco', volumeGb: 10, durationDays: 30, location: null, priceToman: 0, active: true })).code, 'INVALID_PRICE');
+  assert.deepEqual(validateConfigLink('vless://abc'), { ok: true, protocol: 'vless' });
+  assert.equal(validateConfigLink('https://example.com/x').ok, false);
+  // Sales flag off blocks every selection.
+  await setConfigFlags(cfgAdmin, { configSales: false });
+  assert.deepEqual(await validateConfigSelection(cfgSel()), { ok: false, code: 'SALES_DISABLED' });
+  assert.equal((await getConfigCatalog()).salesEnabled, false);
+});
+
+await test('config order: snapshot from rule only, reservation, idempotency', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(501);
+  // A price smuggled in by the caller is ignored: the rule prices it.
+  const r1 = await createConfigOrder(user, { ...cfgSel(), priceToman: 1, discountToman: 999999 }, { paymentMethod: 'wallet', idempotencyKey: 'k-1' });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.order.selection.priceToman, 450000);
+  assert.equal(r1.order.selection.originalPriceToman, 500000);
+  assert.equal(r1.order.status, 'pending_payment');
+  assert.equal(r1.order.selection.pricingRuleId, 'rule-10-30-de');
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 1);
+  const rDup = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'k-1' });
+  assert.equal(rDup.ok, true); assert.equal(rDup.duplicate, true); assert.equal(rDup.order.id, r1.order.id);
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 1, 'retry reserves nothing twice');
+  const r2 = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'k-2' });
+  assert.equal(r2.ok, true);
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 2);
+  const r3 = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'k-3' });
+  assert.deepEqual(r3, { ok: false, code: 'NO_CAPACITY' });
+  assert.equal((await getConfigOrder(user.id, r1.order.id)).selection.planNameFa, 'پلن اقتصادی');
+  assert.equal((await findConfigOrder(r1.order.id)).userId, user.id);
+  assert.equal((await listAllConfigOrders(10)).length, 2);
+});
+
+await test('config wallet payment: debit once, idempotent, insufficient fails closed', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(502);
+  await creditWallet(user.id, 1000000, 'seed-cfg-502');
+  const { order } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'pay-1' });
+  const p1 = await payConfigOrderWithWallet(user.id, order.id);
+  assert.equal(p1.ok, true); assert.equal(p1.balance, 550000);
+  assert.equal(p1.order.status, 'pending_fulfillment');
+  const p2 = await payConfigOrderWithWallet(user.id, order.id);
+  assert.equal(p2.ok, true); assert.equal(p2.already, true);
+  assert.equal(await getBalance(user.id), 550000, 'retry never charges twice');
+  const poor = cfgUser(503);
+  await creditWallet(poor.id, 100000, 'seed-cfg-503');
+  const { order: o2 } = await createConfigOrder(poor, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'pay-2' });
+  const p3 = await payConfigOrderWithWallet(poor.id, o2.id);
+  assert.equal(p3.ok, false); assert.equal(p3.code, 'INSUFFICIENT');
+  assert.equal((await getConfigOrder(poor.id, o2.id)).status, 'pending_payment');
+  assert.equal(await getBalance(poor.id), 100000);
+});
+
+await test('config manual delivery: admin only, link validation, owner-only secret', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(504);
+  const { order } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'manual', idempotencyKey: 'd-1' });
+  const paid = await markConfigOrderPaid(user.id, order.id, { method: 'manual', actorId: cfgAdmin });
+  assert.equal(paid.ok, true); assert.equal(paid.order.status, 'pending_fulfillment');
+  assert.deepEqual(await deliverConfigOrder(999, user.id, order.id, 'vless://abc'), { ok: false, code: 'FORBIDDEN' });
+  assert.deepEqual(await deliverConfigOrder(cfgAdmin, user.id, order.id, 'https://example.com/x'), { ok: false, code: 'INVALID_CONFIG_LINK' });
+  assert.deepEqual(await deliverConfigOrder(cfgAdmin, user.id, order.id, null), { ok: false, code: 'CONFIG_LINK_REQUIRED' });
+  const d1 = await deliverConfigOrder(cfgAdmin, user.id, order.id, 'vless://uuid@de.example.com:443?security=tls#de');
+  assert.equal(d1.ok, true); assert.equal(d1.service.status, 'active');
+  assert.equal(d1.service.volumeGbRemaining, 10);
+  assert.equal(d1.order.status, 'active');
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 0);
+  assert.equal((await getConfigServer('srv-de')).activeCount, 1);
+  const d2 = await deliverConfigOrder(cfgAdmin, user.id, order.id, 'vless://other@de.example.com:443#de');
+  assert.equal(d2.ok, true); assert.equal(d2.already, true); assert.equal(d2.service.id, d1.service.id);
+  assert.equal((await listConfigServices(user.id)).length, 1);
+  // The secret is only for the owner of an active service.
+  const priv = await getPrivateConfig(user.id, d1.service.id);
+  assert.equal(priv.ok, true); assert.equal(priv.configLink, 'vless://uuid@de.example.com:443?security=tls#de');
+  assert.deepEqual(await getPrivateConfig(9999, d1.service.id), { ok: false, code: 'NOT_FOUND' });
+  const svc = (await listConfigServices(user.id))[0];
+  assert.ok(!('configLink' in svc), 'service summary never carries the link');
+  const sum = (await listAllConfigOrders(10))[0];
+  assert.ok(!('configLink' in sum), 'order index never carries the link');
+  const queue = await kv.get('admin:notify-queue');
+  const note = (queue ?? []).find((x) => x.dedupeKey === `cfg:deliver:${order.id}`);
+  assert.ok(note && !note.text.includes('vless://'), 'delivery notification never contains the link');
+  // Revoke: admin only; the link dies immediately, the server-side kill
+  // is flagged as still required (no server connection).
+  assert.deepEqual(await revokeConfigService(999, user.id, d1.service.id), { ok: false, code: 'FORBIDDEN' });
+  const rv = await revokeConfigService(cfgAdmin, user.id, d1.service.id, 'leaked link');
+  assert.equal(rv.ok, true); assert.equal(rv.serverActionRequired, true);
+  assert.equal(rv.service.status, 'revoked');
+  assert.equal((await getConfigServer('srv-de')).activeCount, 0);
+  assert.deepEqual(await getPrivateConfig(user.id, d1.service.id), { ok: false, code: 'NOT_ACTIVE' });
+});
+
+await test('config refund: wallet once, stars without charge never wallet, service revoked', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(505);
+  await creditWallet(user.id, 1000000, 'seed-cfg-505');
+  const { order } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'r-1' });
+  await payConfigOrderWithWallet(user.id, order.id);
+  const d = await deliverConfigOrder(cfgAdmin, user.id, order.id, 'vless://uuid@de.example.com:443#de');
+  const rf1 = await refundConfigOrder(null, cfgAdmin, user.id, order.id);
+  assert.equal(rf1.ok, true); assert.equal(rf1.method, 'wallet');
+  assert.equal(await getBalance(user.id), 1000000, 'full refund once');
+  assert.equal((await getConfigOrder(user.id, order.id)).status, 'refunded');
+  assert.equal((await getConfigService(user.id, d.service.id)).status, 'revoked');
+  assert.equal((await getConfigServer('srv-de')).activeCount, 0);
+  const rf2 = await refundConfigOrder(null, cfgAdmin, user.id, order.id);
+  assert.equal(rf2.ok, true); assert.equal(rf2.already, true);
+  assert.equal(await getBalance(user.id), 1000000, 'second refund credits nothing');
+  // Stars: the same charge id cannot pay two orders.
+  const { order: s1 } = await createConfigOrder(user, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'stars', idempotencyKey: 'r-2' });
+  const m1 = await markConfigOrderPaid(user.id, s1.id, { method: 'stars', telegramPaymentChargeId: 'CHG-9' });
+  assert.equal(m1.ok, true);
+  const { order: s2 } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'stars', idempotencyKey: 'r-3' });
+  assert.deepEqual(await markConfigOrderPaid(user.id, s2.id, { method: 'stars', telegramPaymentChargeId: 'CHG-9' }), { ok: false, code: 'DUPLICATE_CHARGE' });
+  const rfStars = await refundConfigOrder(api, cfgAdmin, user.id, s1.id);
+  assert.equal(rfStars.ok, true); assert.equal(rfStars.method, 'stars');
+  assert.ok(__test.apiCalls.some((c) => c.name === 'refundStarPayment'), 'stars refund hits Telegram');
+  // A stars order whose charge id was never recorded is never refunded
+  // to the wallet.
+  const { order: s3 } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'stars', idempotencyKey: 'r-4' });
+  const stored = await kv.get(`cfg:user:${user.id}:orders:v1`);
+  const rec = stored.find((o) => o.id === s3.id);
+  rec.paymentMethod = 'stars'; rec.status = 'pending_fulfillment'; rec.paidAt = Date.now();
+  await kv.set(`cfg:user:${user.id}:orders:v1`, stored);
+  const before = await getBalance(user.id);
+  const rf3 = await refundConfigOrder(api, cfgAdmin, user.id, s3.id);
+  assert.equal(rf3.ok, false); assert.equal(rf3.code, 'STARS_CHARGE_MISSING');
+  assert.equal(await getBalance(user.id), before, 'stars money never converts to wallet');
+});
+
+await test('config capacity + expiry: slot freed on order expiry, service expires', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(506);
+  await creditWallet(user.id, 1000000, 'seed-cfg-506');
+  const { order } = await createConfigOrder(user, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet', idempotencyKey: 'e-1' });
+  assert.equal((await getConfigServer('srv-nl')).reservedCount, 1);
+  const blocked = await createConfigOrder(user, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet', idempotencyKey: 'e-2' });
+  assert.deepEqual(blocked, { ok: false, code: 'NO_CAPACITY' });
+  const ex1 = await expireConfigOrdersForUser(user.id, Date.now() + 25 * 3600000);
+  assert.deepEqual({ expired: ex1.expired, released: ex1.released }, { expired: 1, released: 1 });
+  assert.equal((await getConfigServer('srv-nl')).reservedCount, 0);
+  const ok2 = await createConfigOrder(user, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet', idempotencyKey: 'e-3' });
+  assert.equal(ok2.ok, true);
+  await payConfigOrderWithWallet(user.id, ok2.order.id);
+  const d = await deliverConfigOrder(cfgAdmin, user.id, ok2.order.id, 'vless://uuid@nl.example.com:443#nl');
+  assert.equal(d.ok, true);
+  const ex2 = await expireConfigServicesForUser(user.id, Date.now() + 31 * 86400000);
+  assert.equal(ex2.expired, 1);
+  assert.equal((await getConfigService(user.id, d.service.id)).status, 'expired');
+  assert.equal((await getConfigServer('srv-nl')).activeCount, 0);
+  assert.deepEqual(await getPrivateConfig(user.id, d.service.id), { ok: false, code: 'NOT_ACTIVE' });
+  const sweep = await configExpirySweep([user.id], Date.now() + 32 * 86400000);
+  assert.equal(sweep.ok, true);
+});
+
+await test('config renewal: same plan/volume/location, extends service, no new link needed', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(507);
+  await creditWallet(user.id, 2000000, 'seed-cfg-507');
+  const { order } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'n-1' });
+  await payConfigOrderWithWallet(user.id, order.id);
+  const d = await deliverConfigOrder(cfgAdmin, user.id, order.id, 'vless://uuid@de.example.com:443#de');
+  const oldExpiry = d.service.expiresAt;
+  const ren = await createConfigRenewalOrder(user, d.service.id, 60, { paymentMethod: 'wallet', idempotencyKey: 'n-2' });
+  assert.equal(ren.ok, true);
+  assert.equal(ren.order.selection.durationDays, 60);
+  assert.equal(ren.order.selection.volumeGb, 10);
+  assert.equal(ren.order.renewalOfServiceId, d.service.id);
+  assert.equal(ren.order.selection.priceToman, 900000, 'renewal repriced from the rule');
+  const renDup = await createConfigRenewalOrder(user, d.service.id, 60, { paymentMethod: 'wallet', idempotencyKey: 'n-2' });
+  assert.equal(renDup.duplicate, true); assert.equal(renDup.order.id, ren.order.id);
+  await payConfigOrderWithWallet(user.id, ren.order.id);
+  const rd = await deliverConfigOrder(cfgAdmin, user.id, ren.order.id, null);
+  assert.equal(rd.ok, true); assert.equal(rd.renewed, true);
+  assert.equal(rd.service.id, d.service.id);
+  assert.equal(rd.service.renewalCount, 1);
+  assert.equal(rd.service.volumeGbRemaining, 20, 'renewal adds its volume');
+  assert.ok(rd.service.expiresAt > oldExpiry + 59 * 86400000, 'expiry extended by 60 days');
+  const priv = await getPrivateConfig(user.id, d.service.id);
+  assert.equal(priv.configLink, 'vless://uuid@de.example.com:443#de', 'same link keeps working');
+});
+
+await test('config store KV failure fails closed, never a fake success', async () => {
+  await seedConfigCatalog();
+  __test.failKvGet = true;
+  const cat = await getConfigCatalog();
+  assert.deepEqual(cat.plans, [], 'catalog read fails soft to empty');
+  assert.equal(cat.salesEnabled, false);
+  const r = await createConfigOrder(cfgUser(508), cfgSel(), { paymentMethod: 'wallet' });
+  assert.equal(r.ok, false);
+  __test.failKvGet = false;
+  __test.failKvSet = true;
+  assert.equal((await upsertConfigServer(cfgAdmin, { id: 'srv-f', name: 'F', country: 'US', countryFa: 'آمریکا', protocols: ['vless'], status: 'online', capacity: 1, published: true })).code, 'STORE_ERROR');
+  __test.failKvSet = false;
+});
+
+await test('config reconcile: counters rebuilt from indexes after desync', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(509);
+  await creditWallet(user.id, 1000000, 'seed-cfg-509');
+  const { order } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'c-1' });
+  await payConfigOrderWithWallet(user.id, order.id);
+  await deliverConfigOrder(cfgAdmin, user.id, order.id, 'vless://uuid@de.example.com:443#de');
+  // Corrupt the counters directly in KV.
+  const servers = await kv.get('cfg:servers:v1');
+  const srv = servers.find((s) => s.id === 'srv-de');
+  srv.reservedCount = 99; srv.activeCount = 99;
+  await kv.set('cfg:servers:v1', servers);
+  assert.deepEqual(await reconcileConfigServerCapacity(999, 'srv-de'), { ok: false, code: 'FORBIDDEN' });
+  const rec = await reconcileConfigServerCapacity(cfgAdmin, 'srv-de');
+  assert.equal(rec.ok, true); assert.equal(rec.reserved, 0); assert.equal(rec.active, 1);
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 0);
+  assert.equal((await getConfigServer('srv-de')).activeCount, 1);
+});
+
+
+// ---- Config store Telegram UI (Phase 3) ----
+const cfgTap = (uid, data, chatType) => callbackHandler({ id: 'cb1', data, from: { id: uid, first_name: 'M' }, message: { chat: { id: uid, ...(chatType ? { type: chatType } : {}) }, message_id: 1 } });
+const cfgEditText = (uid) => __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === uid).at(-1)?.payload?.text ?? '';
+const cfgEditBtns = (uid) => __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === uid).at(-1)?.payload?.reply_markup?.inline_keyboard?.flat() ?? [];
+const cfgMedia = (uid) => __test.apiCalls.filter((c) => c.name === 'editMessageMedia' && c.payload.chat_id === uid).at(-1)?.payload ?? {};
+const cfgSends = (uid) => __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid);
+async function cfgDeliveredService(uid, balance = 2000000) {
+  await seedConfigCatalog();
+  await creditWallet(uid, balance, 'seed-cfg-ui');
+  const r = await createConfigOrder(cfgUser(uid), cfgSel(), {});
+  assert.ok(r.ok, r.code);
+  assert.ok((await payConfigOrderWithWallet(uid, r.order.id)).ok);
+  assert.ok((await deliverConfigOrder(cfgAdmin, uid, r.order.id, 'vless://uuid@de.example.com:443?security=tls#de')).ok);
+  return { order: r.order, service: (await listConfigServices(uid))[0] };
+}
+
+await test('config UI: store -> plan -> duration -> volume -> location -> summary -> confirm -> wallet pay', async () => {
+  await seedConfigCatalog();
+  const uid = 601;
+  await creditWallet(uid, 1000000, 'seed-cfg-601');
+  await cfgTap(uid, 'vpn:store');
+  const m = cfgMedia(uid);
+  assert.match(m?.media?.caption ?? '', /فروشگاه کانفیگ/);
+  assert.ok(m?.reply_markup?.inline_keyboard?.flat().some((b) => b.callback_data === 'vpn:store:plan:plan-eco'), 'plan button on store intro');
+  // Selection taps create no order and send no new message.
+  await cfgTap(uid, 'vpn:store:plan:plan-eco');
+  let btns = cfgEditBtns(uid);
+  assert.ok(btns.some((b) => b.text === '✓ ۱ ماه ⭐' && b.callback_data === 'vpn:store:duration:plan-eco:30'), 'selected duration marked, popular starred');
+  assert.ok(btns.some((b) => b.text.includes('۱۰ گیگابایت (۱ ماه) — از 450,000 تومان')), 'volume button shows the cheapest live price with از');
+  assert.ok(btns.some((b) => b.text.includes('۲۰ گیگابایت (۱ ماه) — 900,000 تومان')), 'exact price when only one rule prices it');
+  assert.ok(!btns.some((b) => String(b.callback_data ?? '').startsWith('vpn:store:summary:')), 'no location before a volume is picked');
+  assert.equal((await listConfigOrders(uid)).length, 0, 'no order during selection');
+  // Duration change re-prices volumes: 60d has only 10GB live.
+  await cfgTap(uid, 'vpn:store:duration:plan-eco:60');
+  btns = cfgEditBtns(uid);
+  assert.ok(btns.some((b) => b.text.includes('۱۰ گیگابایت (۲ ماه) — 900,000 تومان')));
+  assert.ok(!btns.some((b) => b.text.includes('۲۰ گیگابایت')), 'unpriced volume disappears on duration change');
+  await cfgTap(uid, 'vpn:store:duration:plan-eco:30');
+  await cfgTap(uid, 'vpn:store:volume:plan-eco:30:10');
+  btns = cfgEditBtns(uid);
+  assert.ok(btns.some((b) => b.callback_data === 'vpn:store:summary:plan-eco:30:10:srv-de' && b.text.includes('🇩🇪 آلمان — 450,000 تومان')), 'location-specific price');
+  assert.ok(btns.some((b) => b.callback_data === 'vpn:store:summary:plan-eco:30:10:srv-nl' && b.text.includes('🇳🇱 هلند — 500,000 تومان')), 'generic price for other locations');
+  assert.ok(!btns.some((b) => String(b.callback_data ?? '').includes('srv-off')), 'offline server never offered');
+  await cfgTap(uid, 'vpn:store:summary:plan-eco:30:10:srv-de');
+  assert.match(cfgEditText(uid), /خلاصه سفارش کانفیگ/);
+  assert.match(cfgEditText(uid), /مبلغ نهایی: 450,000 تومان/);
+  assert.match(cfgEditText(uid), /قیمت اصلی: 500,000 تومان/);
+  btns = cfgEditBtns(uid);
+  assert.ok(btns.some((b) => b.callback_data === 'vpn:store:confirm:plan-eco:30:10:srv-de'), 'confirm button');
+  assert.ok(btns.some((b) => b.callback_data === 'vpn:store:plan:plan-eco:30:10'), 'change restores the selection');
+  // Double-tap confirm: same order, no duplicate.
+  await cfgTap(uid, 'vpn:store:confirm:plan-eco:30:10:srv-de');
+  await cfgTap(uid, 'vpn:store:confirm:plan-eco:30:10:srv-de');
+  const orders = await listConfigOrders(uid);
+  assert.equal(orders.length, 1, 'one order after double-tap confirm');
+  const order = orders[0];
+  assert.equal(order.status, 'pending_payment');
+  assert.equal(order.selection.priceToman, 450000);
+  assert.match(cfgEditText(uid), /فاکتور سفارش کانفیگ/);
+  assert.match(cfgEditText(uid), new RegExp(order.id));
+  btns = cfgEditBtns(uid);
+  assert.ok(btns.some((b) => b.callback_data === `vpn:pay:wallet:${order.id}`), 'wallet button');
+  assert.ok(btns.some((b) => b.callback_data === `vpn:pay:stars:${order.id}` && b.text.includes('90 ⭐')), 'stars button with computed amount');
+  assert.ok(btns.some((b) => b.callback_data === `vpn:pay:manual:${order.id}`), 'manual button');
+  assert.ok(!btns.some((b) => String(b.callback_data ?? '').includes('card')), 'no card payment button');
+  assert.match(cfgEditText(uid), /پرداخت کارتی فعلاً فعال نیست/, 'card-off note');
+  // Wallet pay debits once; the order is now awaiting manual delivery.
+  await cfgTap(uid, `vpn:pay:wallet:${order.id}`);
+  assert.match(cfgEditText(uid), /پرداخت انجام شد/);
+  assert.equal((await getConfigOrder(uid, order.id)).status, 'pending_fulfillment');
+  assert.equal((await getWallet(uid)).balance, 550000, 'wallet debited once');
+  // No QR / copy-link / cancel-order buttons anywhere in the flow.
+  const allBtnTexts = __test.apiCalls.filter((c) => (c.name === 'editMessageText' || c.name === 'editMessageMedia') && c.payload.chat_id === uid)
+    .flatMap((c) => (c.payload.reply_markup?.inline_keyboard ?? c.payload.media?.reply_markup?.inline_keyboard ?? []).flat().map((b) => b.text ?? ''));
+  assert.ok(!allBtnTexts.some((t) => /QR|کیوآر|کپی لینک|لغو سفارش/.test(t)), 'only implemented buttons are shown');
+});
+
+await test('config UI: forged callbacks are fail-closed (NOT_PRICED, LOCATION_INVALID, PLAN_NOT_FOUND)', async () => {
+  await seedConfigCatalog();
+  const uid = 602;
+  await cfgTap(uid, 'vpn:store:summary:plan-eco:60:20:srv-de');
+  assert.match(cfgEditText(uid), /برای این ترکیب هنوز قیمتی ثبت نشده/);
+  await cfgTap(uid, 'vpn:store:summary:plan-eco:30:10:srv-xx');
+  assert.match(cfgEditText(uid), /این لوکیشن برای این پلن مجاز نیست/);
+  await cfgTap(uid, 'vpn:store:plan:plan-xx');
+  assert.match(cfgEditText(uid), /این پلن پیدا نشد/);
+  assert.equal((await listConfigOrders(uid)).length, 0, 'forged callbacks create no order');
+});
+
+await test('config UI: my services list, detail, get-config sends the link privately', async () => {
+  const uid = 603;
+  const { order, service } = await cfgDeliveredService(uid);
+  await cfgTap(uid, 'vpn:my-services');
+  assert.match(cfgEditText(uid), /کانفیگ‌های من/);
+  assert.match(cfgEditText(uid), /پلن اقتصادی/);
+  assert.match(cfgEditText(uid), /🇩🇪 آلمان/);
+  assert.match(cfgEditText(uid), /✅ فعال/);
+  await cfgTap(uid, `vpn:service:${service.id}`);
+  assert.match(cfgEditText(uid), /پروتکل: vless/);
+  assert.match(cfgEditText(uid), /حجم اولیه: ۱۰ گیگابایت/);
+  assert.match(cfgEditText(uid), /مدت: ۱ ماه/);
+  assert.match(cfgEditText(uid), /وضعیت: ✅ فعال/);
+  assert.doesNotMatch(cfgEditText(uid), /vless:\/\//, 'detail never shows the link');
+  const btns = cfgEditBtns(uid);
+  assert.ok(btns.some((b) => b.callback_data === `vpn:config:get:${service.id}`), 'get-config button');
+  assert.ok(btns.some((b) => b.callback_data === `vpn:renew:${service.id}`), 'renew button');
+  assert.ok(btns.some((b) => b.callback_data === `vpn:order:${order.id}`), 'order-details button');
+  // The link arrives as a NEW private message, copyable in a code block.
+  await cfgTap(uid, `vpn:config:get:${service.id}`);
+  const linkMsg = cfgSends(uid).at(-1)?.payload;
+  assert.match(linkMsg?.text ?? '', /vless:\/\/uuid@de\.example\.com:443/);
+  assert.match(linkMsg?.text ?? '', /<code>/);
+  assert.match(cfgEditText(uid), /لینک کانفیگ در پیام جداگانه فرستاده شد/);
+  assert.ok(!__test.apiCalls.some((c) => c.payload.chat_id === ADMIN_CHAT_ID && /vless:\/\//.test(c.payload.text ?? '')), 'link never reaches the admin channel');
+  // Group chat: the link is refused outright.
+  await cfgTap(uid, `vpn:config:get:${service.id}`, 'group');
+  assert.match(cfgEditText(uid), /فقط در چت خصوصی/);
+  // A revoked service gives no link.
+  assert.ok((await revokeConfigService(cfgAdmin, uid, service.id)).ok);
+  await cfgTap(uid, `vpn:config:get:${service.id}`);
+  assert.match(cfgEditText(uid), /این سرویس فعال نیست/);
+  assert.equal(cfgSends(uid).filter((c) => /vless:\/\//.test(c.payload.text ?? '')).length, 1, 'revoked service sends no second link');
+});
+
+await test('config UI: other users cannot open, view or fetch someone else’s service or order', async () => {
+  const uid = 604;
+  const { order, service } = await cfgDeliveredService(uid);
+  const other = 699;
+  for (const data of [`vpn:service:${service.id}`, `vpn:config:get:${service.id}`, `vpn:order:${order.id}`]) {
+    await cfgTap(other, data);
+    assert.match(cfgEditText(other), /موردی پیدا نشد/, `${data} is generic-not-found for a stranger`);
+  }
+  assert.ok(!__test.apiCalls.some((c) => /vless:\/\//.test(JSON.stringify(c.payload ?? {}))), 'no link leaks to the stranger anywhere');
+  // Order details work for the owner.
+  await cfgTap(uid, `vpn:order:${order.id}`);
+  assert.match(cfgEditText(uid), /جزئیات سفارش کانفیگ/);
+  assert.match(cfgEditText(uid), new RegExp(order.id));
+});
+
+await test('config UI: renewal picker prices from the rule, confirm creates a renewal order', async () => {
+  const uid = 605;
+  const { service } = await cfgDeliveredService(uid);
+  await cfgTap(uid, `vpn:renew:${service.id}`);
+  assert.match(cfgEditText(uid), /تمدید کانفیگ/);
+  const btns = cfgEditBtns(uid);
+  assert.ok(btns.some((b) => b.callback_data === `vpn:renew:confirm:${service.id}:30` && b.text.includes('450,000 تومان')), '30d renewal at the location rule price');
+  assert.ok(btns.some((b) => b.callback_data === `vpn:renew:confirm:${service.id}:60` && b.text.includes('900,000 تومان')), '60d renewal at the generic rule price');
+  await cfgTap(uid, `vpn:renew:confirm:${service.id}:60`);
+  assert.match(cfgEditText(uid), /فاکتور تمدید کانفیگ/);
+  const orders = await listConfigOrders(uid);
+  const renewal = orders.find((o) => o.renewalOfServiceId === service.id);
+  assert.ok(renewal, 'renewal order created');
+  assert.equal(renewal.selection.priceToman, 900000);
+  assert.equal(renewal.status, 'pending_payment');
+  await cfgTap(uid, `vpn:pay:wallet:${renewal.id}`);
+  assert.equal((await getConfigOrder(uid, renewal.id)).status, 'pending_fulfillment');
+});
+
+await test('config UI: Stars invoice, pre-checkout, successful payment, duplicate guard', async () => {
+  await seedConfigCatalog();
+  const uid = 606;
+  const r = await createConfigOrder(cfgUser(uid), cfgSel(), {});
+  assert.ok(r.ok, r.code);
+  const order = r.order;
+  await cfgTap(uid, `vpn:pay:stars:${order.id}`);
+  assert.match(cfgEditText(uid), /90 Stars/);
+  await cfgTap(uid, `vpn:stars:pay:${order.id}`);
+  const inv = __test.apiCalls.filter((c) => c.name === 'sendInvoice').at(-1)?.payload;
+  assert.equal(inv?.payload, order.id, 'invoice payload is the order id');
+  assert.equal(inv?.currency, 'XTR');
+  assert.equal(inv?.prices?.[0]?.amount, 90, '450,000 / 5,000 = 90 stars');
+  await preCheckoutHandler({ id: 'q1', from: { id: uid }, invoice_payload: order.id, currency: 'XTR', total_amount: 90 });
+  assert.equal(__test.apiCalls.filter((c) => c.name === 'answerPreCheckoutQuery').at(-1).payload.ok, true, 'exact amount accepted');
+  await preCheckoutHandler({ id: 'q2', from: { id: uid }, invoice_payload: order.id, currency: 'XTR', total_amount: 89 });
+  assert.equal(__test.apiCalls.filter((c) => c.name === 'answerPreCheckoutQuery').at(-1).payload.ok, false, 'wrong amount rejected');
+  await messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid }, successful_payment: { invoice_payload: order.id, currency: 'XTR', total_amount: 90, telegram_payment_charge_id: 'ch-cfg1' } });
+  assert.equal((await getConfigOrder(uid, order.id)).status, 'pending_fulfillment');
+  assert.equal((await getConfigOrder(uid, order.id)).paymentMethod, 'stars');
+  assert.ok(cfgSends(ADMIN_CHAT_ID).some((c) => /پرداخت موفق استارز \(کانفیگ\)/.test(c.payload.text)), 'admin notified once');
+  // A second successful_payment with a different charge id is a duplicate:
+  // the order is not re-marked and the admin is warned, not re-notified.
+  await messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid }, successful_payment: { invoice_payload: order.id, currency: 'XTR', total_amount: 90, telegram_payment_charge_id: 'ch-cfg2' } });
+  assert.equal((await getConfigOrder(uid, order.id)).telegramPaymentChargeId, 'ch-cfg1', 'original charge id kept');
+  assert.ok(cfgSends(ADMIN_CHAT_ID).some((c) => /پرداخت تکراری سفارش کانفیگ/.test(c.payload.text)), 'admin warned about the duplicate');
+});
+
+await test('config UI: manual pay notifies admin, /paid confirms and notifies the customer', async () => {
+  await seedConfigCatalog();
+  const uid = 607;
+  const r = await createConfigOrder(cfgUser(uid), cfgSel(), {});
+  assert.ok(r.ok, r.code);
+  const order = r.order;
+  await cfgTap(uid, `vpn:pay:manual:${order.id}`);
+  assert.match(cfgEditText(uid), /پرداخت دستی/);
+  assert.match(cfgEditText(uid), new RegExp(order.id));
+  assert.match(cfgEditText(uid), /@prmpli/);
+  const adminMsg = cfgSends(ADMIN_CHAT_ID).find((c) => c.payload.text.includes(order.id));
+  assert.ok(adminMsg, 'admin notified about the manual payment');
+  assert.match(adminMsg.payload.text, new RegExp(`/paid ${order.id}`));
+  assert.doesNotMatch(adminMsg.payload.text, /vless:\/\//, 'admin notice carries no config link');
+  await messageHandler({ chat: { id: ADMIN_CHAT_ID, type: 'private' }, from: { id: ADMIN_CHAT_ID }, text: `/paid ${order.id} ${uid}` });
+  assert.equal((await getConfigOrder(uid, order.id)).status, 'pending_fulfillment');
+  assert.ok(cfgSends(uid).some((c) => /پرداختت تأیید شد/.test(c.payload.text)), 'customer notified');
+});
+
+await test('config UI: store and my services stay separate when sales are off; profile links to my services', async () => {
+  const uid = 608;
+  const { service } = await cfgDeliveredService(uid);
+  await setConfigFlags(cfgAdmin, { configSales: false });
+  await cfgTap(uid, 'vpn:store');
+  assert.match(cfgMedia(uid)?.media?.caption ?? '', /متوقف است/, 'store intro shows the pause');
+  await cfgTap(uid, 'vpn:store:plan:plan-eco');
+  // A sales-off plan view falls back to the store intro: a photo view.
+  assert.match(cfgMedia(uid)?.media?.caption ?? '', /متوقف است/, 'deep-linked plan view also refuses while sales are off');
+  await cfgTap(uid, 'vpn:my-services');
+  assert.match(cfgEditText(uid), /پلن اقتصادی/, 'my services still work while sales are off');
+  assert.equal((await listConfigOrders(uid)).length, 1, 'repeated store taps create no new orders');
+  const prof = profileView({ id: uid }, 'fa', {}).reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.ok(prof.includes('vpn:my-services'), 'profile links to My configs');
+});
+
+// ---- Config admin panel (Phase 4) ----
+const admMsg = (uid, text) => messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid }, text });
+const admSendText = (uid) => cfgSends(uid).at(-1)?.payload?.text ?? '';
+
+await test('config admin: non-admin is rejected on every admin action; admin opens the dashboard; /admin links to it', async () => {
+  await seedConfigCatalog();
+  await cfgTap(999, 'admin:vpn:dashboard');
+  assert.match(cfgEditText(999), /فقط ادمین/);
+  await cfgTap(999, 'admin:vpn:plans');
+  assert.match(cfgEditText(999), /فقط ادمین/);
+  await cfgTap(999, 'admin:vpn:order:approve:CG-FAKE');
+  assert.match(cfgEditText(999), /فقط ادمین/);
+  await cfgTap(999, 'admin:vpn:service:revoke:CS-FAKE');
+  assert.match(cfgEditText(999), /فقط ادمین/);
+  assert.equal((await getConfigPlans()).length, 1);
+  assert.equal((await getConfigFlags()).configSales, true);
+  await cfgTap(cfgAdmin, 'admin:vpn:dashboard');
+  assert.match(cfgEditText(cfgAdmin), /مدیریت کانفیگ/);
+  assert.match(cfgEditText(cfgAdmin), /درآمد کل کانفیگ/);
+  assert.ok(cfgEditBtns(cfgAdmin).some((b) => b.callback_data === 'admin:vpn:plans'));
+  assert.ok(cfgEditBtns(cfgAdmin).some((b) => b.callback_data === 'admin:vpn:servers'));
+  assert.ok(cfgEditBtns(cfgAdmin).some((b) => b.callback_data === 'admin:vpn:orders'));
+  assert.ok(cfgEditBtns(cfgAdmin).some((b) => b.callback_data === 'admin:vpn:services'));
+  await messageHandler({ chat: { id: cfgAdmin, type: 'private' }, from: { id: cfgAdmin }, text: '/admin' });
+  const last = cfgSends(cfgAdmin).at(-1)?.payload ?? {};
+  assert.match(last.text, /مدیریت کانفیگ/);
+  assert.ok((last.reply_markup?.inline_keyboard ?? []).flat().some((b) => b.callback_data === 'admin:vpn:dashboard'));
+});
+
+await test('config admin: dashboard stats are separate from the shop (pending, revenue, today, unpriced)', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(701);
+  await creditWallet(user.id, 2000000, 'seed-cfg-701');
+  const paid = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet' });
+  assert.ok(paid.ok, paid.code);
+  assert.ok((await payConfigOrderWithWallet(user.id, paid.order.id)).ok);
+  const unpaid = await createConfigOrder(user, cfgSel(), { paymentMethod: 'manual' });
+  assert.ok(unpaid.ok, unpaid.code);
+  await cfgTap(cfgAdmin, 'admin:vpn:dashboard');
+  const text = cfgEditText(cfgAdmin);
+  assert.match(text, /۱ در انتظار پرداخت/);
+  assert.match(text, /۱ در انتظار تحویل/);
+  assert.match(text, /امروز ۲/);
+  assert.match(text, /درآمد کل کانفیگ: 450,000 تومان/);
+  assert.match(text, /ترکیب‌های فعال بدون قیمت: ۱/);
+  const stats = await getConfigAdminStats();
+  assert.equal(stats.ordersPendingPayment, 1);
+  assert.equal(stats.ordersPendingDelivery, 1);
+  assert.equal(stats.ordersToday, 2);
+  assert.equal(stats.revenueTotalToman, 450000);
+  assert.equal(stats.unpricedCombinations, 1);
+});
+
+await test('config admin: plan create/edit/toggle/archive/move; disabling preserves historical orders', async () => {
+  const { order, service } = await cfgDeliveredService(702);
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:new');
+  assert.match(cfgEditText(cfgAdmin), /پلن جدید/);
+  await admMsg(cfgAdmin, 'پلن ویژه | Special | 👑 | 3');
+  assert.match(admSendText(cfgAdmin), /پلن ویژه/);
+  assert.equal((await getConfigPlan('special')).maxDevices, 3);
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:toggle:special');
+  assert.match(cfgEditText(cfgAdmin), /غیرفعال/);
+  assert.equal((await validateConfigSelection({ planId: 'special', durationDays: 30, volumeGb: 10, location: 'srv-de' })).code, 'PLAN_UNAVAILABLE');
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:toggle:special');
+  assert.match(cfgEditText(cfgAdmin), /فعال/);
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:archive:special');
+  assert.match(cfgEditText(cfgAdmin), /آرشیو/);
+  assert.equal((await getConfigCatalog()).plans.some((p) => p.id === 'special'), false);
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:unarchive:special');
+  assert.match(cfgEditText(cfgAdmin), /فعال/);
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:down:special');
+  assert.deepEqual((await getConfigPlans()).map((p) => p.id), ['plan-eco', 'special']);
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:up:plan-eco');
+  assert.match(cfgEditText(cfgAdmin), /اول یا آخر/);
+  // Disabling plan-eco must not touch the delivered order or service.
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:toggle:plan-eco');
+  assert.match(cfgEditText(cfgAdmin), /غیرفعال/);
+  assert.equal((await getConfigOrderAdmin(cfgAdmin, order.id)).order.status, 'active');
+  assert.equal((await getConfigService(702, service.id)).status, 'active');
+  assert.ok((await getPrivateConfig(702, service.id)).ok);
+});
+
+await test('config admin: price grid shows unbuyable cells; edit sets a price; 0 deletes the rule; bad input rejected', async () => {
+  await seedConfigCatalog();
+  await cfgTap(cfgAdmin, 'admin:vpn:prices:plan-eco');
+  assert.match(cfgEditText(cfgAdmin), /۱۰ گیگابایت/);
+  assert.match(cfgEditText(cfgAdmin), /500,000 تومان/);
+  assert.match(cfgEditText(cfgAdmin), /— غیرقابل خرید/);
+  await cfgTap(cfgAdmin, 'admin:vpn:prices:edit:plan-eco:20:60');
+  assert.match(cfgEditText(cfgAdmin), /۲۰ گیگابایت/);
+  await admMsg(cfgAdmin, '750000');
+  assert.match(admSendText(cfgAdmin), /750,000 تومان/);
+  assert.equal((await findPricingRule(await getPricingRules(), 'plan-eco', 20, 60, null)).priceToman, 750000);
+  await cfgTap(cfgAdmin, 'admin:vpn:prices:edit:plan-eco:20:60');
+  await admMsg(cfgAdmin, '0');
+  assert.match(admSendText(cfgAdmin), /— غیرقابل خرید/);
+  assert.equal(await findPricingRule(await getPricingRules(), 'plan-eco', 20, 60, null), null);
+  await cfgTap(cfgAdmin, 'admin:vpn:prices:edit:plan-eco:20:60');
+  await admMsg(cfgAdmin, 'abc');
+  assert.match(admSendText(cfgAdmin), /قیمت باید عددی/);
+});
+
+await test('config admin: server create/edit/toggle/maintenance/archive/reconcile; no fake health shown', async () => {
+  await seedConfigCatalog();
+  await cfgTap(cfgAdmin, 'admin:vpn:server:new');
+  assert.match(cfgEditText(cfgAdmin), /سرور جدید/);
+  await admMsg(cfgAdmin, 'Turkey 1 | TR | ترکیه | استانبول | 50 | vless,trojan');
+  assert.match(admSendText(cfgAdmin), /ترکیه/);
+  assert.equal((await getConfigServer('turkey-1')).city, 'استانبول');
+  assert.match(admSendText(cfgAdmin), /vless/);
+  assert.match(admSendText(cfgAdmin), /هیچ پینگ یا سرعتی نمایش داده نمی‌شود/);
+  assert.doesNotMatch(admSendText(cfgAdmin), /پینگ: |سرعت: |آپتایم: |ms\b|Mbps/);
+  await cfgTap(cfgAdmin, 'admin:vpn:server:toggle:turkey-1');
+  assert.match(cfgEditText(cfgAdmin), /آفلاین/);
+  assert.equal((await getConfigCatalog()).servers.some((s) => s.id === 'turkey-1'), false);
+  await cfgTap(cfgAdmin, 'admin:vpn:server:maint:turkey-1');
+  assert.match(cfgEditText(cfgAdmin), /تعمیرات/);
+  await cfgTap(cfgAdmin, 'admin:vpn:server:edit:city:turkey-1');
+  await admMsg(cfgAdmin, 'آنکارا');
+  assert.match(admSendText(cfgAdmin), /آنکارا/);
+  await cfgTap(cfgAdmin, 'admin:vpn:server:edit:capacity:turkey-1');
+  await admMsg(cfgAdmin, '75');
+  assert.equal((await getConfigServer('turkey-1')).capacity, 75);
+  await cfgTap(cfgAdmin, 'admin:vpn:server:edit:note:turkey-1');
+  await admMsg(cfgAdmin, 'سرور تست');
+  assert.match(admSendText(cfgAdmin), /سرور تست/);
+  await cfgTap(cfgAdmin, 'admin:vpn:server:archive:turkey-1');
+  assert.match(cfgEditText(cfgAdmin), /آرشیو/);
+  const servers = await kv.get('cfg:servers:v1');
+  const srv = servers.find((s) => s.id === 'srv-de');
+  srv.reservedCount = 99; srv.activeCount = 99;
+  await kv.set('cfg:servers:v1', servers);
+  await cfgTap(cfgAdmin, 'admin:vpn:server:reconcile:srv-de');
+  assert.match(cfgEditText(cfgAdmin), /۲ آزاد/);
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 0);
+});
+
+await test('config admin: orders list; manual payment approve/reject/cancel; slots released', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(703);
+  await creditWallet(user.id, 2000000, 'seed-cfg-703');
+  const manual = await createConfigOrder(user, cfgSel(), { paymentMethod: 'manual' });
+  assert.ok(manual.ok, manual.code);
+  await cfgTap(cfgAdmin, 'admin:vpn:orders:pending_payment');
+  assert.match(cfgEditText(cfgAdmin), new RegExp(manual.order.id));
+  await cfgTap(cfgAdmin, `admin:vpn:order:approve:${manual.order.id}`);
+  assert.match(cfgEditText(cfgAdmin), /در انتظار تحویل/);
+  assert.equal(cfgSends(user.id).filter((c) => c.payload.text.includes('پرداختت تأیید شد')).length, 1);
+  await cfgTap(cfgAdmin, `admin:vpn:order:approve:${manual.order.id}`);
+  assert.equal(cfgSends(user.id).filter((c) => c.payload.text.includes('پرداختت تأیید شد')).length, 1);
+  await cfgTap(cfgAdmin, `admin:vpn:order:reject:${manual.order.id}`);
+  assert.match(cfgEditText(cfgAdmin), /رد شد/);
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 0);
+  const c1 = await createConfigOrder(user, cfgSel(), { paymentMethod: 'manual' });
+  assert.ok(c1.ok, c1.code);
+  await cfgTap(cfgAdmin, `admin:vpn:order:cancel:${c1.order.id}`);
+  assert.match(cfgEditText(cfgAdmin), /لغوشده/);
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 0);
+  const c2 = await createConfigOrder(user, cfgSel(), { paymentMethod: 'manual' });
+  assert.ok(c2.ok, c2.code);
+  await cfgTap(cfgAdmin, `admin:vpn:order:reject:${c2.order.id}`);
+  assert.match(cfgEditText(cfgAdmin), /قابل رد نیست/);
+  const walletOrder = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet' });
+  assert.ok(walletOrder.ok, walletOrder.code);
+  assert.ok((await payConfigOrderWithWallet(user.id, walletOrder.order.id)).ok);
+  await cfgTap(cfgAdmin, `admin:vpn:order:cancel:${walletOrder.order.id}`);
+  assert.match(cfgEditText(cfgAdmin), /قابل لغو نیست/);
+  assert.equal((await rejectConfigOrder(999, user.id, c2.order.id, 'x')).code, 'FORBIDDEN');
+  assert.equal((await cancelConfigOrder(999, user.id, c2.order.id, 'x')).code, 'FORBIDDEN');
+});
+
+await test('config admin: manual delivery from the panel; repeat delivery returns the same service; no secret in admin views', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(704);
+  await creditWallet(user.id, 2000000, 'seed-cfg-704');
+  const r = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet' });
+  assert.ok(r.ok, r.code);
+  assert.ok((await payConfigOrderWithWallet(user.id, r.order.id)).ok);
+  await cfgTap(cfgAdmin, `admin:vpn:deliver:${r.order.id}`);
+  assert.match(cfgEditText(cfgAdmin), /لینک واقعی کانفیگ/);
+  await admMsg(cfgAdmin, 'vless://uuid@de.example.com:443?security=tls#de');
+  assert.match(admSendText(cfgAdmin), /فعال/);
+  const services = await listConfigServices(user.id);
+  assert.equal(services.length, 1);
+  const service = services[0];
+  assert.doesNotMatch(admSendText(cfgAdmin), /vless:\/\//);
+  assert.equal(cfgSends(user.id).filter((c) => c.payload.text.includes('vless://')).length, 0);
+  const queued = await listNotificationQueue();
+  assert.ok(queued.some((q) => q.chatId === user.id && q.text.includes('کانفیگت آماده‌ست')));
+  assert.ok(queued.every((q) => !q.text.includes('vless://')));
+  // Repeat delivery: same service, no duplicate.
+  await cfgTap(cfgAdmin, `admin:vpn:deliver:${r.order.id}`);
+  await admMsg(cfgAdmin, 'vless://uuid@de.example.com:443?security=tls#de');
+  assert.equal((await listConfigServices(user.id)).length, 1);
+  assert.equal((await listConfigServices(user.id))[0].id, service.id);
+  // Bad link: rejected, order stays pending_fulfillment.
+  const r2 = await createConfigOrder(user, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet' });
+  assert.ok(r2.ok, r2.code);
+  assert.ok((await payConfigOrderWithWallet(user.id, r2.order.id)).ok);
+  await cfgTap(cfgAdmin, `admin:vpn:deliver:${r2.order.id}`);
+  await admMsg(cfgAdmin, 'https://example.com/x');
+  assert.match(admSendText(cfgAdmin), /فرمت لینک کانفیگ نامعتبر است/);
+  assert.equal((await getConfigOrderAdmin(cfgAdmin, r2.order.id)).order.status, 'pending_fulfillment');
+  // Secret-leak sweep across every admin view.
+  const views = [];
+  await cfgTap(cfgAdmin, 'admin:vpn:dashboard'); views.push(cfgEditText(cfgAdmin));
+  await cfgTap(cfgAdmin, 'admin:vpn:plans'); views.push(cfgEditText(cfgAdmin));
+  await cfgTap(cfgAdmin, 'admin:vpn:servers'); views.push(cfgEditText(cfgAdmin));
+  await cfgTap(cfgAdmin, 'admin:vpn:orders'); views.push(cfgEditText(cfgAdmin));
+  await cfgTap(cfgAdmin, `admin:vpn:order:${r.order.id}`); views.push(cfgEditText(cfgAdmin));
+  await cfgTap(cfgAdmin, 'admin:vpn:services'); views.push(cfgEditText(cfgAdmin));
+  await cfgTap(cfgAdmin, `admin:vpn:service:${service.id}`); views.push(cfgEditText(cfgAdmin));
+  await cfgTap(cfgAdmin, `admin:vpn:history:order:${r.order.id}`); views.push(cfgEditText(cfgAdmin));
+  await cfgTap(cfgAdmin, `admin:vpn:history:service:${service.id}`); views.push(cfgEditText(cfgAdmin));
+  for (const v of views) assert.doesNotMatch(v, /vless:\/\//);
+  assert.equal((await getConfigServiceAdmin(cfgAdmin, user.id, service.id)).service.configLink, undefined);
+});
+
+await test('config admin: service revoke/restore; expired or full server blocks restore; history without secrets', async () => {
+  const { order, service } = await cfgDeliveredService(705);
+  await cfgTap(cfgAdmin, `admin:vpn:service:${service.id}`);
+  assert.match(cfgEditText(cfgAdmin), /فعال/);
+  assert.doesNotMatch(cfgEditText(cfgAdmin), /vless:\/\//);
+  await cfgTap(cfgAdmin, `admin:vpn:service:revoke:${service.id}`);
+  assert.match(cfgEditText(cfgAdmin), /لغوشده/);
+  assert.equal((await getPrivateConfig(705, service.id)).code, 'NOT_ACTIVE');
+  await cfgTap(cfgAdmin, `admin:vpn:service:restore:${service.id}`);
+  assert.match(cfgEditText(cfgAdmin), /فعال/);
+  assert.ok((await getPrivateConfig(705, service.id)).ok);
+  await cfgTap(cfgAdmin, `admin:vpn:history:service:${service.id}`);
+  assert.match(cfgEditText(cfgAdmin), /تحویل سرویس/);
+  assert.match(cfgEditText(cfgAdmin), /لغو سرویس/);
+  assert.match(cfgEditText(cfgAdmin), /بازگردانی سرویس/);
+  assert.doesNotMatch(cfgEditText(cfgAdmin), /vless:\/\//);
+  await cfgTap(cfgAdmin, `admin:vpn:history:order:${order.id}`);
+  assert.match(cfgEditText(cfgAdmin), /ایجاد سفارش/);
+  assert.match(cfgEditText(cfgAdmin), /پرداخت با کیف پول/);
+  assert.match(cfgEditText(cfgAdmin), /تحویل سرویس/);
+  // Expired revoked service cannot be restored.
+  await cfgTap(cfgAdmin, `admin:vpn:service:revoke:${service.id}`);
+  const full = await getConfigService(705, service.id);
+  full.expiresAt = Date.now() - 1000;
+  await kv.set('cfg:user:705:services:v1', [full]);
+  assert.equal((await restoreConfigService(cfgAdmin, 705, service.id)).code, 'SERVICE_EXPIRED');
+  // Full server blocks restore: fill srv-nl, then restore a revoked service on it.
+  await seedConfigCatalog();
+  const u2 = cfgUser(706);
+  await creditWallet(u2.id, 2000000, 'seed-cfg-706');
+  const a = await createConfigOrder(u2, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet' });
+  assert.ok(a.ok, a.code);
+  assert.ok((await payConfigOrderWithWallet(u2.id, a.order.id)).ok);
+  assert.ok((await deliverConfigOrder(cfgAdmin, u2.id, a.order.id, 'vless://uuid@nl.example.com:443#nl')).ok);
+  const svcA = (await listConfigServices(u2.id))[0];
+  assert.ok((await revokeConfigService(cfgAdmin, u2.id, svcA.id)).ok);
+  const b = await createConfigOrder(u2, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet' });
+  assert.ok(b.ok, b.code);
+  assert.ok((await payConfigOrderWithWallet(u2.id, b.order.id)).ok);
+  assert.ok((await deliverConfigOrder(cfgAdmin, u2.id, b.order.id, 'vless://uuid@nl.example.com:443#nl')).ok);
+  assert.equal((await restoreConfigService(cfgAdmin, u2.id, svcA.id)).code, 'NO_CAPACITY');
+  assert.equal((await restoreConfigService(999, u2.id, svcA.id)).code, 'FORBIDDEN');
+});
+
+await test('config admin: refund from the panel revokes the delivered service and returns wallet money', async () => {
+  const { order, service } = await cfgDeliveredService(707);
+  await cfgTap(cfgAdmin, `admin:vpn:order:refund:${order.id}`);
+  assert.match(cfgEditText(cfgAdmin), /بازپرداخت‌شده/);
+  assert.equal((await getConfigService(707, service.id)).status, 'revoked');
+  assert.equal((await getWallet(707)).balance, 2000000);
+});
+
+await test('config admin: sales flag toggle and location modes (all/selected/none)', async () => {
+  await seedConfigCatalog();
+  await cfgTap(cfgAdmin, 'admin:vpn:sales:off');
+  assert.match(cfgEditText(cfgAdmin), /متوقف/);
+  assert.equal((await getConfigFlags()).configSales, false);
+  await cfgTap(cfgAdmin, 'admin:vpn:sales:on');
+  assert.match(cfgEditText(cfgAdmin), /فعال/);
+  assert.equal((await getConfigFlags()).configSales, true);
+  // all: a server outside locationIds is accepted (offline one fails on status, not location).
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:locmode:plan-eco:all');
+  assert.match(cfgEditText(cfgAdmin), /همه سرورها/);
+  assert.equal((await validateConfigSelection({ planId: 'plan-eco', durationDays: 30, volumeGb: 10, location: 'srv-off' })).code, 'SERVER_OFFLINE');
+  // none: every location is rejected.
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:locmode:plan-eco:none');
+  assert.match(cfgEditText(cfgAdmin), /بدون انتخاب/);
+  assert.equal((await validateConfigSelection({ planId: 'plan-eco', durationDays: 30, volumeGb: 10, location: 'srv-de' })).code, 'LOCATION_INVALID');
+  // selected: per-server toggle removes/adds a location.
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:locmode:plan-eco:selected');
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:loc:plan-eco:srv-nl');
+  assert.equal((await validateConfigSelection({ planId: 'plan-eco', durationDays: 30, volumeGb: 10, location: 'srv-nl' })).code, 'LOCATION_INVALID');
+  await cfgTap(cfgAdmin, 'admin:vpn:plan:loc:plan-eco:srv-nl');
+  assert.equal((await validateConfigSelection({ planId: 'plan-eco', durationDays: 30, volumeGb: 10, location: 'srv-nl' })).code, undefined);
+  assert.deepEqual(configPlanLocationIds(await getConfigPlan('plan-eco'), await getConfigServers()), ['srv-de', 'srv-off', 'srv-nl']);
+});
+
+// ---- Config store hardening (Phase 6): §21 gaps ----
+await test('config phase6: terminal orders cannot be paid or delivered; unpaid cannot be delivered', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(801);
+  await creditWallet(user.id, 2000000, 'seed-cfg-801');
+  // Cancelled order: no payment, no delivery, no refund.
+  const c1 = await createConfigOrder(user, cfgSel(), { paymentMethod: 'manual', idempotencyKey: 'p6-1' });
+  assert.ok(c1.ok, c1.code);
+  assert.ok((await cancelConfigOrder(cfgAdmin, user.id, c1.order.id)).ok);
+  assert.equal((await getConfigOrder(user.id, c1.order.id)).status, 'cancelled');
+  assert.deepEqual(await payConfigOrderWithWallet(user.id, c1.order.id), { ok: false, code: 'NOT_PAYABLE' });
+  assert.deepEqual(await markConfigOrderPaid(user.id, c1.order.id, { method: 'manual', actorId: cfgAdmin }), { ok: false, code: 'NOT_PAYABLE' });
+  assert.deepEqual(await deliverConfigOrder(cfgAdmin, user.id, c1.order.id, 'vless://uuid@de.example.com:443#de'), { ok: false, code: 'NOT_DELIVERABLE' });
+  assert.deepEqual(await refundConfigOrder(null, cfgAdmin, user.id, c1.order.id), { ok: false, code: 'NOT_REFUNDABLE' });
+  // Rejected order: no payment, no delivery.
+  const c2 = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-2' });
+  assert.ok(c2.ok, c2.code);
+  assert.ok((await payConfigOrderWithWallet(user.id, c2.order.id)).ok);
+  assert.ok((await rejectConfigOrder(cfgAdmin, user.id, c2.order.id)).ok);
+  assert.deepEqual(await payConfigOrderWithWallet(user.id, c2.order.id), { ok: false, code: 'NOT_PAYABLE' });
+  assert.deepEqual(await deliverConfigOrder(cfgAdmin, user.id, c2.order.id, 'vless://uuid@de.example.com:443#de'), { ok: false, code: 'NOT_DELIVERABLE' });
+  // Unpaid order: delivery refused, order stays pending_payment, no service.
+  const c3 = await createConfigOrder(user, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet', idempotencyKey: 'p6-3' });
+  assert.ok(c3.ok, c3.code);
+  assert.deepEqual(await deliverConfigOrder(cfgAdmin, user.id, c3.order.id, 'vless://uuid@nl.example.com:443#nl'), { ok: false, code: 'NOT_DELIVERABLE' });
+  assert.equal((await getConfigOrder(user.id, c3.order.id)).status, 'pending_payment');
+  assert.equal((await listConfigServices(user.id)).length, 0, 'no service from an unpaid order');
+});
+
+await test('config phase6: order snapshot is immutable after plan and price edits', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(802);
+  await creditWallet(user.id, 2000000, 'seed-cfg-802');
+  const r = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-4' });
+  assert.ok(r.ok, r.code);
+  const before = r.order.selection;
+  // Admin renames the plan and reprices the rule afterwards.
+  assert.ok((await upsertConfigPlan(cfgAdmin, { id: 'plan-eco', nameFa: 'پلن اقتصادی جدید', nameEn: 'Economy New', icon: '🌱', serviceType: 'vpn', locationIds: ['srv-de', 'srv-nl', 'srv-off'], available: true, published: true, maxDevices: 2 })).ok);
+  assert.ok((await upsertPricingRule(cfgAdmin, { id: 'rule-10-30-de', planId: 'plan-eco', volumeGb: 10, durationDays: 30, location: 'srv-de', priceToman: 999000, originalPriceToman: 1000000, active: true })).ok);
+  assert.equal((await validateConfigSelection(cfgSel())).priceToman, 999000, 'catalog moved on');
+  const kept = (await getConfigOrder(user.id, r.order.id)).selection;
+  assert.equal(kept.planNameFa, before.planNameFa, 'plan name snapshot kept');
+  assert.equal(kept.priceToman, before.priceToman, 'price snapshot kept');
+  assert.equal(kept.pricingRuleId, before.pricingRuleId, 'rule snapshot kept');
+  assert.ok((await payConfigOrderWithWallet(user.id, r.order.id)).ok);
+  assert.equal((await getConfigOrder(user.id, r.order.id)).selection.priceToman, 450000, 'payment charges the snapshot, not the new rule');
+  assert.equal(await getBalance(user.id), 1550000);
+});
+
+await test('config phase6: failed wallet payment stays payable; top-up then pays', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(803);
+  await creditWallet(user.id, 100000, 'seed-cfg-803');
+  const r = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-5' });
+  assert.ok(r.ok, r.code);
+  assert.deepEqual(await payConfigOrderWithWallet(user.id, r.order.id), { ok: false, code: 'INSUFFICIENT', totalToman: 450000, balance: 100000 });
+  assert.equal((await getConfigOrder(user.id, r.order.id)).status, 'pending_payment');
+  await creditWallet(user.id, 400000, 'seed-cfg-803b');
+  const p = await payConfigOrderWithWallet(user.id, r.order.id);
+  assert.equal(p.ok, true); assert.equal(p.balance, 50000);
+  assert.equal((await getConfigOrder(user.id, r.order.id)).status, 'pending_fulfillment');
+});
+
+await test('config phase6: stars amount mismatch is rejected and the charge is not claimed', async () => {
+  await seedConfigCatalog();
+  const uid = 804;
+  const r = await createConfigOrder(cfgUser(uid), cfgSel(), { paymentMethod: 'stars', idempotencyKey: 'p6-6' });
+  assert.ok(r.ok, r.code);
+  const order = r.order;
+  await messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid }, successful_payment: { invoice_payload: order.id, currency: 'XTR', total_amount: 89, telegram_payment_charge_id: 'ch-wrong-amount' } });
+  assert.equal((await getConfigOrder(uid, order.id)).status, 'pending_payment', 'wrong amount never marks paid');
+  assert.match(cfgSends(uid).at(-1)?.payload?.text ?? '', /مطابقت نداشت/);
+  assert.equal(await claimChargeId('ch-wrong-amount', 'probe'), true, 'mismatched payment never claimed its charge id');
+  // The correct payment afterwards still works.
+  await messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid }, successful_payment: { invoice_payload: order.id, currency: 'XTR', total_amount: 90, telegram_payment_charge_id: 'ch-right-amount' } });
+  assert.equal((await getConfigOrder(uid, order.id)).status, 'pending_fulfillment');
+  assert.equal((await getConfigOrder(uid, order.id)).telegramPaymentChargeId, 'ch-right-amount');
+});
+
+await test('config phase6: rate limit on secret retrieval (vpn:config:get)', async () => {
+  const uid = 805;
+  const { service } = await cfgDeliveredService(uid);
+  for (let i = 0; i < 15; i++) await cfgTap(uid, `vpn:config:get:${service.id}`);
+  assert.equal(cfgSends(uid).filter((c) => /vless:\/\//.test(c.payload.text ?? '')).length, 15, 'fifteen retrievals go through');
+  await cfgTap(uid, `vpn:config:get:${service.id}`);
+  assert.match(cfgEditText(uid), /آروم‌تر/, 'sixteenth retrieval in a minute is rate-limited');
+  assert.equal(cfgSends(uid).filter((c) => /vless:\/\//.test(c.payload.text ?? '')).length, 15, 'rate-limited tap sends no link');
+});
+
+await test('config phase6: concurrent orders compete for the last slot; concurrent delivery creates one service', async () => {
+  await seedConfigCatalog();
+  const a = cfgUser(806), b = cfgUser(807);
+  const [r1, r2] = await Promise.all([
+    createConfigOrder(a, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet', idempotencyKey: 'p6-7a' }),
+    createConfigOrder(b, cfgSel({ location: 'srv-nl' }), { paymentMethod: 'wallet', idempotencyKey: 'p6-7b' }),
+  ]);
+  const oks = [r1, r2].filter((r) => r.ok);
+  assert.equal(oks.length, 1, 'exactly one order wins the last srv-nl slot');
+  assert.ok(['NO_CAPACITY', 'LOCKED'].includes([r1, r2].find((r) => !r.ok).code), 'loser fails closed');
+  assert.equal((await getConfigServer('srv-nl')).reservedCount, 1, 'no double booking');
+  assert.equal((await listAllConfigOrders(10)).filter((o) => o.location === 'srv-nl').length, 1);
+  // Same user, two concurrent orders on srv-de (capacity 2): each is ok or
+  // lock-limited, and the counter always matches the successes.
+  const c = cfgUser(808);
+  const [r3, r4] = await Promise.all([
+    createConfigOrder(c, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-8a' }),
+    createConfigOrder(c, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-8b' }),
+  ]);
+  for (const r of [r3, r4]) assert.ok(r.ok || r.code === 'LOCKED', `concurrent same-user order: ${r.code ?? 'ok'}`);
+  const oks2 = [r3, r4].filter((r) => r.ok);
+  assert.ok(oks2.length >= 1, 'at least one same-user order lands');
+  assert.equal((await getConfigServer('srv-de')).reservedCount, oks2.length, 'counter matches successes');
+  // Concurrent delivery of the same paid order: one service, no double slot.
+  const winner = oks[0].order;
+  await creditWallet(winner.userId, 1000000, 'seed-cfg-806');
+  assert.ok((await payConfigOrderWithWallet(winner.userId, winner.id)).ok);
+  const [d1, d2] = await Promise.all([
+    deliverConfigOrder(cfgAdmin, winner.userId, winner.id, 'vless://uuid@nl.example.com:443#nl'),
+    deliverConfigOrder(cfgAdmin, winner.userId, winner.id, 'vless://uuid@nl.example.com:443#nl'),
+  ]);
+  assert.ok(d1.ok || d2.ok, 'at least one delivery lands');
+  assert.equal((await listConfigServices(winner.userId)).length, 1, 'concurrent delivery creates exactly one service');
+  assert.equal((await getConfigServer('srv-nl')).activeCount, 1);
+});
+
+await test('config phase6: KV write failure during order creation fails closed, no slot leak', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(809);
+  __test.failKvSet = true;
+  let r;
+  try { r = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-9' }); }
+  catch (e) { r = { ok: false, code: 'THREW:' + (e?.message ?? String(e)) }; }
+  __test.failKvSet = false;
+  assert.equal(r.ok, false, 'no order on write failure');
+  assert.equal(r.code, 'LOCKED', 'lock acquisition fails closed while KV writes fail');
+  assert.equal((await getConfigServer('srv-de')).reservedCount, 0, 'no slot held for a failed order');
+  assert.equal((await listConfigOrders(user.id)).length, 0);
+  // The store recovers as soon as KV is back.
+  const r2 = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-9b' });
+  assert.equal(r2.ok, true, r2.code);
+});
+
+await test('config phase6: renewal of revoked service denied; renewal after expiry works; exact expiry math', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(810);
+  await creditWallet(user.id, 3000000, 'seed-cfg-810');
+  const { order } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-10' });
+  assert.ok((await payConfigOrderWithWallet(user.id, order.id)).ok);
+  const d = await deliverConfigOrder(cfgAdmin, user.id, order.id, 'vless://uuid@de.example.com:443#de');
+  assert.ok(d.ok, d.code);
+  const service = d.service;
+  assert.equal(service.expiresAt - service.activatedAt, 30 * 86400000, 'expiry is exactly durationDays');
+  // Revoked service cannot be renewed (store + UI).
+  assert.ok((await revokeConfigService(cfgAdmin, user.id, service.id)).ok);
+  assert.deepEqual(await createConfigRenewalOrder(user, service.id, 30, { paymentMethod: 'wallet', idempotencyKey: 'p6-11' }), { ok: false, code: 'SERVICE_NOT_RENEWABLE' });
+  await cfgTap(user.id, `vpn:renew:${service.id}`);
+  assert.match(cfgEditText(user.id), /قابل تمدید نیست/);
+  // Restore, then expire, then renew: the expired service renews and extends.
+  assert.ok((await restoreConfigService(cfgAdmin, user.id, service.id)).ok);
+  assert.equal((await expireConfigServicesForUser(user.id, Date.now() + 31 * 86400000)).expired, 1);
+  const ren = await createConfigRenewalOrder(user, service.id, 30, { paymentMethod: 'wallet', idempotencyKey: 'p6-12' });
+  assert.equal(ren.ok, true, ren.code);
+  assert.ok((await payConfigOrderWithWallet(user.id, ren.order.id)).ok);
+  const rd = await deliverConfigOrder(cfgAdmin, user.id, ren.order.id, null);
+  assert.equal(rd.ok, true, rd.code);
+  assert.equal(rd.renewed, true);
+  const renewed = await getConfigService(user.id, service.id);
+  assert.equal(renewed.status, 'active');
+  assert.ok(renewed.expiresAt > service.expiresAt, 'expiry extended past the old date');
+  assert.equal(renewed.volumeGbRemaining, 20, 'renewal adds its volume');
+  assert.equal((await getPrivateConfig(user.id, service.id)).configLink, 'vless://uuid@de.example.com:443#de', 'same link keeps working');
+});
+
+await test('config phase6: expiry notifies the customer once; audit log never carries the secret', async () => {
+  await seedConfigCatalog();
+  const user = cfgUser(811);
+  await creditWallet(user.id, 2000000, 'seed-cfg-811');
+  const { order } = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-13' });
+  assert.ok((await payConfigOrderWithWallet(user.id, order.id)).ok);
+  const d = await deliverConfigOrder(cfgAdmin, user.id, order.id, 'vless://uuid@de.example.com:443#de');
+  assert.ok(d.ok, d.code);
+  const service = d.service;
+  // Near-expiry shows up in the admin stats before it expires. The stats
+  // read the admin index, so the direct edit must touch both records.
+  const near = await getConfigService(user.id, service.id);
+  near.expiresAt = Date.now() + 5 * 86400000;
+  await kv.set(`cfg:user:${user.id}:services:v1`, [near]);
+  const idx = await kv.get('cfg:services:v1');
+  const hit = (idx ?? []).find((s) => s.id === service.id);
+  if (hit) { hit.expiresAt = near.expiresAt; await kv.set('cfg:services:v1', idx); }
+  assert.equal((await getConfigAdminStats()).servicesNearExpiry, 1);
+  const ex = await expireConfigServicesForUser(user.id, Date.now() + 31 * 86400000);
+  assert.equal(ex.expired, 1);
+  const notes = (await listNotificationQueue(200)).filter((q) => q.dedupeKey === `cfg:expired:${service.id}`);
+  assert.equal(notes.length, 1, 'one expiry notification');
+  assert.match(notes[0].text, /منقضی شد/);
+  assert.doesNotMatch(notes[0].text, /vless:\/\//, 'expiry notice never carries the link');
+  assert.equal((await expireConfigServicesForUser(user.id, Date.now() + 32 * 86400000)).expired, 0);
+  assert.equal((await listNotificationQueue(200)).filter((q) => q.dedupeKey === `cfg:expired:${service.id}`).length, 1, 'second sweep does not re-notify');
+  assert.equal((await getConfigAdminStats()).servicesExpired, 1);
+  // Audit log across delivery + revoke carries no secret: revoke a second,
+  // still-active service (an expired one is already dead, not revokable).
+  const r2 = await createConfigOrder(user, cfgSel(), { paymentMethod: 'wallet', idempotencyKey: 'p6-13b' });
+  assert.ok(r2.ok, r2.code);
+  assert.ok((await payConfigOrderWithWallet(user.id, r2.order.id)).ok);
+  const d2 = await deliverConfigOrder(cfgAdmin, user.id, r2.order.id, 'vless://uuid@de.example.com:443#de');
+  assert.ok(d2.ok, d2.code);
+  assert.ok((await revokeConfigService(cfgAdmin, user.id, d2.service.id)).ok);
+  const audit = await listAuditLog(200);
+  assert.ok(audit.length > 0);
+  for (const entry of audit) assert.doesNotMatch(JSON.stringify(entry), /vless:\/\//, `audit entry ${entry.action} leaks the link`);
+});
+
+await test('config phase6: empty catalog and disabled plan are hidden; profile never carries the secret', async () => {
+  // No seed: sales on, zero plans -> the store says so, with no plan buttons.
+  await setConfigFlags(cfgAdmin, { configSales: true });
+  const uid = 812;
+  await cfgTap(uid, 'vpn:store');
+  const m = cfgMedia(uid);
+  assert.match(m?.media?.caption ?? '', /هنوز پلنی ثبت نشده/);
+  assert.ok(!(m?.reply_markup?.inline_keyboard ?? []).flat().some((b) => String(b.callback_data ?? '').startsWith('vpn:store:plan:')), 'no plan buttons without plans');
+  // Seed, then disable the only plan: it disappears from the catalog.
+  await seedConfigCatalog();
+  assert.equal((await getConfigCatalog()).plans.length, 1);
+  const plan = await getConfigPlan('plan-eco');
+  assert.ok((await upsertConfigPlan(cfgAdmin, { ...plan, available: false })).ok);
+  assert.equal((await getConfigCatalog()).plans.length, 0, 'disabled plan hidden from catalog');
+  assert.equal((await validateConfigSelection(cfgSel())).code, 'PLAN_UNAVAILABLE');
+  // Re-upserting the same plan replaces it, never duplicates it.
+  assert.ok((await upsertConfigPlan(cfgAdmin, { ...plan, available: true })).ok);
+  assert.equal((await getConfigPlans()).length, 1, 'upsert replaces, never duplicates');
+  // Profile never carries the secret, even for a delivered service.
+  const { service } = await cfgDeliveredService(uid);
+  const prof = profileView({ id: uid }, 'fa', {});
+  assert.doesNotMatch(JSON.stringify(prof), /vless:\/\//, 'profile never carries the config link');
+  assert.ok((prof.reply_markup?.inline_keyboard ?? []).flat().some((b) => b.callback_data === 'vpn:my-services'), 'profile still links to My configs');
+});
+
 console.log(`TESTS PASS (${passed})`);
 
 

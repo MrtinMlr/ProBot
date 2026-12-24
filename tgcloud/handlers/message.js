@@ -19,6 +19,9 @@ import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, claimChargeId, getTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
+import { getConfigOrder, findConfigOrder, markConfigOrderPaid, deliverConfigOrder, getConfigPlan, getConfigPlans, getConfigServer, getConfigServers, getConfigDurations, getConfigVolumes, getPricingRules, findPricingRule, upsertConfigPlan, upsertConfigServer, upsertPricingRule, removePricingRule, getConfigOrderAdmin, listAllConfigServices } from '../lib/config_store.js';
+import { getCfgAdminWaiting, slugify, parseToman, parseProtocols, adminConfigPlanView, adminConfigPricesView, adminConfigServerView, adminConfigOrderView, adminConfigErrorText } from '../lib/config_admin.js';
+import { configStarsForToman } from '../lib/config_ui.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { setMarketingOptOut } from '../lib/marketing.js';
 import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listGiftCards, listUserGiftCards, setGiftWaiting, getGiftWaiting, setGiftCreateWaiting, getGiftCreateWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
@@ -75,6 +78,50 @@ export default async function (payload) {
       ...(topup ? ['', `🧾 ${fa?'شماره شارژ':'Top-up ID'}: ${topup.id}`,
         `💵 ${fa?'مبلغ شارژ':'Top-up amount'}: ${topup.amountToman.toLocaleString('en-US')} ${fa?'تومان':'Toman'}`,
         `👛 ${fa?'موجودی کیف پول':'Wallet balance'}: ${balance.toLocaleString('en-US')} ${fa?'تومان':'Toman'}`] : []),
+    ].join('\n'), reply_markup: mainMenu(lang) });
+  }
+  if (payment && String(payment.invoice_payload ?? '').startsWith('CG-')) {
+    const orderId = payment.invoice_payload;
+    const order = await getConfigOrder(user.id, orderId);
+    if (order && (order.status === 'pending_fulfillment' || order.status === 'active')
+        && payment.telegram_payment_charge_id && order.telegramPaymentChargeId !== payment.telegram_payment_charge_id) {
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ پرداخت تکراری سفارش کانفیگ\n🧾 ${order.id}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بازپرداخت دستی استارز.` }); } catch {}
+      return send({ text: lang==='fa' ? '⚠️ این سفارش کانفیگ قبلاً پرداخت شده و پرداخت دوم ثبت نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This config order was already paid; the second payment was not recorded. Contact support for a Stars refund.', reply_markup: mainMenu(lang) });
+    }
+    const expectedStars = order ? configStarsForToman(order.selection?.priceToman) : null;
+    const valid = order && payment.currency === 'XTR' && payment.total_amount === expectedStars
+      && order.status === 'pending_payment' && !isExpired(order)
+      && await claimChargeId(payment.telegram_payment_charge_id, order.id);
+    if (!order) {
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز بدون سفارش کانفیگ پیدا‌شده\n🧾 payload: ${orderId}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}${user.username ? ' @' + user.username : ''}\n🔖 charge: ${payment.telegram_payment_charge_id ?? '—'}\nنیازمند بررسی و بازپرداخت دستی استارز.` }); } catch {}
+      return send({ text: lang==='fa' ? '⚠️ پرداخت استارز دریافت شد ولی سفارش کانفیگت پیدا نشد و چیزی ثبت نشد. ادمین خبردار شد؛ برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but your config order was not found and nothing was recorded. Admin was alerted; contact support for a refund.', reply_markup: mainMenu(lang) });
+    }
+    if (!valid) {
+      return send({ text: lang==='fa' ? '❌ پرداخت با فاکتور مطابقت نداشت و سفارش کانفیگ پرداخت‌شده ثبت نشد. با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; the config order was not marked paid. Contact support.', reply_markup: mainMenu(lang) });
+    }
+    const marked = await markConfigOrderPaid(user.id, order.id, { method: 'stars', telegramPaymentChargeId: payment.telegram_payment_charge_id });
+    if (!marked.ok) {
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز کانفیگ ثبت نشد\n🧾 ${orderId}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nکد: ${marked.code}\nنیازمند بررسی دستی.` }); } catch {}
+      return send({ text: lang==='fa' ? '⚠️ پرداخت استارز دریافت شد ولی ثبت سفارش کانفیگ انجام نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but the config order could not be recorded. Admin was alerted; contact support.', reply_markup: mainMenu(lang) });
+    }
+    if (!marked.already) {
+      try {
+        await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
+          '⭐ پرداخت موفق استارز (کانفیگ)', '',
+          `🧾 شماره سفارش: ${order.id}`,
+          `🛍 پلن: ${order.selection?.planNameFa ?? order.selection?.planId}`,
+          `⭐ مبلغ: ${payment.total_amount} Stars`,
+          `👤 مشتری: ${user.username ? '@' + user.username : (user.first_name ?? '—')}`,
+          `🆔 شناسه مشتری: ${user.id}`,
+        ].join('\n') });
+      } catch {}
+    }
+    return send({ text: [
+      lang==='fa' ? '✅ پرداخت استارز با موفقیت انجام شد!' : '✅ Stars payment successful!',
+      '', `🧾 ${lang==='fa'?'شماره سفارش':'Order ID'}: ${order.id}`,
+      `🛍 ${lang==='fa' ? order.selection?.planNameFa : order.selection?.planNameEn}`,
+      `⭐ ${payment.total_amount} Stars`,
+      '', lang==='fa' ? 'سفارش کانفیگ ثبت شد و تحویل دستی شروع می‌شود. برای پیگیری با پشتیبانی در تماس باش.' : 'Your config order is confirmed and manual delivery will start. Contact support to follow up.',
     ].join('\n'), reply_markup: mainMenu(lang) });
   }
   if (payment) {
@@ -275,6 +322,17 @@ export default async function (payload) {
         try { await api.sendMessage({ chat_id: uid, text: `✅ پرداختت تأیید شد و کیف پولت شارژ شد.\n🧾 ${topup.id}\n💵 ${topup.amountToman.toLocaleString('en-US')} تومان\n👛 موجودی: ${r.balance.toLocaleString('en-US')} تومان` }); } catch {}
         return send({ text: `✅ شارژ ${topup.id} تأیید و کیف پول کاربر ${uid} شارژ شد.` });
       }
+      if (/^CG-/i.test(targetId)) {
+        const summary = await findConfigOrder(targetId.toUpperCase());
+        const uid = Number(uidRaw) || summary?.userId;
+        if (!uid) return send({ text: 'سفارش کانفیگ پیدا نشد. شناسه کاربر رو هم بده: /paid CG-ID USER_ID' });
+        const r = await markConfigOrderPaid(uid, targetId.toUpperCase(), { method: 'manual', actorId: user.id });
+        if (!r.ok) return send({ text: `❌ تأیید پرداخت کانفیگ انجام نشد (${r.code}).` });
+        if (r.already) return send({ text: `ℹ️ سفارش کانفیگ ${targetId} قبلاً پرداخت‌شده بود.` });
+        await auditLog('config.order.paid.manual', user.id, { orderId: targetId.toUpperCase(), uid }).catch(() => {});
+        try { await api.sendMessage({ chat_id: uid, text: `✅ پرداختت تأیید شد و سفارش کانفیگت ثبت شد. تحویل دستی شروع می‌شود.\n🧾 ${targetId}` }); } catch {}
+        return send({ text: `✅ پرداخت سفارش کانفیگ ${targetId} تأیید شد و وضعیتش «در انتظار تحویل» شد.` });
+      }
       const all = await listAllOrders(500);
       const summary = all.find((o) => o.id === targetId.toUpperCase());
       const uid = Number(uidRaw) || summary?.userId;
@@ -409,10 +467,134 @@ export default async function (payload) {
       `⏳ در انتظار پرداخت: ${all.filter((o) => o.status === 'pending_payment').length}`,
       `↩️ بازپرداخت‌شده: ${all.filter((o) => o.status === 'refunded').length}`,
       `💵 مجموع فروش پرداخت‌شده: $${paid.reduce((a, o) => a + (o.priceUsd ?? 0), 0).toFixed(2)}`,
-      '', 'دستورها: /orders · /paid ORDER_ID · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off · /walletlock USER_ID on|off · /giftcard AMOUNT · /vipgrant USER_ID DAYS · /export orders|users'].join('\n') });
+      '', '🚀 مدیریت کانفیگ: دکمه زیر', 'دستورها: /orders · /paid ORDER_ID · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off · /walletlock USER_ID on|off · /giftcard AMOUNT · /vipgrant USER_ID DAYS · /export orders|users'].join('\n'),
+      reply_markup: { inline_keyboard: [[{ text: '🚀 مدیریت کانفیگ', callback_data: 'admin:vpn:dashboard' }]] } });
   }
   if (commands[command]) return send(await views[commands[command]]());
 
+  // Config admin text input (Phase 4): the admin's next plain text
+  // answers a prompt opened from the admin panel. Admin only, ahead of
+  // every other prompt: an admin typing a price or a config link must
+  // never be treated as a discount code or a product search. The link
+  // itself is never echoed back in any reply.
+  if (!command.startsWith('/') && !action && isAdmin) {
+    const waiting = await getCfgAdminWaiting(user.id);
+    if (waiting) {
+      await clearAllWaiting(user.id);
+      const errView = (code, back) => ({ text: `❌ ${adminConfigErrorText(code, lang)}`, reply_markup: { inline_keyboard: [navRow(lang, back)] } });
+      const planViewFor = async (planId) => {
+        const plan = await getConfigPlan(planId);
+        if (!plan) return errView('NOT_FOUND', 'admin:vpn:plans');
+        const [servers, durations, volumes, rules] = await Promise.all([getConfigServers(), getConfigDurations(), getConfigVolumes(), getPricingRules()]);
+        return adminConfigPlanView(plan, servers, durations, volumes, rules, lang);
+      };
+      const pricesViewFor = async (planId) => {
+        const plan = await getConfigPlan(planId);
+        if (!plan) return errView('NOT_FOUND', 'admin:vpn:plans');
+        const [durations, volumes, rules] = await Promise.all([getConfigDurations(), getConfigVolumes(), getPricingRules()]);
+        return adminConfigPricesView(plan, durations, volumes, rules, lang);
+      };
+      const serverViewFor = async (serverId) => {
+        const server = await getConfigServer(serverId);
+        if (!server) return errView('NOT_FOUND', 'admin:vpn:servers');
+        const [plans, services] = await Promise.all([getConfigPlans(), listAllConfigServices(200)]);
+        return adminConfigServerView(server, plans, services, lang);
+      };
+      const orderViewFor = async (orderId) => {
+        const r = await getConfigOrderAdmin(user.id, orderId);
+        if (!r.ok) return errView(r.code, 'admin:vpn:orders');
+        return adminConfigOrderView(r.order, lang);
+      };
+      if (waiting.kind === 'plan-new') {
+        const parts = text.split('|').map((x) => x.trim());
+        const [nameFa, nameEn, icon, devicesRaw] = parts;
+        const devices = Number(devicesRaw);
+        const id = slugify(nameEn);
+        if (parts.length !== 4 || !nameFa || !nameEn || !icon || !id || !Number.isInteger(devices) || devices < 1)
+          return send(errView('INVALID_NAME', 'admin:vpn:plans'));
+        if (await getConfigPlan(id)) return send(errView('DUPLICATE_ID', 'admin:vpn:plans'));
+        const r = await upsertConfigPlan(user.id, { id, nameFa, nameEn, icon: icon.slice(0, 20), serviceType: 'vpn', locationIds: [], locationMode: 'selected', available: true, published: true, maxDevices: devices });
+        if (!r.ok) return send(errView(r.code, 'admin:vpn:plans'));
+        return send(await planViewFor(id));
+      }
+      if (waiting.kind === 'plan-name' || waiting.kind === 'plan-icon' || waiting.kind === 'plan-devices') {
+        const plan = await getConfigPlan(waiting.planId);
+        if (!plan) return send(errView('NOT_FOUND', 'admin:vpn:plans'));
+        let patch = null;
+        if (waiting.kind === 'plan-name') {
+          const [nameFa, nameEn] = text.split('|').map((x) => x.trim());
+          if (!nameFa || !nameEn) return send(errView('INVALID_NAME', `admin:vpn:plan:${plan.id}`));
+          patch = { nameFa, nameEn };
+        } else if (waiting.kind === 'plan-icon') {
+          if (!text.trim()) return send(errView('INVALID_NAME', `admin:vpn:plan:${plan.id}`));
+          patch = { icon: text.trim().slice(0, 20) };
+        } else {
+          const devices = Number(text.replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g, ''));
+          if (!Number.isInteger(devices) || devices < 1) return send(errView('INVALID_MAX_DEVICES', `admin:vpn:plan:${plan.id}`));
+          patch = { maxDevices: devices };
+        }
+        const r = await upsertConfigPlan(user.id, { ...plan, ...patch });
+        if (!r.ok) return send(errView(r.code, `admin:vpn:plan:${plan.id}`));
+        return send(await planViewFor(plan.id));
+      }
+      if (waiting.kind === 'server-new') {
+        const parts = text.split('|').map((x) => x.trim());
+        const [name, countryRaw, countryFa, city, capacityRaw, protocolsRaw] = parts;
+        const country = (countryRaw ?? '').toUpperCase();
+        const capacity = parseToman(capacityRaw);
+        const protocols = parseProtocols(protocolsRaw ?? 'vless');
+        const id = slugify(name);
+        if (parts.length < 5 || !name || !/^[A-Z]{2}$/.test(country) || !countryFa || !id)
+          return send(errView('INVALID_COUNTRY', 'admin:vpn:servers'));
+        if (capacity == null || capacity < 0) return send(errView('INVALID_CAPACITY', 'admin:vpn:servers'));
+        if (!protocols) return send(errView('INVALID_PROTOCOLS', 'admin:vpn:servers'));
+        if (await getConfigServer(id)) return send(errView('DUPLICATE_ID', 'admin:vpn:servers'));
+        const r = await upsertConfigServer(user.id, { id, name, country, countryFa, city: city || null, protocols, status: 'online', capacity, published: true, note: null });
+        if (!r.ok) return send(errView(r.code, 'admin:vpn:servers'));
+        return send(await serverViewFor(id));
+      }
+      if (waiting.kind === 'server-name' || waiting.kind === 'server-city' || waiting.kind === 'server-capacity' || waiting.kind === 'server-note') {
+        const server = await getConfigServer(waiting.serverId);
+        if (!server) return send(errView('NOT_FOUND', 'admin:vpn:servers'));
+        let patch = null;
+        if (waiting.kind === 'server-name') {
+          if (!text.trim()) return send(errView('INVALID_NAME', `admin:vpn:server:${server.id}`));
+          patch = { name: text.trim().slice(0, 100) };
+        } else if (waiting.kind === 'server-city') patch = { city: text.trim().slice(0, 100) || null };
+        else if (waiting.kind === 'server-capacity') {
+          const capacity = parseToman(text);
+          if (capacity == null || capacity < 0) return send(errView('INVALID_CAPACITY', `admin:vpn:server:${server.id}`));
+          patch = { capacity };
+        } else patch = { note: text.trim().slice(0, 500) || null };
+        const r = await upsertConfigServer(user.id, { ...server, ...patch });
+        if (!r.ok) return send(errView(r.code, `admin:vpn:server:${server.id}`));
+        return send(await serverViewFor(server.id));
+      }
+      if (waiting.kind === 'price') {
+        const price = parseToman(text);
+        if (price == null) return send(errView('INVALID_PRICE', `admin:vpn:prices:${waiting.planId}`));
+        const rules = await getPricingRules();
+        const existing = findPricingRule(rules, waiting.planId, waiting.gb, waiting.days, null);
+        if (price === 0) {
+          if (existing) {
+            const r = await removePricingRule(user.id, existing.id);
+            if (!r.ok) return send(errView(r.code, `admin:vpn:prices:${waiting.planId}`));
+          }
+        } else {
+          const r = existing
+            ? await upsertPricingRule(user.id, { ...existing, priceToman: price })
+            : await upsertPricingRule(user.id, { id: `ru-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, planId: waiting.planId, volumeGb: waiting.gb, durationDays: waiting.days, location: null, priceToman: price, active: true });
+          if (!r.ok) return send(errView(r.code, `admin:vpn:prices:${waiting.planId}`));
+        }
+        return send(await pricesViewFor(waiting.planId));
+      }
+      if (waiting.kind === 'deliver') {
+        const r = await deliverConfigOrder(user.id, waiting.userId, waiting.orderId, text);
+        if (!r.ok) return send(errView(r.code, `admin:vpn:order:${waiting.orderId}`));
+        return send(await orderViewFor(waiting.orderId));
+      }
+    }
+  }
   // An active discount-code prompt owns the next plain text, ahead of
   // every other prompt and the default product search: a code like
   // "Golden" must never be treated as a search query, even if a stale
