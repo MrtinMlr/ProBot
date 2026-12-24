@@ -1431,6 +1431,40 @@ await test('legacy tgconfirm button: Stars order needs no live rate', async () =
   assert.equal(orders[0].rateLocked, true);
 });
 
+await test('legacy tgconfirm repeatedly: fat order history cannot break payment', async () => {
+  // Production failure 2026-12-24: invoice/order existed but payment
+  // section never opened and every tap said "سفارش ساخته نشد". Cause:
+  // orders array outgrew the 64KB KV value cap (count cap was 200,
+  // each order ~1KB), so create/update writes threw. Simulate the real
+  // cap with a heavy history and tap the legacy button repeatedly.
+  __test.kvMaxBytes = 65536;
+  const fat = Array.from({ length: 140 }, (_, i) => ({
+    id: `PB-OLD${i}`, userId: 3003, username: 'xctea', targetUsername: 'xctea',
+    productId: 'tg-stars-50', nameFa: 'استارز تلگرام', nameEn: 'Telegram Stars',
+    productSnapshot: { id: 'tg-stars-50', category: 'telegram', subcategory: 'tg-stars', nameFa: 'استارز تلگرام', nameEn: 'Telegram Stars', listPriceUsd: 0.75, tonAmount: null, pricing: 'toman', available: true, durationMonths: null, slaHours: null, badges: [] },
+    priceUsd: 0.75, priceTon: null, priceToman: 270000, paymentMethod: 'card',
+    discountCode: null, discount: 0, status: 'cancelled',
+    activationStatus: 'not_started', timeline: [{ at: Date.now() - i * 1000, event: 'created', status: 'pending_payment' }],
+    createdAt: Date.now() - (i + 2) * 3600000, expiresAt: Date.now() - i * 3600000,
+  }));
+  assert.ok(Buffer.byteLength(JSON.stringify(fat)) > 65536, 'seed really exceeds KV cap');
+  __test.store.set('orders:3003', fat);
+  __test.fetchHandler = async () => { throw new Error('rate fetch must not happen for Stars'); };
+  for (let tap = 0; tap < 3; tap++) {
+    __test.apiCalls.length = 0;
+    await callbackHandler({ id: `cb-fat-${tap}`, data: 'shop:tgconfirm:card:tg-stars-50:xctea',
+      from: { id: 3003, username: 'xctea', first_name: 'M' },
+      message: { chat: { id: 3003, type: 'private' }, message_id: 9 } });
+    const texts = __test.apiCalls.map((c) => c.payload?.text ?? '').join('\n');
+    assert.ok(!texts.includes('سفارش ساخته نشد'), `tap ${tap} must reach payment, got: ${texts.slice(0, 200)}`);
+    assert.match(texts, /270,000/);
+    const stored = __test.store.get('orders:3003');
+    assert.ok(Buffer.byteLength(JSON.stringify(stored)) <= 65536, 'stored orders fit KV cap');
+    assert.ok(stored.some((o) => o.status === 'pending_payment' && o.priceToman === 270000), 'pending order persisted');
+  }
+  __test.kvMaxBytes = 0;
+});
+
 await test('security: group chat renders nothing, group callback blocked', async () => {
   const before = __test.apiCalls.length;
   await messageHandler({ chat: { id: -1001, type: 'supergroup' }, from: { id: 1901 }, text: '/profile' });

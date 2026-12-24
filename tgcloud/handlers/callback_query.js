@@ -566,6 +566,15 @@ export default async function (payload) {
         info=await effectiveDiscountInfo(user.id,pay[2],{excludePromo:true});
         order=await createOrder(user,product,rate,{paymentMethod:pay[1],discount:info.percent,discountCode:null,targetUsername});
       }
+      // Recovery: an earlier tap may have persisted the order (invoice
+      // created) but died before showing payment. Reuse that pending
+      // order instead of dead-ending on "order could not be created".
+      if(!order){
+        const existing=await listOrders(user.id);
+        order=existing.find((o)=>o.productId===product.id&&o.paymentMethod===pay[1]
+          &&(o.targetUsername??null)===(targetUsername??null)
+          &&o.status==='pending_payment'&&Date.now()-(o.createdAt??0)<86400000)??null;
+      }
       if(!order){ view={text:stars
           ? (lang==='fa'?'❌ سفارش ساخته نشد. چند ثانیه بعد دوباره بزن.':'❌ Order could not be created. Try again shortly.')
           : (lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.'),

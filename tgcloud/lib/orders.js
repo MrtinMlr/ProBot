@@ -8,6 +8,42 @@ export { isExpired };
 // No passwords or account credentials are ever collected here.
 const key = (userId) => `orders:${userId}`;
 const MAX_ORDERS = 200;
+// KV values cap at 64KB. One order serializes to ~1KB, so a count-only
+// cap of 200 silently breaks every write once a user passes ~60 orders:
+// createOrder's kv.set throws (order "not created") and updateOrder's
+// kv.set throws while attaching the payment link (invoice exists, user
+// never reaches payment). Prune by serialized bytes on every write,
+// dropping oldest terminal orders first and never the order being
+// written. Admin index summaries live on in the index for dropped rows.
+const KV_VALUE_BUDGET = 48000;
+const byteLen = (v) => { const s = JSON.stringify(v); try { return new TextEncoder().encode(s).length; } catch { return s.length * 2; } };
+function pruneByBytes(list, keepId = null) {
+  const out = list.slice(0, MAX_ORDERS);
+  while (out.length > 1 && byteLen(out) > KV_VALUE_BUDGET) {
+    let i = -1;
+    for (let j = out.length - 1; j >= 0; j--) {
+      if (out[j].id !== keepId && ['cancelled', 'expired', 'refunded'].includes(out[j].status)) { i = j; break; }
+    }
+    if (i < 0) for (let j = out.length - 1; j >= 0; j--) if (out[j].id !== keepId) { i = j; break; }
+    if (i < 0) break;
+    out.splice(i, 1);
+  }
+  return out;
+}
+async function saveOrders(userId, orders, keepId = null) {
+  let list = pruneByBytes(orders, keepId);
+  try { await kv.set(key(userId), list); return list; } catch { /* prune harder below */ }
+  while (list.length > 1) {
+    list = pruneByBytes(list.slice(0, Math.max(1, Math.floor(list.length / 2))), keepId);
+    // keepId may have been sliced off if it was not newest; re-add it.
+    if (keepId && !list.some((o) => o.id === keepId)) {
+      const kept = orders.find((o) => o.id === keepId);
+      if (kept) list = pruneByBytes([kept, ...list], keepId);
+    }
+    try { await kv.set(key(userId), list); return list; } catch { /* keep pruning */ }
+  }
+  return null;
+}
 
 // Honest read: error is distinguishable from "no orders".
 export async function listOrdersResult(userId) {
@@ -98,8 +134,10 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   // order is cancelled/expires, consumed only when it is paid.
   if (order.discountCode && !await reserveDiscount(order.discountCode, user.id, order.id)) return null;
   orders.unshift(order);
-  try{await kv.set(key(user.id), orders.slice(0, MAX_ORDERS));}
-  catch{if(order.discountCode)await releaseDiscount(order.discountCode,order.id);return null;}
+  if (!await saveOrders(user.id, orders, order.id)) {
+    if (order.discountCode) await releaseDiscount(order.discountCode, order.id);
+    return null;
+  }
   await indexOrder(order);
   // The applied promo now lives on this order; clear the applied state so
   // the same code cannot discount a second pending order. Quota itself is
@@ -160,7 +198,9 @@ async function updateOrderInner(userId, orderId, patch) {
   if ((safe.status && safe.status !== prev.status) || (safe.activationStatus && safe.activationStatus !== prev.activationStatus) || safe.refundStatus)
     orders[i].timeline = [...(prev.timeline ?? []), { at: Date.now(), event: safe.activationStatus && safe.activationStatus !== prev.activationStatus ? `activation:${safe.activationStatus}` : safe.status ? `status:${safe.status}` : `refund:${safe.refundStatus}`, status: orders[i].status, activationStatus: orders[i].activationStatus ?? null }].slice(-50);
   orders[i].updatedAt = Date.now();
-  await kv.set(key(userId), orders.slice(0, MAX_ORDERS));
+  // Never throw here: a failed write while attaching a payment link
+  // used to kill the handler after the invoice was already created.
+  if (!await saveOrders(userId, orders, orders[i].id)) return null;
   await indexOrder(orders[i]);
   // Discount quota is consumed exactly here: first transition to paid.
   if (wasPending && orders[i].status === 'paid' && orders[i].discountCode)
@@ -188,7 +228,7 @@ async function indexOrderInner(order) {
     const summary = orderSummary(order);
     const i = list.findIndex((o) => o.id === order.id);
     if (i >= 0) list[i] = summary; else list.unshift(summary);
-    await kv.set(ADMIN_ORDERS_KEY, list.slice(0, 2000));
+    await kv.set(ADMIN_ORDERS_KEY, pruneByBytes(list, order.id));
     return true;
   } catch { return false; /* index is best-effort; per-user record stays source of truth, rebuildOrderIndex repairs it */ }
 }
@@ -211,7 +251,7 @@ export async function rebuildOrderIndex(userIds = []) {
     const scanned = new Set(ids.map(String));
     const byId = new Map((Array.isArray(v) ? v : []).filter((o) => !scanned.has(String(o.userId))).map((o) => [o.id, o]));
     for (const s of fresh) byId.set(s.id, s);
-    const merged = [...byId.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, 2000);
+    const merged = pruneByBytes([...byId.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)));
     await kv.set(ADMIN_ORDERS_KEY, merged);
     return merged.length;
   }, { retries: 25 });

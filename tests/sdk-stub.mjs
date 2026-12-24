@@ -3,6 +3,7 @@ export const __test = {
   store: new Map(),
   failKvGet: false,
   failKvSet: false,
+  kvMaxBytes: 0,
   fetchHandler: null,
   fetchCalls: [],
   apiCalls: [],
@@ -10,6 +11,7 @@ export const __test = {
     this.store.clear();
     this.failKvGet = false;
     this.failKvSet = false;
+    this.kvMaxBytes = 0;
     this.fetchHandler = null;
     this.fetchCalls = [];
     this.apiCalls = [];
@@ -24,6 +26,9 @@ export const kv = {
   },
   async set(key, value) {
     if (__test.failKvSet) throw new Error('kv set failed');
+    // Real KV caps values at 64KB; opt-in per test via kvMaxBytes.
+    if (__test.kvMaxBytes && Buffer.byteLength(JSON.stringify(value)) > __test.kvMaxBytes)
+      throw new Error('kv value too large');
     __test.store.set(key, clone(value));
     return true;
   },
