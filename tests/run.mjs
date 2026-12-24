@@ -931,6 +931,15 @@ await test('cardgozar: sdk json body, provider error detail, transient retry, re
   const inv = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-H' }, { apiKey: 'k', fetchFn: helperFetch });
   assert.equal(inv.ok, true);
   assert.equal(seenBody.__sdkJsonBody.amount, 1000000, 'json body helper used, rials amount');
+  // Live shape (2026-12-24): keys include payment_url but it can be empty;
+  // build the pay link from order_token instead of INVALID_RESPONSE.
+  const liveShape = await createCardGozarInvoice({ amountToman: 270000, reference: 'PB-LIVE' }, {
+    apiKey: 'k',
+    fetchFn: async () => jsonResponse({ status: 'pending_payment', order_token: 'tok_live', tracking_code: 't1', payment_url: null, amount: 2700000, base_amount: 2700000, final_amount: 2700123, final_amount_rials: 2700123, unique_code: '0123', expires_in_seconds: 1800, return_url: 'https://example.com', webhook_enabled: false }),
+  });
+  assert.equal(liveShape.ok, true, 'live keys with empty payment_url accepted');
+  assert.equal(liveShape.paymentUrl, 'https://cardgozar.ir/pay/tok_live');
+  assert.equal(liveShape.invoiceId, 'tok_live');
   // Provider rejection keeps sanitized detail instead of silent fallback.
   const rejected = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-R' }, {
     apiKey: 'secret-test-key',

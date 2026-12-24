@@ -47,9 +47,20 @@ export function isAllowedCardGozarUrl(url, baseUrl=CARDGOZAR_API_BASE_URL){
  }catch{return false}
 }
 const paymentUrlOf = (p, baseUrl=CARDGOZAR_API_BASE_URL) => {
-  const raw = first(p, ['payment_url', 'paymentUrl', 'checkout_url', 'checkoutUrl', 'redirect_url', 'redirectUrl', 'pay_url', 'payUrl', 'payment_link', 'paymentLink', 'url', 'link']);
-  if (!raw) return null;
-  try { return new URL(String(raw), String(baseUrl).replace(/\/api\/v1\/?$/, '/')).href; } catch { return String(raw); }
+  let raw = first(p, ['payment_url', 'paymentUrl', 'checkout_url', 'checkoutUrl', 'redirect_url', 'redirectUrl', 'pay_url', 'payUrl', 'payment_link', 'paymentLink', 'url', 'link']);
+  if (Array.isArray(raw)) raw = raw[0];
+  if (raw && typeof raw === 'object') raw = first(raw, ['url', 'href', 'link']);
+  const origin = String(baseUrl).replace(/\/api\/v1\/?$/, '/');
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const url = new URL(raw.trim(), origin).href;
+      if (isAllowedCardGozarUrl(url, baseUrl)) return url;
+    } catch { /* fall through to token URL */ }
+  }
+  // Live CardGozar create responses carry order_token + payment_url keys,
+  // but payment_url can be empty; the pay page is /pay/{order_token}.
+  const token = invoiceIdOf(p);
+  return token ? new URL(`/pay/${encodeURIComponent(String(token))}`, origin).href : null;
 };
 const statusOf = (p) => String(first(p, ['status', 'payment_status', 'paymentStatus', 'state']) ?? '').trim().toLowerCase();
 const rialsOf = (v) => {
