@@ -1,5 +1,5 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, CONFIG_BANNER_URL, ORDERS_BANNER_URL } from './config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES, CONFIG_PLANS } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -455,13 +455,9 @@ export function shopGroupView(group, lang = 'fa') {
   const fa = lang === 'fa', brands = brandsInGroup(group.id), rows = [];
   if (group.id === 'ai') rows.push([cb(fa ? '🔑 کلید API' : '🔑 API KEYS', 'shop:cat:aihub', 'success')]);
   if (group.id === 'config') {
-    rows.push([cb(fa ? 'پلن اقتصادی' : 'Economy plan', 'shop:noop', 'success')]);
-    rows.push([cb(fa ? 'پلن استاندارد' : 'Standard plan', 'shop:noop', 'success')]);
-    rows.push([cb(fa ? 'پلن حرفه‌ای' : 'Professional plan', 'shop:noop', 'success')]);
-    rows.push([cb(fa ? 'پلن پرمصرف' : 'Heavy-use plan', 'shop:noop', 'success')]);
-    rows.push([cb(fa ? 'پلن ویژه' : 'Special plan', 'shop:noop', 'success')]);
-    rows.push([cb(fa ? 'مقدار دلخواه' : 'Custom amount', 'shop:noop', 'primary')]);
-    rows.push([cb(fa ? 'اکانت تست رایگان' : 'Free test account', 'shop:noop', 'primary')]);
+    for (const p of CONFIG_PLANS) rows.push([cb(fa ? `${p.icon} پلن ${p.fa}` : `${p.icon} ${p.en} plan`, `shop:product:config-${p.id}`, 'success')]);
+    rows.push([cb(fa ? '✏️ مقدار دلخواه' : '✏️ Custom amount', 'shop:cat:config', 'primary')]);
+    rows.push([cb(fa ? '🎁 اکانت تست رایگان' : '🎁 Free test account', 'shop:noop', 'primary')]);
   }
   for (let i = 0; i < brands.length; i += 2)
     rows.push(brands.slice(i, i + 2).map((c) => cb(`${c.icon} ${fa ? (FA_CAT[c.id] ?? c.nameFa ?? c.name) : c.name}`, `shop:cat:${c.id}`, 'primary')));
@@ -475,6 +471,7 @@ export function shopGroupView(group, lang = 'fa') {
   return { text: title,
     reply_markup: { inline_keyboard: rows } };
 }
+
 
 export function shopCategoryView(category, lang = 'fa', notified = false, notifyError = false) {
   const s = t(lang);

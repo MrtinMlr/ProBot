@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { __test, kv } from './sdk-stub.mjs';
 import { rateCategoryView, fetchJsonWithRetry, getTonUsd, getPricingRates } from '../tgcloud/lib/rates.js';
-import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, shopGroup, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
+import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, shopGroup, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES, CONFIG_PLANS, CONFIG_PRODUCTS } from '../tgcloud/lib/shop.js';
 import {
   getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
   claimChargeId, getBalance,
@@ -83,7 +83,8 @@ await test('notify toggle reports KV failure honestly', async () => {
 });
 
 await test('product availability flag blocks unavailable orders and snapshots price', async () => {
-  assert.ok(SHOP_PRODUCTS.every((p) => p.available === true));
+  assert.ok(SHOP_PRODUCTS.filter((p) => p.category !== 'config').every((p) => p.available === true));
+  assert.ok(SHOP_PRODUCTS.filter((p) => p.category === 'config').every((p) => p.available === false && p.priceUsd == null), 'config plans have no price yet');
   const product = shopProduct('chatgpt-plus');
   const order = await createOrder({ id: 7, username: 'martin' }, product, 289500, { paymentMethod: 'card' });
   assert.equal(order.productSnapshot.id, product.id);
@@ -653,15 +654,15 @@ await test('catalog groups: API inside AI first green, groups -> brands -> plans
   assert.ok(cv.photo.endsWith('config-banner.jpg'), 'config page shows the CONFIG banner');
   assert.equal(cv.caption.split('\n')[0], '🚀 کانفینگ');
   const cbtns = cv.reply_markup.inline_keyboard.flat();
-  for (const t of ['پلن اقتصادی','پلن استاندارد','پلن حرفه‌ای','پلن پرمصرف','پلن ویژه'])
-    assert.ok(cbtns.some(b=>b.text===t && b.style==='success' && b.callback_data==='shop:noop'), t);
-  const tb = cbtns.find(b=>b.text==='اکانت تست رایگان');
+  for (const [t, id] of [['🌱 پلن اقتصادی','eco'],['⭐ پلن استاندارد','std'],['💼 پلن حرفه‌ای','pro'],['🔥 پلن پرمصرف','heavy'],['👑 پلن ویژه','vip']])
+    assert.ok(cbtns.some(b=>b.text===t && b.style==='success' && b.callback_data===`shop:product:config-${id}`), t);
+  const tb = cbtns.find(b=>b.text==='🎁 اکانت تست رایگان');
   assert.ok(tb && tb.style==='primary' && tb.callback_data==='shop:noop', 'free test account blue, not wired');
-  const ca = cbtns.find(b=>b.text==='مقدار دلخواه');
-  assert.ok(ca && ca.style==='primary' && ca.callback_data==='shop:noop', 'custom amount blue, not wired');
+  const ca = cbtns.find(b=>b.text==='✏️ مقدار دلخواه');
+  assert.ok(ca && ca.style==='primary' && ca.callback_data==='shop:cat:config', 'custom amount blue, lists all config products');
   assert.ok(cbtns.indexOf(ca) < cbtns.indexOf(tb) && cbtns.indexOf(ca) === cbtns.indexOf(tb) - 1, 'custom amount right above test account');
   const grouped = new Set(SHOP_GROUPS.flatMap(g=>g.brands));
-  for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category) || p.category==='aihub', `orphan ${p.id}`);
+  for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category) || p.category==='aihub' || p.category==='config', `orphan ${p.id}`); // config: reached via the config group's custom view, not via brands
   assert.ok(groupProducts('ai').some(p=>p.id==='claude-pro'));
   assert.equal(groupOfBrand('notion').id, 'tools');
   const gv = shopGroupView(SHOP_GROUPS[0], 'fa');
@@ -673,6 +674,39 @@ await test('catalog groups: API inside AI first green, groups -> brands -> plans
   assert.ok(gv.reply_markup.inline_keyboard.flat().some(b=>b.text.includes('لاوابل')));
   assert.ok(gv.reply_markup.inline_keyboard.flat().some(b=>b.text.includes('هاگینگ‌فیس')));
   assert.deepEqual(gv.reply_markup.inline_keyboard.at(-1), navRow('fa','shop'));
+});
+
+await test('config plans are shop products: same template, no price, not orderable', async () => {
+  assert.equal(CONFIG_PRODUCTS.length, 5);
+  const vols = { 'config-eco': [10, 15, 20], 'config-std': [30, 40, 50], 'config-pro': [70, 100], 'config-heavy': [350], 'config-vip': [1024] };
+  const faD = (n) => String(n).replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
+  for (const p of CONFIG_PRODUCTS) {
+    assert.equal(p.category, 'config');
+    assert.equal(p.available, false, 'no price yet: not orderable');
+    assert.equal(p.priceUsd, null, 'no invented price');
+    assert.equal(finalPriceUsd(p), null, 'price shows as —');
+    assert.ok(p.descriptionFa.includes('۱ تا ۴ ماه'), 'durations in description');
+    assert.ok(p.descriptionFa.includes('آلمان'), 'locations in description');
+    for (const gb of vols[p.id]) assert.ok(p.descriptionFa.includes(gb >= 1024 ? '۱ ترابایت' : faD(gb)), `${p.id} volume ${gb}`);
+    assert.equal(shopProduct(p.id), p);
+  }
+  assert.equal(shopProducts('config').length, 5);
+  assert.equal(shopProduct('config-eco').nameFa, 'پلن اقتصادی — یک ماه');
+  // Product page uses the standard template: name, price —, description, no order button.
+  const pv = await shopProductView(shopProduct('config-eco'), 'fa');
+  assert.ok(pv.text.includes('پلن اقتصادی'));
+  assert.ok(pv.text.includes('قیمت: —'), 'no fake price on the page');
+  assert.ok(pv.text.includes('۱۰ گیگ'), 'volumes in description');
+  assert.ok(pv.text.includes('ناموجود'), 'page says unavailable');
+  assert.ok(!pv.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:order:config-eco'), 'no order button while unavailable');
+  // Handler: opening the product works; ordering is refused at the invoice step.
+  const uid = 303;
+  const tap = (data) => callbackHandler({ id: 'cb1', data, from: { id: uid, first_name: 'M' }, message: { chat: { id: uid }, message_id: 1 } });
+  const lastEdit = () => __test.apiCalls.filter((c) => c.name === 'editMessageText' && c.payload.chat_id === uid).at(-1)?.payload ?? {};
+  await tap('shop:product:config-std');
+  assert.match(lastEdit().text ?? '', /پلن استاندارد/, 'plan opens as a product page');
+  await tap('shop:order:config-std');
+  assert.match(lastEdit().text ?? '', /ناموجود/, 'order refused while unavailable');
 });
 
 await test('catalog expansion: renames, virtual numbers coming soon, telegram subcategories + custom stars', async () => {
