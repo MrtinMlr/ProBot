@@ -4,7 +4,7 @@ import {
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, telegramTargetConfirmView, paymentSuccessView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
@@ -487,6 +487,22 @@ export default async function (payload) {
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
+  const tgSelf=/^shop:tgself:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
+  if(tgSelf && isProductAvailable(shopProduct(tgSelf[2])) && isTelegramProduct(shopProduct(tgSelf[2]))){
+    if(user.id!==ADMIN_CHAT_ID && !await featureOn('shop')){
+      try{await editMessageText({chat_id:chatId,message_id:messageId,text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});}catch{} return;
+    }
+    const own=normalizeTelegramUsername(user.username);
+    if(!own){
+      const prompt=telegramTargetPromptView(shopProduct(tgSelf[2]),lang,tgSelf[1],null);
+      view={...prompt,text:(lang==='fa'?'❌ اکانتت یوزرنیم نداره؛ آیدی مقصد رو دستی وارد کن.':'❌ Your account has no username; enter the target username manually.')+'\n\n'+prompt.text};
+    }else{
+      await clearAllWaiting(user.id);
+      view=telegramTargetConfirmView(shopProduct(tgSelf[2]),tgSelf[1],own,lang);
+    }
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}}
+    return;
+  }
   const tgConfirm=/^shop:tgconfirm:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+):([A-Za-z][A-Za-z0-9_]{4,31})$/.exec(data??'');
   const pay=tgConfirm ? [data,tgConfirm[1],tgConfirm[2]] : /^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
   const targetUsername=tgConfirm ? normalizeTelegramUsername(tgConfirm[3]) : null;
@@ -495,7 +511,7 @@ export default async function (payload) {
   }
   if(pay && isProductAvailable(shopProduct(pay[2])) && isTelegramProduct(shopProduct(pay[2])) && !targetUsername){
     await setTgTargetWaiting(user.id,{method:pay[1],productId:pay[2]});
-    view=telegramTargetPromptView(shopProduct(pay[2]),lang);
+    view=telegramTargetPromptView(shopProduct(pay[2]),lang,pay[1],user.username);
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}}
     return;
   }

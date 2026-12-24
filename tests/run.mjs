@@ -1501,6 +1501,11 @@ await test('telegram target username before payment + success support links + ne
   assert.equal(inv.ok,true); assert.equal(inv.invoiceId,'tok-1'); assert.match(inv.paymentUrl,/cardgozar\.ir\/pay\/tok-1/);
   const prod=shopProduct('tg-stars-50');
   assert.match(telegramTargetPromptView(prod,'fa').text,/آیدی اکانت موردنظر/);
+  const selfPrompt=telegramTargetPromptView(prod,'fa','card','my_account');
+  assert.equal(selfPrompt.reply_markup.inline_keyboard[0][0].text,'✅ برای همین اکانت فعال کن (@my_account)');
+  assert.equal(selfPrompt.reply_markup.inline_keyboard[0][0].callback_data,'shop:tgself:card:tg-stars-50');
+  const fs2=await import('node:fs');
+  assert.match(fs2.readFileSync(new URL('../dist/index.html',import.meta.url),'utf8'),/useOwnUsername/);
   const confirm=telegramTargetConfirmView(prod,'card','target_user','fa');
   assert.match(confirm.text,/@target_user/); assert.match(confirm.text,/قابل برگشت نباشه/);
   assert.equal(confirm.reply_markup.inline_keyboard[0][0].text,'✅ فعال‌سازی برای همین اکانت');

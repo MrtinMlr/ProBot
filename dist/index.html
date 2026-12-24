@@ -496,10 +496,16 @@ function openBuy(id){
   <div class="row"><input id="promoCode" placeholder="کد تخفیف (اگه داری)" autocomplete="off">
   <button class="ghost" onclick="applyPromo('${p.id}')">اعمال کد</button></div>
   <p class="muted" id="promoMsg"></p>
-  ${p.category==='telegram'?`<div class="row"><input id="targetUsername" placeholder="آیدی اکانت مقصد، مثال @username" autocomplete="off"></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و آیدی اشتباه یا تغییرش بعد از خرید ممکنه قابل برگشت نباشه.</p>`:''}
+  ${p.category==='telegram'?`<div class="row"><input id="targetUsername" placeholder="آیدی اکانت مقصد، مثال @username" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnUsername()">✅ برای همین اکانت فعال کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و آیدی اشتباه یا تغییرش بعد از خرید ممکنه قابل برگشت نباشه.</p>`:''}
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
   ${METHODS.map(([m,ic,t,d])=>`<button class="method" data-m="${m}" onclick="buy('${p.id}','${m}')"><span class="ic">${icon(ic)}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
+}
+function useOwnUsername(){
+  const own=(S.profile.user.username||'').replace(/^@/,'');
+  if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(own))return toast('اکانتت یوزرنیم نداره؛ آیدی مقصد رو دستی وارد کن.');
+  const input=document.getElementById('targetUsername'); if(input)input.value='@'+own;
+  toast('یوزرنیم خودت گذاشته شد ✅');
 }
 async function applyPromo(id){ await guard(async()=>{
   const code=document.getElementById('promoCode')?.value?.trim();

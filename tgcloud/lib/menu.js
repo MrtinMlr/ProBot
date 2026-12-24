@@ -545,12 +545,15 @@ export const supportRows=(lang='fa')=>{const fa=lang==='fa';return [
  [cb(fa?'🤖 پیام به پشتیبانی ربات':'🤖 Message bot support','ticket:new','success')],
  [{text:fa?'💬 پیام به اکانت پشتیبانی':'💬 Message support account',url:`https://t.me/${SUPPORT_USERNAME}`}],
  [{text:fa?'👥 پرسش در گروه':'👥 Ask in the group',url:'https://t.me/pgapy'}]];};
-export function telegramTargetPromptView(p,lang='fa'){const fa=lang==='fa';return{text:[
+export function telegramTargetPromptView(p,lang='fa',method=null,ownUsername=null){const fa=lang==='fa';const own=/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(ownUsername??'').replace(/^@/,''))?String(ownUsername).replace(/^@/,''):null;return{text:[
  fa?'✈️ آیدی اکانت موردنظر رو وارد کن':'✈️ Enter the target account username','',
  `📦 ${fa?p.nameFa:p.nameEn}`,'',
- fa?'مثال: @username':'Example: @username','',
+ fa?'مثال: @username':'Example: @username',
+ ...(method?[fa?'یا اگه برای اکانت خودت می‌خری، دکمه زیر رو بزن تا یوزرنیمت خودکار برداشته بشه.':'Or tap the button below to use your own username automatically.']:[]),'',
  fa?'⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و اگه اشتباه بدی یا بعداً تغییرش بدی، ممکنه قابل برگشت نباشه.':'⚠️ Check it carefully; activation is for this account and a wrong/changed username may not be reversible.'].join('\n'),
- reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${p.id}`)]}};}
+ reply_markup:{inline_keyboard:[
+  ...(method?[[cb(fa?`✅ برای همین اکانت فعال کن${own?` (@${own})`:''}`:`✅ Activate for this account${own?` (@${own})`:''}`,`shop:tgself:${method}:${p.id}`,'success')]]:[]),
+  navRow(lang,`shop:order:${p.id}`)]}};}
 export function telegramTargetConfirmView(p,method,target,lang='fa'){const fa=lang==='fa';return{text:[
  fa?'✈️ تأیید اکانت مقصد':'✈️ Confirm target account','',
  `📦 ${fa?p.nameFa:p.nameEn}`,`👤 ${fa?'آیدی مقصد':'Target'}: @${target}`,'',
