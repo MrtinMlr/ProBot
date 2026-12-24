@@ -20,7 +20,7 @@ import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountIn
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 import { withLock } from '../lib/reliability.js';
-import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup } from '../lib/cardgozar.js';
+import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
@@ -72,12 +72,17 @@ async function attachCardGozarOrder(order0, user) {
     const order=await getOrder(user.id,order0.id)??order0;
     return attachCardGozarOrderInner(order,user);
   },{retries:0,ttlMs:60000});
-  return l.ok?l.value:{record:order0,error:{code:'LOCKED'}};
+  if(l.ok)return l.value;
+  // Another tap may have attached the invoice while this one was locked
+  // out; show that existing link instead of a dead create button.
+  const fresh=await getOrder(user.id,order0.id).catch(()=>null);
+  if(fresh?.cardgozarInvoiceId)return{record:{...fresh,cardgozarPaymentUrl:normalizeCardGozarPaymentUrl(fresh.cardgozarPaymentUrl,fresh.cardgozarInvoiceId)},error:null};
+  return{record:order0,error:{code:'LOCKED'}};
 }
 async function attachCardGozarOrderInner(order, user) {
   if (!order || order.status !== 'pending_payment' || !order.priceToman)
     return { record: null, error: { code: 'INVALID_ORDER' } };
-  if (order.cardgozarInvoiceId && order.cardgozarPaymentUrl) return { record: order, error: null };
+  if (order.cardgozarInvoiceId) return { record: { ...order, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(order.cardgozarPaymentUrl, order.cardgozarInvoiceId) }, error: null };
   const inv = await createCardGozarInvoice({
     amountToman: order.priceToman, reference: order.id,
     description: `ProBot order ${order.id}`,
@@ -90,24 +95,30 @@ async function attachCardGozarOrderInner(order, user) {
     });
     return { record: record ?? order, error: inv };
   }
-  const record = await updateWithRetry(() => updateOrder(user.id, order.id, {
+  const patch = {
     paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
     cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
     cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
-  }));
-  return { record, error: record ? null : { code: 'UPDATE_FAILED' } };
+  };
+  const record = await updateWithRetry(() => updateOrder(user.id, order.id, patch));
+  // The invoice exists at the provider even if the KV write lost: never
+  // hide its link behind another create tap (which mints a new invoice).
+  return { record: record ?? { ...order, ...patch }, error: record ? null : { code: 'UPDATE_FAILED' } };
 }
 async function attachCardGozarTopup(topup0, user) {
   const l=await withLock(`cardgozar:topup:${topup0?.id}`,async()=>{
     const topup=await getTopup(user.id,topup0.id)??topup0;
     return attachCardGozarTopupInner(topup,user);
   },{retries:0,ttlMs:60000});
-  return l.ok?l.value:{record:topup0,error:{code:'LOCKED'}};
+  if(l.ok)return l.value;
+  const fresh=await getTopup(user.id,topup0.id).catch(()=>null);
+  if(fresh?.cardgozarInvoiceId)return{record:{...fresh,cardgozarPaymentUrl:normalizeCardGozarPaymentUrl(fresh.cardgozarPaymentUrl,fresh.cardgozarInvoiceId)},error:null};
+  return{record:topup0,error:{code:'LOCKED'}};
 }
 async function attachCardGozarTopupInner(topup, user) {
   if (!topup || topup.status !== 'pending_payment')
     return { record: null, error: { code: 'INVALID_TOPUP' } };
-  if (topup.cardgozarInvoiceId && topup.cardgozarPaymentUrl) return { record: topup, error: null };
+  if (topup.cardgozarInvoiceId) return { record: { ...topup, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(topup.cardgozarPaymentUrl, topup.cardgozarInvoiceId) }, error: null };
   const inv = await createCardGozarInvoice({
     amountToman: topup.amountToman, reference: topup.id,
     description: `ProBot wallet top-up ${topup.id}`,
@@ -120,12 +131,13 @@ async function attachCardGozarTopupInner(topup, user) {
     });
     return { record: record ?? topup, error: inv };
   }
-  const record = await updateWithRetry(() => updateTopup(user.id, topup.id, {
+  const patch = {
     paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
     cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
     cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
-  }));
-  return { record, error: record ? null : { code: 'UPDATE_FAILED' } };
+  };
+  const record = await updateWithRetry(() => updateTopup(user.id, topup.id, patch));
+  return { record: record ?? { ...topup, ...patch }, error: record ? null : { code: 'UPDATE_FAILED' } };
 }
 async function notifyCardGozarPaid(kind, record, user) {
   try {
@@ -382,16 +394,16 @@ export default async function (payload) {
   if(cardCreate){
     if(cardCreate[1]==='order'){
       const order=await getOrder(user.id,cardCreate[2]);
-      if(!order || order.status!=='pending_payment' || isExpired(order) || !cardGozarConfigured())
+      if(!order || order.status!=='pending_payment' || isExpired(order) || (!cardGozarConfigured() && !order.cardgozarInvoiceId))
         view=order?paymentInstructionsView(order,'card',lang):trackOrderView(null,lang);
       else { const { record, error } = await attachCardGozarOrder(order,user); view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null); }
     } else {
       const topup=await getTopup(user.id,cardCreate[2]);
-      if(!topup || topup.status!=='pending_payment' || isExpired(topup) || !cardGozarConfigured())
+      if(!topup || topup.status!=='pending_payment' || isExpired(topup) || (!cardGozarConfigured() && !topup.cardgozarInvoiceId))
         view=topup?topupInstructionsView(topup,'card',lang):topupStatusView(null,lang,await getBalance(user.id));
       else { const { record, error } = await attachCardGozarTopup(topup,user); view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id),error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null); }
     }
-    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    await show(view);
     return;
   }
   const cardCheck=/^card:check:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
@@ -440,7 +452,7 @@ export default async function (payload) {
         view=cardGozarTopupView(topup,lang,confirmed.balance ?? await getBalance(user.id),confirmed.ok?null:(fa?'⏳ پرداخت هنوز تأیید نشده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ Payment is not verified yet. If you just paid, check again in a few minutes.'));
       }
     }
-    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    await show(view);
     return;
   }
   const tuAmt=/^topup:amount:(\d+)$/.exec(data??'');

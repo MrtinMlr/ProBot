@@ -3,6 +3,7 @@ export const __test = {
   store: new Map(),
   failKvGet: false,
   failKvSet: false,
+  failEditMessageText: false,
   kvMaxBytes: 0,
   fetchHandler: null,
   fetchCalls: [],
@@ -11,6 +12,7 @@ export const __test = {
     this.store.clear();
     this.failKvGet = false;
     this.failKvSet = false;
+    this.failEditMessageText = false;
     this.kvMaxBytes = 0;
     this.fetchHandler = null;
     this.fetchCalls = [];
@@ -46,6 +48,7 @@ fetch.body = {
 };
 const record = (name) => async (payload) => {
   __test.apiCalls.push({ name, payload });
+  if (name === 'editMessageText' && __test.failEditMessageText) throw new Error('message is not modified');
   if (name === 'createInvoiceLink') return 'https://t.me/invoice/test';
   if (name === 'getMe') return { username: 'ProBotTest' };
   return { ok: true };

@@ -16,11 +16,16 @@ export async function withLock(name,fn,opts={}){
  const ttlMs=typeof opts==='number'?opts:(opts.ttlMs??15000);
  const retries=typeof opts==='number'?0:(opts.retries??0);
  for(let attempt=0;;attempt++){
-  if(!localLocks.has(name)){
-   localLocks.set(name,1);
+  const local=localLocks.get(name);
+  // A hung provider fetch must not pin this runtime forever: the local
+  // entry expires with the KV lock, so a later tap can recover instead
+  // of returning LOCKED for the life of the warm instance.
+  if(!local||local.expiresAt<=Date.now()){
+   const owner=randomId('LL');
+   localLocks.set(name,{owner,expiresAt:Date.now()+ttlMs});
    try{const r=await withLockKv(name,fn,ttlMs);
     if(r.ok||r.code!=='LOCKED'||attempt>=retries)return r;
-   }finally{localLocks.delete(name)}
+   }finally{if(localLocks.get(name)?.owner===owner)localLocks.delete(name)}
   }else if(attempt>=retries)return{ok:false,code:'LOCKED'};
   try{await kv.get('lock:yield')}catch{return{ok:false,code:'LOCK_ERROR'}}
  }

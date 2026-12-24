@@ -235,18 +235,18 @@ export default async function (input, ctx) {
       }
       if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
       if (method === 'card' && cardGozarConfigured() && order.priceToman && order.status === 'pending_payment') {
-        if (order.cardgozarInvoiceId && order.cardgozarPaymentUrl)
+        if (order.cardgozarInvoiceId)
           return { ok: true, order: orderPub(order), paymentUrl: normalizeCardGozarPaymentUrl(order.cardgozarPaymentUrl, order.cardgozarInvoiceId), cardgozar: true };
         const lockRes=await withLock(`cardgozar:order:${order.id}`,async()=>{
           const fresh=await getOrder(user.id,order.id);
-          if(fresh?.cardgozarInvoiceId&&fresh?.cardgozarPaymentUrl)return{existing:fresh};
+          if(fresh?.cardgozarInvoiceId)return{existing:fresh};
           const inv=await createCardGozarInvoice({amountToman:order.priceToman,reference:order.id,description:`ProBot order ${order.id}`});
           if(!inv.ok)return{inv};
           const attached=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
           return{inv,attached};
         },{retries:0,ttlMs:60000});
         if(lockRes.ok&&lockRes.value.existing)return{ok:true,order:orderPub(lockRes.value.existing),paymentUrl:normalizeCardGozarPaymentUrl(lockRes.value.existing.cardgozarPaymentUrl,lockRes.value.existing.cardgozarInvoiceId),cardgozar:true};
-        if(lockRes.ok&&lockRes.value.attached)return{ok:true,order:orderPub(lockRes.value.attached),paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
+        if(lockRes.ok&&lockRes.value.inv?.ok)return{ok:true,order:orderPub(lockRes.value.attached??{...order,paymentMethod:'card',cardgozarInvoiceId:lockRes.value.inv.invoiceId,cardgozarPaymentUrl:lockRes.value.inv.paymentUrl}),paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
         // Invoice creation failed: keep the real provider reason for the
         // admin instead of silently pretending support is the flow.
@@ -286,18 +286,18 @@ export default async function (input, ctx) {
         return { ok: true, topup, invoiceLink };
       }
       if (input.method === 'card' && cardGozarConfigured() && topup.status === 'pending_payment') {
-        if (topup.cardgozarInvoiceId && topup.cardgozarPaymentUrl)
+        if (topup.cardgozarInvoiceId)
           return { ok: true, topup, paymentUrl: normalizeCardGozarPaymentUrl(topup.cardgozarPaymentUrl, topup.cardgozarInvoiceId), cardgozar: true };
         const lockRes=await withLock(`cardgozar:topup:${topup.id}`,async()=>{
           const fresh=await getTopup(user.id,topup.id);
-          if(fresh?.cardgozarInvoiceId&&fresh?.cardgozarPaymentUrl)return{existing:fresh};
+          if(fresh?.cardgozarInvoiceId)return{existing:fresh};
           const inv=await createCardGozarInvoice({amountToman:topup.amountToman,reference:topup.id,description:`ProBot wallet top-up ${topup.id}`});
           if(!inv.ok)return{inv};
           const attached=await updateTopup(user.id,topup.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
           return{inv,attached};
         },{retries:0,ttlMs:60000});
         if(lockRes.ok&&lockRes.value.existing)return{ok:true,topup:lockRes.value.existing,paymentUrl:normalizeCardGozarPaymentUrl(lockRes.value.existing.cardgozarPaymentUrl,lockRes.value.existing.cardgozarInvoiceId),cardgozar:true};
-        if(lockRes.ok&&lockRes.value.attached)return{ok:true,topup:lockRes.value.attached,paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
+        if(lockRes.ok&&lockRes.value.inv?.ok)return{ok:true,topup:lockRes.value.attached??{...topup,paymentMethod:'card',cardgozarInvoiceId:lockRes.value.inv.invoiceId,cardgozarPaymentUrl:lockRes.value.inv.paymentUrl},paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 شارژ: ${topup.id}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
         await updateTopup(user.id, topup.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() } });

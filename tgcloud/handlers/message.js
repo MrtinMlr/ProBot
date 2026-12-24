@@ -493,7 +493,7 @@ export default async function (payload) {
         const inv=await createCardGozarInvoice({amountToman:order.priceToman,reference:order.id,description:`ProBot order ${order.id}`});
         if(inv.ok){
           const record=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
-          return send(cardGozarOrderView(record??order,lang));
+          return send(cardGozarOrderView(record??{...order,paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null},lang));
         }
         try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 سفارش: ${order.id}\n👤 مشتری: ${user.username?'@'+user.username:user.id}\n❌ خطا: ${inv.code??'UNKNOWN'}${inv.status?` (HTTP ${inv.status})`:''}${inv.providerError?`\n📝 پیام درگاه: ${inv.providerError}`:''}`});}catch{}
         const record=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarError:{code:inv.code,status:inv.status??null,providerCode:inv.providerCode??null,providerError:inv.providerError??null,at:Date.now()}});

@@ -1483,6 +1483,41 @@ await test('legacy tgconfirm repeatedly: fat order history cannot break payment'
   __test.kvMaxBytes = 0;
 });
 
+await test('card:create repeatedly: existing invoice link always shows, stuck lock expires', async () => {
+  // Production 2026-12-24: invoice existed at CardGozar but repeated
+  // «ساخت لینک پرداخت» taps never showed a link. Existing invoice id
+  // (even with no stored URL) must render the pay button on every tap,
+  // with no new invoice/fetch, and an edit rejection (identical content)
+  // must fall back to a fresh message instead of being swallowed.
+  const order = { id: 'PB-EXISTING', userId: 3004, username: 'xctea', targetUsername: 'xctea',
+    productId: 'tg-stars-50', nameFa: 'استارز تلگرام', nameEn: 'Telegram Stars',
+    priceUsd: 0.75, priceToman: 270000, paymentMethod: 'card', discount: 0,
+    status: 'pending_payment', activationStatus: 'not_started',
+    cardgozarInvoiceId: 'ord_existing', cardgozarPaymentUrl: null,
+    createdAt: Date.now(), expiresAt: Date.now() + 3600000 };
+  __test.store.set('orders:3004', [order]);
+  __test.fetchHandler = async () => { throw new Error('existing invoice must not refetch/create'); };
+  for (let tap = 0; tap < 3; tap++) {
+    __test.apiCalls.length = 0;
+    __test.failEditMessageText = tap === 2; // identical-content edit rejection
+    await callbackHandler({ id: `cb-create-${tap}`, data: 'card:create:order:PB-EXISTING',
+      from: { id: 3004, username: 'xctea', first_name: 'M' },
+      message: { chat: { id: 3004, type: 'private' }, message_id: 9 } });
+    const urls = __test.apiCalls.flatMap((c) => (c.payload?.reply_markup?.inline_keyboard ?? []).flat()).map((b) => b.url).filter(Boolean);
+    assert.ok(urls.includes('https://payments.cardgozar.ir/pay/ord_existing'), `tap ${tap} shows existing payment link, got ${JSON.stringify(urls)}`);
+    if (tap === 2) assert.ok(__test.apiCalls.some((c) => c.name === 'sendMessage'), 'edit failure falls back to fresh message');
+  }
+  assert.equal(__test.fetchCalls.length, 0, 'no provider call for existing invoice');
+  // A hung first attempt must not pin the local lock forever.
+  const hung = withLock('cardgozar:order:PB-HUNG', () => new Promise(() => {}), { retries: 0, ttlMs: 20 });
+  hung.catch(() => {});
+  assert.equal((await withLock('cardgozar:order:PB-HUNG', async () => 'blocked', { retries: 0, ttlMs: 20 })).code, 'LOCKED');
+  await new Promise((r) => setTimeout(r, 40));
+  const recovered = await withLock('cardgozar:order:PB-HUNG', async () => 'recovered', { retries: 0, ttlMs: 20 });
+  assert.equal(recovered.ok, true, 'expired local lock can be stolen by next tap');
+  assert.equal(recovered.value, 'recovered');
+});
+
 await test('security: group chat renders nothing, group callback blocked', async () => {
   const before = __test.apiCalls.length;
   await messageHandler({ chat: { id: -1001, type: 'supergroup' }, from: { id: 1901 }, text: '/profile' });
