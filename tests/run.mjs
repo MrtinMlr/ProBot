@@ -636,10 +636,10 @@ await test('UI: favorites replaces compare, no shop refresh, back/home nav every
 
 
 await test('catalog groups: API inside AI first green, groups -> brands -> plans, no orphan brand', async () => {
-  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers']);
+  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers','config']);
   const shopBtns = shopView('fa').reply_markup.inline_keyboard.flat();
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:aihub'), 'API keys not on catalog top anymore');
-  for (const g of ['ai','social','tools','virtualnumbers'])
+  for (const g of ['ai','social','tools','virtualnumbers','config'])
     assert.ok(shopBtns.some(b=>b.callback_data===`shop:group:${g}`), g);
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:chatgpt'), 'brands not flat in catalog');
   assert.deepEqual(brandsInGroup('ai').map(c=>c.id).slice(0,4), ['chatgpt','claude','gemini','grok']);
@@ -648,6 +648,18 @@ await test('catalog groups: API inside AI first green, groups -> brands -> plans
   assert.deepEqual(brandsInGroup('tools').map(c=>c.id), ['notion','canva','duolingo','capcut','grammarly','tradingview','figma','inshot','adobe','microsoft365','googleone']);
   assert.equal(shopGroup('entertainment'), null, 'no separate entertainment group');
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:group:entertainment'));
+  assert.deepEqual(brandsInGroup('config'), []);
+  const cv = shopGroupView(SHOP_GROUPS.find(g=>g.id==='config'), 'fa');
+  assert.ok(cv.photo.endsWith('config-banner.jpg'), 'config page shows the CONFIG banner');
+  assert.equal(cv.caption.split('\n')[0], '🚀 کانفینگ');
+  const cbtns = cv.reply_markup.inline_keyboard.flat();
+  for (const t of ['پلن اقتصادی','پلن استاندارد','پلن حرفه‌ای','پلن پرمصرف','پلن ویژه'])
+    assert.ok(cbtns.some(b=>b.text===t && b.style==='success' && b.callback_data==='shop:noop'), t);
+  const tb = cbtns.find(b=>b.text==='اکانت تست رایگان');
+  assert.ok(tb && tb.style==='primary' && tb.callback_data==='shop:noop', 'free test account blue, not wired');
+  const ca = cbtns.find(b=>b.text==='مقدار دلخواه');
+  assert.ok(ca && ca.style==='primary' && ca.callback_data==='shop:noop', 'custom amount blue, not wired');
+  assert.ok(cbtns.indexOf(ca) < cbtns.indexOf(tb) && cbtns.indexOf(ca) === cbtns.indexOf(tb) - 1, 'custom amount right above test account');
   const grouped = new Set(SHOP_GROUPS.flatMap(g=>g.brands));
   for (const p of SHOP_PRODUCTS) assert.ok(grouped.has(p.category) || p.category==='aihub', `orphan ${p.id}`);
   assert.ok(groupProducts('ai').some(p=>p.id==='claude-pro'));
@@ -777,7 +789,7 @@ await test('recently viewed: max 2 green full-width in catalog above cart/favori
   const recent = (await getRecentViewed(uid)).map(id=>shopProduct(id)).filter(Boolean);
   const rows = shopView('fa', recent).reply_markup.inline_keyboard;
   const idx = (data) => rows.findIndex(r=>r.some(b=>b.callback_data===data));
-  const ent = idx('shop:group:virtualnumbers'), cart = idx('cart');
+  const ent = idx('shop:group:config'), cart = idx('cart');
   assert.ok(ent >= 0 && cart > ent);
   const recentRows = rows.slice(ent+1, cart);
   assert.equal(recentRows.length, 2, 'two recent rows between last group and cart/favorites');
