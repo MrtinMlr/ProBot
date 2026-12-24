@@ -370,6 +370,7 @@ const FA_CAT={aihub:'کلید API',lovable:'لاوابل',muse:'میوز',antigr
 const money=(v,d=2)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const tonText=(v)=>v==null?'—':`${Number(v).toLocaleString('en-US',{maximumFractionDigits:4})} TON`;
 const priceLabel=(p,rates,lang,discount=0)=>{const fa=lang==='fa';const toman=priceTomanFor(p,rates,discount);const usd=finalPriceUsd(p,rates?.tonUsd);
+ if(p.subcategory==='tg-stars') return `${money(toman,0)} ${fa?'تومان':'Toman'}`;
  if(isTelegramProduct(p)){const ton=finalPriceTon(p,rates?.tonUsd,discount);return ton==null?(fa?'نرخ تون در دسترس نیست':'TON rate unavailable'):`${tonText(ton)}${toman?` · ${money(toman,0)} ${fa?'تومان':'Toman'}`:''}${usd?` ($${money(Math.round(usd*(1-discount/100)*100)/100)})`:''}`;}
  return usd==null?'—':`$${money(Math.round(usd*(1-discount/100)*100)/100)}${toman?` · ${money(toman,0)} ${fa?'تومان':'Toman'}`:''}`;};
 const balText=(v,lang)=>v==null?(lang==='fa'?'⚠️ موقتاً قابل خواندن نیست':'⚠️ temporarily unreadable'):`${money(v,0)} ${lang==='fa'?'تومان':'Toman'}`;
@@ -402,8 +403,9 @@ export async function shopProductListView(title,products,lang='fa',back='shop'){
 }
 export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=false){
  const fa=lang==='fa', rates=await getPricingRates(), sold=(await soldCounts())[p.id] ?? 0, rev=await productReviews(p.id).catch(()=>({count:0,average:null})); const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
- const lines=[`🧩 ${fa?p.nameFa:p.nameEn}`,'',`⭐ ${fa?'قیمت نهایی':'Final price'}: ${priceLabel(p,rates,lang)}`,`⭐ ${t(lang).feeNote}`,`⭐ ${fa?'خدمت':'Service'}: ${p.apiInputPer1M!=null?(fa?'فعال‌سازی اعتبار API با پرداخت دلاری توسط ما':'API credit activation service — we pay in USD for you'):isTelegramProduct(p)?(fa?'خدمت تلگرام با قیمت تونی و نرخ زنده تون':'Telegram service priced in TON at the live TON rate'):(fa?'فعال‌سازی اشتراک با پرداخت دلاری توسط ما':'Subscription activation service — we pay in USD for you')}`,`⭐ ${fa?'فروخته‌شده':'Sold'}: ${sold}`,`⭐ ${fa?'زمان فعال‌سازی':'Activation SLA'}: ${fa?`تا ${p.slaHours??24} ساعت`:`within ${p.slaHours??24}h`}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(rev.count?[`⭐ ${fa?'امتیاز کاربران':'User rating'}: ${rev.average}/5 (${rev.count})`]:[]),`⭐ ${fa?'وضعیت':'Availability'}: ${isProductAvailable(p)?(fa?'✅ قابل سفارش':'✅ Available'):(fa?'❌ فعلاً ناموجود':'❌ Currently unavailable')}`,'',`⭐ ${fa?'توضیحات':'Description'}:`,'',fa?p.descriptionFa:p.descriptionEn,'',`⭐ ${fa?'گارانتی':'Warranty'}: ${fa?p.warrantyFa:p.warrantyEn}`,'',`⭐ ${fa?'قالب تحویل':'Issuance format'}:`,'',fa?p.formatFa:p.formatEn];
- for(const d of p.details??[]) lines.push('',`⭐ ${fa?d.labelFa:d.labelEn}: ${fa?d.valueFa:d.valueEn}`);
+ const icon=SHOP_CATEGORIES.find(c=>c.id===p.category)?.icon??'🛍️';
+ const dur=p.apiInputPer1M!=null?(fa?'💳 اعتبار: ۱۰ دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):p.tonAmount?(fa?`🔵 مقدار: ${p.tonAmount} تون`:`🔵 Amount: ${p.tonAmount} TON`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
+ const lines=[`${icon} ${fa?p.nameFa:p.nameEn}`,'',`💰 ${fa?'قیمت':'Price'}: ${priceLabel(p,rates,lang)}`,dur,`📦 ${fa?p.formatFa:p.formatEn}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(sold?[`🛒 ${fa?'فروخته‌شده':'Sold'}: ${sold}`]:[]),...(rev.count?[`⭐ ${rev.average}/5 (${rev.count} ${fa?'نظر':'reviews'})`]:[]),...(isProductAvailable(p)?[]:[fa?'❌ فعلاً ناموجود':'❌ Currently unavailable']),'',fa?p.descriptionFa:p.descriptionEn,'','—',`🛡️ ${fa?p.warrantyFa:p.warrantyEn}`,`⏱️ ${fa?'فعال‌سازی تا ۲۴ ساعت بعد از پرداخت؛ رمز لازم نیست.':'Activation within 24h after payment; no password needed.'}`];
  const shareLink=botUsername?`https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${botUsername}?start=prod_${p.id}`)}&text=${encodeURIComponent(fa?p.nameFa:p.nameEn)}`:null;
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
  [...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[]),cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
@@ -412,8 +414,7 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
 export async function orderConfirmView(p, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang), rates = await getPricingRates();
   const text = [s.orderConfirmTitle, '', `🧩 ${fa ? p.nameFa : p.nameEn}`,
-    `⭐ ${fa ? 'قیمت نهایی' : 'Final price'}: ${priceLabel(p,rates,lang)}`,
-    `⭐ ${s.feeNote}`, '', s.orderConfirmNote].join('\n');
+    `💰 ${fa ? 'قیمت' : 'Price'}: ${priceLabel(p,rates,lang)}`, '', s.orderConfirmNote].join('\n');
   return { text, reply_markup: { inline_keyboard: [
     [cb(s.orderConfirmBtn, `shop:confirm:${p.id}`, 'success')],
     [cb(s.orderCancelBtn, `shop:product:${p.id}`, 'danger')],
@@ -527,8 +528,7 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
     `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${ton?`${tonText(ton)} · `:''}${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}${usd?`$${money(usd)}`:''}`,
     ...(discount?[`🏷️ ${fa?'تخفیف اعمال شد':'Discount applied'}: ${discount}٪`]:[]),
     `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: ${balText(walletBalance, lang)}`,'',
-    `⭐ ${t(lang).feeNote}`,'',
-    fa?'👇 جهت پرداخت یا اعمال کد تخفیف، یکی از گزینه‌های زیر را انتخاب نمایید:':'👇 Choose a payment method or apply a discount code:'];
+    fa?'👇 روش پرداخت رو انتخاب کن:':'👇 Choose a payment method:'];
   const rows=PAYMENT_METHODS.map(m=>{
     let label=fa?m.fa:m.en;
     if(m.id==='stars'&&usd) label+=` (${starsApprox(usd)} ⭐)`;

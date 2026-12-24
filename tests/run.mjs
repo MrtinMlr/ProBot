@@ -301,8 +301,8 @@ await test('round4: extras cart/favorites error honesty', async () => {
 await test('round5: product warranty/SLA/badges/duration filled', async () => {
   for (const p of SHOP_PRODUCTS) {
     assert.ok(p.slaHours > 0 && (p.durationMonths >= 1 || p.apiInputPer1M != null || p.tonAmount > 0) && Array.isArray(p.badges));
-    assert.match(p.warrantyFa, /ضمانت فعال‌سازی/);
-    assert.ok(p.details.length >= 2);
+    assert.match(p.warrantyFa, /اگه فعال نشد/);
+    assert.ok(Array.isArray(p.details) && p.descriptionFa.length < 190, 'clean short copy');
   }
   assert.ok(shopProduct('chatgpt-plus').badges.includes('popular'));
   assert.equal(shopProduct('tg-premium-12m').durationMonths, 12);
@@ -697,7 +697,7 @@ await test('API keys: companies -> models priced per 1M input/output, new AI bra
   assert.ok(shopProducts('aihub','meta').some(p=>p.nameFa.includes('میوز اسپارک')));
   assert.ok(!shopProducts('aihub','anthropic').some(p=>p.id==='claude-pro'), 'subscriptions do not leak into API lists');
   const view = await shopProductView(shopProducts('aihub','openai')[0], 'fa', 'ProBotTest', false);
-  assert.match(view.text, /هزینه ورودی/); assert.match(view.text, /هزینه خروجی/);
+  assert.match(view.text, /ورودی/); assert.match(view.text, /خروجی/);
   assert.deepEqual(view.reply_markup.inline_keyboard.at(-1), navRow('fa','shop:sub:openai'));
 });
 
@@ -1337,7 +1337,28 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.equal(await createOrder({ id: 1803 }, ton1, 289500, { paymentMethod: 'card' }), null, 'no TON rate, no order');
   const view = await shopProductView(prem, 'fa', 'ProBotTest', false);
   assert.match(view.text, /43\.6836 TON/, 'product page shows TON price');
-  assert.match(view.text, /۱۰٪/, '10% fee note');
+  assert.doesNotMatch(view.text, /کارمزد/, 'no fee lecture on product page');
+});
+
+await test('Stars fixed 5,000 Toman each and clean product descriptions', async () => {
+  const rates = { usdToman: 289500, tonUsd: 0.73, tonToman: 211335 };
+  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates), 250000);
+  assert.equal(priceTomanFor(shopProduct('tg-stars-100'), rates), 500000);
+  assert.equal(priceTomanFor(starsCustomProduct(73), rates), 365000);
+  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates, 10), 225000, 'discount still applies');
+  assert.equal(finalPriceTon(shopProduct('tg-stars-50'), 0.73), null, 'Stars not TON-priced');
+  const o = await createOrder({ id: 1804 }, shopProduct('tg-stars-50'), rates, { paymentMethod: 'card' });
+  assert.equal(o.priceToman, 250000); assert.equal(o.priceTon, null);
+  for (const prod of SHOP_PRODUCTS) {
+    assert.ok(prod.descriptionFa.length < 190, prod.id + ' short description');
+    assert.doesNotMatch(prod.descriptionFa, /کارمزد|قیمت نهایی شامل/, prod.id);
+  }
+  const view = await shopProductView(shopProduct('chatgpt-plus'), 'fa', 'ProBotTest', false);
+  assert.match(view.text, /💰 قیمت:/); assert.match(view.text, /📅 مدت: یک ماه/);
+  assert.match(view.text, /🛡️ اگه فعال نشد/); assert.match(view.text, /⏱️ فعال‌سازی تا ۲۴ ساعت/);
+  assert.ok((view.text.match(/⭐/g) ?? []).length <= 1, 'few stars on product page');
+  const sv = await shopProductView(shopProduct('tg-stars-50'), 'fa', 'ProBotTest', false);
+  assert.match(sv.text, /250,000 تومان/);
 });
 console.log(`TESTS PASS (${passed})`);
 

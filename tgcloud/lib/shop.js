@@ -78,6 +78,9 @@ export const groupProducts = (groupId) => {
 
 // 10% service margin on top of the official list price (Martin, 2026-12-24).
 export const SERVICE_MARGIN = 0.10;
+// Telegram Stars: fixed rounded price, 5,000 Toman each (Martin, 2026-12-24).
+export const STARS_TOMAN_EACH = 5000;
+export const isStarsProduct = (product) => product?.subcategory === 'tg-stars' && Number(product?.starsAmount) > 0;
 export const isTelegramProduct = (product) => product?.category === 'telegram';
 // Telegram products are priced in TON: Premium/Stars have a USD list price
 // (Fragment) converted at the LIVE TON/USD rate; TON packages carry a fixed
@@ -89,6 +92,7 @@ export const basePriceTon = (product, tonUsd) => {
   return Number(tonUsd) > 0 && Number(product.priceUsd) > 0 ? product.priceUsd / tonUsd : null;
 };
 export const finalPriceTon = (product, tonUsd, discount = 0) => {
+  if (isStarsProduct(product)) return null; // Stars are fixed-Toman, not TON-priced
   const base = basePriceTon(product, tonUsd);
   if (base == null) return null;
   const d = Math.min(90, Math.max(0, Number(discount) || 0));
@@ -105,6 +109,10 @@ export const normalizeRates = (rates) => typeof rates === 'number'
   : { usdToman: rates?.usdToman ?? null, tonUsd: rates?.tonUsd ?? null,
       tonToman: rates?.tonToman ?? (rates?.tonUsd && rates?.usdToman ? rates.tonUsd * rates.usdToman : null) };
 export const priceTomanFor = (product, rates, discount = 0) => {
+  if (isStarsProduct(product)) {
+    const d = Math.min(90, Math.max(0, Number(discount) || 0));
+    return Math.round(product.starsAmount * STARS_TOMAN_EACH * (1 - d / 100));
+  }
   const r = normalizeRates(rates);
   if (isTelegramProduct(product)) {
     const ton = finalPriceTon(product, r.tonUsd);
@@ -292,19 +300,72 @@ export const aiHubSubcategories = () => AI_HUB_SUBCATEGORIES.filter(c =>
 const POPULAR_SET = new Set(['chatgpt-plus','claude-pro','tg-premium-12m','google-ai-pro','spotify-individual','netflix-standard','youtube-individual','midjourney-basic','canva-pro','perplexity-pro','cursor-plus','discord-nitro','grok-plus','capcut-pro']);
 const NEW_SET = new Set(['tg-premium-3m','tg-premium-6m','tg-premium-12m','midjourney-basic','perplexity-pro','cursor-plus','linkedin-career']);
 export const durationMonthsOf = (nameEn) => /12 months|1 year/i.test(nameEn) ? 12 : /6 months/i.test(nameEn) ? 6 : /3 months/i.test(nameEn) ? 3 : 1;
-const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => ({
-  id, category, ...(subcategory ? { subcategory } : {}), nameEn, nameFa, priceUsd, sold: 0, available: true,
-  durationMonths: durationMonthsOf(nameEn), slaHours: 24,
+// Clean product copy (Martin, 2026-12-24): one relevant line per brand on
+// top; short fixed warranty/activation note at the bottom. No fee lectures.
+const CATEGORY_DESC = {
+  chatgpt: ['دسترسی به مدل‌های پیشرفته OpenAI برای چت، کدنویسی و تحلیل.', 'Access to advanced OpenAI models for chat, coding and analysis.'],
+  claude: ['دستیار هوشمند Anthropic برای متن، کدنویسی و کارهای طولانی.', 'Anthropic assistant for writing, coding and long tasks.'],
+  gemini: ['هوش مصنوعی گوگل برای چت، تصویر و ویدیو.', 'Google AI for chat, images and video.'],
+  grok: ['هوش مصنوعی xAI با دسترسی به داده‌های زنده ایکس.', 'xAI assistant with live X data.'],
+  perplexity: ['جستجوی هوشمند با پاسخ منبع‌دار.', 'AI search with sourced answers.'],
+  cursor: ['ویرایشگر کد هوشمند برای برنامه‌نویسی سریع‌تر.', 'AI code editor for faster programming.'],
+  lovable: ['ساخت وب‌سایت و اپ با هوش مصنوعی.', 'Build websites and apps with AI.'],
+  antigravity: ['محیط کدنویسی ایجنتی گوگل.', "Google's agentic coding environment."],
+  huggingface: ['دسترسی به مدل‌ها و ابزارهای هوش مصنوعی متن‌باز.', 'Access to open AI models and tools.'],
+  muse: ['دستیار هوش مصنوعی متا.', "Meta's AI assistant."],
+  midjourney: ['ساخت تصویر هنری با هوش مصنوعی.', 'AI art and image generation.'],
+  kling: ['ساخت ویدیو با هوش مصنوعی.', 'AI video generation.'],
+  suno: ['ساخت آهنگ با هوش مصنوعی.', 'AI music generation.'],
+  elevenlabs: ['تولید صدا و دوبله با هوش مصنوعی.', 'AI voice generation and dubbing.'],
+  veo: ['ساخت ویدیو با مدل Veo گوگل.', "Video generation with Google's Veo model."],
+  youtube: ['تماشای بدون تبلیغ یوتیوب و پخش پس‌زمینه.', 'Ad-free YouTube with background play.'],
+  discord: ['امکانات اضافه دیسکورد مثل ایموجی و کیفیت بالاتر.', 'Extra Discord perks like custom emoji and higher quality.'],
+  linkedin: ['امکانات حرفه‌ای لینکدین برای کار و شبکه‌سازی.', 'LinkedIn professional features for work and networking.'],
+  x: ['تیک آبی و امکانات اضافه ایکس.', 'Blue check and extra X features.'],
+  facebook: ['تیک تأیید و پشتیبانی متا.', 'Meta verification badge and support.'],
+  tiktok: ['سکه برای هدیه دادن به سازنده‌ها در لایو.', 'Coins for gifting creators on live streams.'],
+  kick: ['اشتراک کانال در کیک، بدون تبلیغ.', 'Kick channel subscription, ad-free.'],
+  twitch: ['تماشای توییچ و حمایت از استریمرها.', 'Watch Twitch and support streamers.'],
+  notion: ['فضای کاری کامل برای یادداشت و مدیریت پروژه.', 'Full workspace for notes and project management.'],
+  canva: ['ابزارهای حرفه‌ای طراحی گرافیک.', 'Professional graphic design tools.'],
+  duolingo: ['یادگیری زبان بدون تبلیغ و با امکانات کامل.', 'Language learning, ad-free with full features.'],
+  capcut: ['ویرایش ویدیو با امکانات حرفه‌ای.', 'Video editing with pro features.'],
+  grammarly: ['اصلاح گرامر و بهتر کردن متن انگلیسی.', 'Grammar correction and better English writing.'],
+  tradingview: ['نمودار و ابزار تحلیل بازار.', 'Market charts and analysis tools.'],
+  figma: ['طراحی رابط کاربری به‌صورت تیمی.', 'Collaborative UI design.'],
+  inshot: ['ویرایش ویدیو و عکس با موبایل.', 'Mobile video and photo editing.'],
+  adobe: ['مجموعه نرم‌افزارهای حرفه‌ای ادوبی.', "Adobe's professional software suite."],
+  microsoft365: ['ورد، اکسل و فضای ابری مایکروسافت.', 'Word, Excel and Microsoft cloud storage.'],
+  googleone: ['فضای ابری اضافه برای گوگل.', 'Extra Google cloud storage.'],
+  spotify: ['موسیقی بدون تبلیغ با کیفیت بالا.', 'Ad-free, high-quality music.'],
+  netflix: ['تماشای فیلم و سریال نتفلیکس.', 'Watch Netflix movies and series.'],
+  applemusic: ['موسیقی بدون تبلیغ اپل.', 'Ad-free Apple music streaming.'],
+  youtubemusic: ['موسیقی بدون تبلیغ یوتیوب.', 'Ad-free YouTube music.'],
+  soundcloud: ['موسیقی بدون تبلیغ ساوندکلاد.', 'Ad-free SoundCloud music.'],
+};
+const durationFa = (m) => m >= 12 ? 'یک سال' : m === 6 ? 'شش ماه' : m === 3 ? 'سه ماه' : 'یک ماه';
+const durationEn = (m) => m >= 12 ? '1 year' : m === 6 ? '6 months' : m === 3 ? '3 months' : '1 month';
+const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => {
+  const months = durationMonthsOf(nameEn);
+  const starsN = subcategory === 'tg-stars' ? Number((/(\d+) Stars/.exec(nameEn) ?? [])[1]) || null : null;
+  const desc = subcategory === 'tg-stars'
+    ? [`${starsN} استارز تلگرام، دونه‌ای ۵٬۰۰۰ تومان. برای خرید داخل تلگرام و حمایت از کانال‌ها.`, `${starsN} Telegram Stars at a fixed 5,000 Toman each.`]
+    : subcategory === 'tg-premium'
+      ? [`تلگرام پریمیوم ${durationFa(months)}، به‌صورت هدیه روی اکانت شما.`, `Telegram Premium for ${durationEn(months)}, gifted to your account.`]
+      : subcategory === 'tg-ton'
+        ? ['خرید تون‌کوین با قیمت زنده تون.', 'Toncoin at the live TON rate.']
+        : CATEGORY_DESC[category] ?? ['اشتراک رسمی، فعال‌سازی توسط ما.', 'Official subscription, activated by us.'];
+  return {
+  id, category, ...(subcategory ? { subcategory } : {}), ...(starsN ? { starsAmount: starsN } : {}), nameEn, nameFa, priceUsd, sold: 0, available: true,
+  durationMonths: months, slaHours: 24,
   badges: [...(POPULAR_SET.has(id) ? ['popular'] : []), ...(NEW_SET.has(id) ? ['new'] : [])],
-  descriptionEn: category === 'telegram' ? 'Telegram service priced in TON at the live TON rate. Final price includes our 10% service fee.' : 'Subscription activation service: you pay us, and we activate this official plan for you with USD payment. Final price includes our 10% service fee on top of the official US list price.',
-  descriptionFa: category === 'telegram' ? 'خدمت تلگرام با قیمت تونی و نرخ زنده تون. قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.' : 'خدمت فعال‌سازی اشتراک: شما به ما پرداخت می‌کنید و ما این پلن رسمی را با پرداخت دلاری برایتان فعال می‌کنیم. قیمت نهایی شامل ۱۰٪ کارمزد خدمت ما روی قیمت رسمی لیست آمریکاست.',
-  warrantyEn: 'Activation guarantee: if we cannot activate it, you get a full refund to your wallet (or Stars back).', warrantyFa: 'ضمانت فعال‌سازی: اگه نتونیم فعالش کنیم، مبلغ کامل به کیف پولت برمی‌گرده (یا استارز برگشت داده می‌شه).',
-  formatEn: 'Activation on your account', formatFa: 'فعال‌سازی روی اکانت شما',
-  details: [
-    { labelFa: 'زمان فعال‌سازی', labelEn: 'Activation time', valueFa: 'معمولاً تا ۲۴ ساعت بعد از پرداخت', valueEn: 'Usually within 24h after payment' },
-    { labelFa: 'نیاز به رمز عبور', labelEn: 'Password needed', valueFa: 'نه؛ رمزت رو هیچ‌وقت نفرست', valueEn: 'No; never send your password' },
-  ],
-});
+  descriptionFa: desc[0], descriptionEn: desc[1],
+  warrantyFa: 'اگه فعال نشد، مبلغ کامل برمی‌گرده.', warrantyEn: 'Full refund if activation fails.',
+  formatFa: subcategory === 'tg-stars' ? 'ارسال به اکانت تلگرام شما' : 'فعال‌سازی روی اکانت شما',
+  formatEn: subcategory === 'tg-stars' ? 'Sent to your Telegram account' : 'Activation on your account',
+  details: [],
+  };
+};
 
 // ---- API keys: $10 API credit per model, usage priced per 1M tokens ----
 // Rates are the providers' USD list prices checked 2026-12-23 (standard
@@ -321,16 +382,10 @@ const apiPlan = (company, modelEn, modelFa, inputPer1M, outputPer1M, noteFa = ''
       `کلید API ${c.nameFa} — ${modelFa} (اعتبار ۱۰ دلاری · ورودی ${faNum(inputPer1M)} دلار / خروجی ${faNum(outputPer1M)} دلار هر ۱ میلیون توکن)`,
       API_CREDIT_USD),
     durationMonths: 0, apiCompany: company, apiInputPer1M: inputPer1M, apiOutputPer1M: outputPer1M,
-    descriptionEn: `API credit activation service: we activate $10 of ${c.name} API credit for you with USD payment. Usage is deducted at $${inputPer1M} per 1M input tokens and $${outputPer1M} per 1M output tokens.${noteEn ? ' ' + noteEn : ''} Final price includes our 10% service fee.`,
-    descriptionFa: `خدمت فعال‌سازی اعتبار API: ما ۱۰ دلار اعتبار API ${c.nameFa} را با پرداخت دلاری برایتان فعال می‌کنیم. مصرف بر اساس هر ۱ میلیون توکن ورودی ${faNum(inputPer1M)} دلار و هر ۱ میلیون توکن خروجی ${faNum(outputPer1M)} دلار از اعتبار کم می‌شود.${noteFa ? ' ' + noteFa : ''} قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.`,
+    descriptionEn: `$10 of ${c.name} API credit. Input $${inputPer1M} / output $${outputPer1M} per 1M tokens.${noteEn ? ' ' + noteEn : ''}`,
+    descriptionFa: `۱۰ دلار اعتبار API ${c.nameFa}. ورودی ${faNum(inputPer1M)} دلار / خروجی ${faNum(outputPer1M)} دلار هر ۱ میلیون توکن.${noteFa ? ' ' + noteFa : ''}`,
     formatEn: 'API credit activation', formatFa: 'فعال‌سازی اعتبار API',
-    details: [
-      { labelFa: 'هزینه ورودی', labelEn: 'Input price', valueFa: `${faNum(inputPer1M)} دلار به ازای هر ۱ میلیون توکن`, valueEn: `$${inputPer1M} per 1M tokens` },
-      { labelFa: 'هزینه خروجی', labelEn: 'Output price', valueFa: `${faNum(outputPer1M)} دلار به ازای هر ۱ میلیون توکن`, valueEn: `$${outputPer1M} per 1M tokens` },
-      { labelFa: 'اعتبار خریداری‌شده', labelEn: 'Credit purchased', valueFa: '۱۰ دلار اعتبار API', valueEn: '$10 API credit' },
-      { labelFa: 'زمان فعال‌سازی', labelEn: 'Activation time', valueFa: 'معمولاً تا ۲۴ ساعت بعد از پرداخت', valueEn: 'Usually within 24h after payment' },
-      { labelFa: 'نیاز به رمز عبور', labelEn: 'Password needed', valueFa: 'نه؛ رمزت رو هیچ‌وقت نفرست', valueEn: 'No; never send your password' },
-    ],
+    details: [],
   };
 };
 export const API_PRODUCTS = [

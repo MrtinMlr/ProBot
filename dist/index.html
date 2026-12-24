@@ -842,7 +842,7 @@ setInterval(async()=>{
     if((r.usdToman&&r.usdToman!==S.usdToman)||(r.tonUsd&&r.tonUsd!==S.tonUsd)){
       S.usdToman=r.usdToman||S.usdToman; S.tonUsd=r.tonUsd||S.tonUsd; S.tonToman=r.tonToman||S.tonToman;
       $('#ratePill').textContent=fmt(S.usdToman)+' تومان';
-      const reprice=(p)=>{ if(!p) return;
+      const reprice=(p)=>{ if(!p||p.pricing==='toman') return; // Stars: fixed 5,000 Toman each
         if(p.pricing==='ton'){ // Premium/Stars: USD list fixed, TON amount moves; TON packages: amount fixed, USD moves
           if(p.tonAmount){ p.priceTon=Math.round(p.tonAmount*1.1*(1-(p.discount||0)/100)*10000)/10000; p.priceUsd=S.tonUsd?Math.round(p.priceTon*S.tonUsd*100)/100:p.priceUsd; }
           else if(S.tonUsd&&p.priceUsd!=null) p.priceTon=Math.round(p.priceUsd/S.tonUsd*10000)/10000;

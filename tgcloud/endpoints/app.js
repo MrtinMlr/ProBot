@@ -18,7 +18,7 @@ import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setB
 const pub = (p, rates, sold = {}, favorites = []) => ({
   id: p.id, category: p.category, subcategory: p.subcategory ?? null,
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
-  pricing: isTelegramProduct(p) ? 'ton' : 'usd', tonAmount: p.tonAmount ?? null,
+  pricing: p.subcategory === 'tg-stars' ? 'toman' : isTelegramProduct(p) ? 'ton' : 'usd', tonAmount: p.tonAmount ?? null, starsAmount: p.starsAmount ?? null,
   priceTon: finalPriceTon(p, rates?.tonUsd),
   priceUsd: finalPriceUsd(p, rates?.tonUsd), listUsd: p.priceUsd ?? null,
   priceToman: priceTomanFor(p, rates),
