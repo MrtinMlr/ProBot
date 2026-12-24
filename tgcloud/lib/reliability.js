@@ -15,26 +15,33 @@ const localLocks=new Map();
 export async function withLock(name,fn,opts={}){
  const ttlMs=typeof opts==='number'?opts:(opts.ttlMs??15000);
  const retries=typeof opts==='number'?0:(opts.retries??0);
+ // staleMs (opt-in, provider calls): a lock older than this is presumed
+ // hung and may be stolen long before ttlMs. Without it a hung CardGozar
+ // fetch pinned create-link for the full 60s ttl, and the next tap
+ // re-acquired and hung again, so every tap said LOCKED forever.
+ const staleMs=typeof opts==='number'?null:(opts.staleMs??null);
  for(let attempt=0;;attempt++){
   const local=localLocks.get(name);
   // A hung provider fetch must not pin this runtime forever: the local
   // entry expires with the KV lock, so a later tap can recover instead
   // of returning LOCKED for the life of the warm instance.
-  if(!local||local.expiresAt<=Date.now()){
+  if(!local||local.expiresAt<=Date.now()||(staleMs!=null&&Date.now()-(local.acquiredAt??0)>=staleMs)){
    const owner=randomId('LL');
-   localLocks.set(name,{owner,expiresAt:Date.now()+ttlMs});
-   try{const r=await withLockKv(name,fn,ttlMs);
+   localLocks.set(name,{owner,acquiredAt:Date.now(),expiresAt:Date.now()+ttlMs});
+   try{const r=await withLockKv(name,fn,ttlMs,staleMs);
     if(r.ok||r.code!=='LOCKED'||attempt>=retries)return r;
    }finally{if(localLocks.get(name)?.owner===owner)localLocks.delete(name)}
   }else if(attempt>=retries)return{ok:false,code:'LOCKED'};
   try{await kv.get('lock:yield')}catch{return{ok:false,code:'LOCK_ERROR'}}
  }
 }
-async function withLockKv(name,fn,ttlMs){
+async function withLockKv(name,fn,ttlMs,staleMs=null){
  const key=`lock:${name}`,owner=randomId('LK'),now=Date.now();
  let cur;try{cur=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
- if(cur&&cur.expiresAt>now)return{ok:false,code:'LOCKED'};
- if(!await set(key,{owner,expiresAt:now+ttlMs}))return{ok:false,code:'LOCK_ERROR'};
+ // Legacy records have no acquiredAt: with staleMs opted in, steal them
+ // so a lock stuck before this fix recovers on the first tap after deploy.
+ if(cur&&cur.expiresAt>now&&!(staleMs!=null&&(cur.acquiredAt==null||now-cur.acquiredAt>=staleMs)))return{ok:false,code:'LOCKED'};
+ if(!await set(key,{owner,acquiredAt:now,expiresAt:now+ttlMs}))return{ok:false,code:'LOCK_ERROR'};
  let verify;try{verify=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
  if(verify?.owner!==owner)return{ok:false,code:'LOCKED'}; // another runtime won the write
  try{return{ok:true,value:await fn()}}finally{

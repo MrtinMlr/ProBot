@@ -244,7 +244,7 @@ export default async function (input, ctx) {
           if(!inv.ok)return{inv};
           const attached=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
           return{inv,attached};
-        },{retries:0,ttlMs:60000});
+        },{retries:0,ttlMs:20000,staleMs:7000});
         if(lockRes.ok&&lockRes.value.existing)return{ok:true,order:orderPub(lockRes.value.existing),paymentUrl:normalizeCardGozarPaymentUrl(lockRes.value.existing.cardgozarPaymentUrl,lockRes.value.existing.cardgozarInvoiceId),cardgozar:true};
         if(lockRes.ok&&lockRes.value.inv?.ok)return{ok:true,order:orderPub(lockRes.value.attached??{...order,paymentMethod:'card',cardgozarInvoiceId:lockRes.value.inv.invoiceId,cardgozarPaymentUrl:lockRes.value.inv.paymentUrl}),paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
@@ -295,7 +295,7 @@ export default async function (input, ctx) {
           if(!inv.ok)return{inv};
           const attached=await updateTopup(user.id,topup.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
           return{inv,attached};
-        },{retries:0,ttlMs:60000});
+        },{retries:0,ttlMs:20000,staleMs:7000});
         if(lockRes.ok&&lockRes.value.existing)return{ok:true,topup:lockRes.value.existing,paymentUrl:normalizeCardGozarPaymentUrl(lockRes.value.existing.cardgozarPaymentUrl,lockRes.value.existing.cardgozarInvoiceId),cardgozar:true};
         if(lockRes.ok&&lockRes.value.inv?.ok)return{ok:true,topup:lockRes.value.attached??{...topup,paymentMethod:'card',cardgozarInvoiceId:lockRes.value.inv.invoiceId,cardgozarPaymentUrl:lockRes.value.inv.paymentUrl},paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};

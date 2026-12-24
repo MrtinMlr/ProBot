@@ -71,7 +71,7 @@ async function attachCardGozarOrder(order0, user) {
   const l=await withLock(`cardgozar:order:${order0?.id}`,async()=>{
     const order=await getOrder(user.id,order0.id)??order0;
     return attachCardGozarOrderInner(order,user);
-  },{retries:0,ttlMs:60000});
+  },{retries:0,ttlMs:20000,staleMs:7000});
   if(l.ok)return l.value;
   // Another tap may have attached the invoice while this one was locked
   // out; show that existing link instead of a dead create button.
@@ -109,7 +109,7 @@ async function attachCardGozarTopup(topup0, user) {
   const l=await withLock(`cardgozar:topup:${topup0?.id}`,async()=>{
     const topup=await getTopup(user.id,topup0.id)??topup0;
     return attachCardGozarTopupInner(topup,user);
-  },{retries:0,ttlMs:60000});
+  },{retries:0,ttlMs:20000,staleMs:7000});
   if(l.ok)return l.value;
   const fresh=await getTopup(user.id,topup0.id).catch(()=>null);
   if(fresh?.cardgozarInvoiceId)return{record:{...fresh,cardgozarPaymentUrl:normalizeCardGozarPaymentUrl(fresh.cardgozarPaymentUrl,fresh.cardgozarInvoiceId)},error:null};

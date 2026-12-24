@@ -1516,6 +1516,23 @@ await test('card:create repeatedly: existing invoice link always shows, stuck lo
   const recovered = await withLock('cardgozar:order:PB-HUNG', async () => 'recovered', { retries: 0, ttlMs: 20 });
   assert.equal(recovered.ok, true, 'expired local lock can be stolen by next tap');
   assert.equal(recovered.value, 'recovered');
+  // Production 2026-12-24 evening: create-link taps kept returning
+  // LOCKED. Cause: 60s lock ttl around a hung/slow provider fetch; each
+  // tap inside the ttl was rejected and the next tap re-hung. A stale
+  // lock must be stealable after staleMs, not after the full ttl.
+  const hung2 = withLock('cardgozar:order:PB-STALE', () => new Promise(() => {}), { retries: 0, ttlMs: 60000, staleMs: 20 });
+  hung2.catch(() => {});
+  assert.equal((await withLock('cardgozar:order:PB-STALE', async () => 'blocked', { retries: 0, ttlMs: 60000, staleMs: 20 })).code, 'LOCKED', 'fresh lock still blocks double-tap');
+  await new Promise((r) => setTimeout(r, 40));
+  const stolen = await withLock('cardgozar:order:PB-STALE', async () => 'stolen', { retries: 0, ttlMs: 60000, staleMs: 20 });
+  assert.equal(stolen.ok, true, 'stale hung lock stolen before ttl');
+  assert.equal(stolen.value, 'stolen');
+  // Legacy KV lock record (no acquiredAt, stuck before the fix) recovers
+  // on the first tap after deploy instead of waiting out its ttl.
+  __test.store.set('lock:cardgozar:order:PB-LEGACY', { owner: 'LK-old', expiresAt: Date.now() + 60000 });
+  const legacy = await withLock('cardgozar:order:PB-LEGACY', async () => 'legacy-ok', { retries: 0, ttlMs: 20000, staleMs: 7000 });
+  assert.equal(legacy.ok, true, 'legacy stuck lock stolen immediately');
+  assert.equal(legacy.value, 'legacy-ok');
 });
 
 await test('security: group chat renders nothing, group callback blocked', async () => {
