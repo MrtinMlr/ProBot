@@ -1,7 +1,7 @@
 import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
-import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, validateDiscountForUser } from './shop.js';
+import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, validateDiscountForUser } from './shop.js';
 import { loyaltyFor } from './extras.js';
 import { grantOrderRewards, revokeOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent, featureOn } from './features.js';
 import { journal, enqueueNotification, withLock } from './reliability.js';
@@ -105,10 +105,11 @@ export async function checkoutWallet(user, productIds, rate, opts={}) {
 async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
   if(!await featureOn('shop'))return{ok:false,code:'SHOP_DISABLED',orders:[]};
   const rate = normalizeRates(rateInput);
-  if (!rate.usdToman) return { ok: false, code: 'NO_RATE', orders: [] };
   if (!Array.isArray(productIds) || !productIds.length) return { ok: false, code: 'EMPTY', orders: [] };
   const products = productIds.map((id) => shopProduct(id));
   if (products.some((p) => !isProductAvailable(p))) return { ok: false, code: 'UNAVAILABLE', orders: [] };
+  // Fixed-Toman Stars never need a live rate; only rate-priced items do.
+  if (!rate.usdToman && products.some((p) => !isStarsProduct(p))) return { ok: false, code: 'NO_RATE', orders: [] };
 
   // Promo + loyalty per product (better wins, no stacking) — wallet
   // checkout must honour an applied discount code exactly like Stars/card.
@@ -182,10 +183,11 @@ export async function checkoutSupport(user, productIds, rate, opts={}) {
 async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
   if(!await featureOn('shop'))return{ok:false,code:'SHOP_DISABLED',orders:[]};
   const rate = normalizeRates(rateInput);
-  if (!Number.isFinite(rate.usdToman) || rate.usdToman <= 0) return { ok: false, code: 'NO_RATE', orders: [] };
   const products = (productIds ?? []).map((id) => shopProduct(id));
   if (!products.length || products.some((p) => !isProductAvailable(p)))
     return { ok: false, code: 'UNAVAILABLE', orders: [] };
+  if ((!Number.isFinite(rate.usdToman) || rate.usdToman <= 0) && products.some((p) => !isStarsProduct(p)))
+    return { ok: false, code: 'NO_RATE', orders: [] };
   const lines=[]; const usedCodes=new Set(); let discount=0;
   for (const prod of products){let {percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id);
    if(code&&usedCodes.has(code))({percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id,{excludePromo:true}));

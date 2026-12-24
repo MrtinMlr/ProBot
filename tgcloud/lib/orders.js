@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
+import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
 export { isExpired };
@@ -64,6 +64,8 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   if (finalUsd == null) return null; // TON package without a live TON rate: fail closed
   const priceUsd = Math.round(finalUsd * (1 - discount/100) * 100) / 100;
   const priceTon = isTelegramProduct(product) ? finalPriceTon(product, rates.tonUsd, discount) : null;
+  const priceToman = priceTomanFor(product, rates, discount);
+  if (priceToman == null) return null; // rate-priced item without its live rate: fail closed (Stars are fixed-Toman)
   const order = {
     id: randomId('PB'),
     userId: user.id,
@@ -77,12 +79,12 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
     productSnapshot: {
       id: product.id, category: product.category, subcategory: product.subcategory ?? null,
       nameFa: product.nameFa, nameEn: product.nameEn,
-      listPriceUsd: product.priceUsd ?? null, tonAmount: product.tonAmount ?? null, pricing: isTelegramProduct(product) ? 'ton' : 'usd', available: product.available === true, durationMonths: product.durationMonths ?? null, slaHours: product.slaHours ?? null, badges: product.badges ?? [],
+      listPriceUsd: product.priceUsd ?? null, tonAmount: product.tonAmount ?? null, pricing: isStarsProduct(product) ? 'toman' : isTelegramProduct(product) ? 'ton' : 'usd', available: product.available === true, durationMonths: product.durationMonths ?? null, slaHours: product.slaHours ?? null, badges: product.badges ?? [],
     },
     serviceMargin: SERVICE_MARGIN, durationMonths: product.durationMonths ?? null,
-    usdTomanRate: rates.usdToman, tonUsdRate: rates.tonUsd, tonTomanRate: rates.tonToman, priceLockedAt: now, rateLocked: rates.usdToman != null,
+    usdTomanRate: rates.usdToman, tonUsdRate: rates.tonUsd, tonTomanRate: rates.tonToman, priceLockedAt: now, rateLocked: isStarsProduct(product) || rates.usdToman != null,
     priceUsd,
-    priceTon, priceToman: priceTomanFor(product, rates, discount),
+    priceTon, priceToman,
     paymentMethod: opts.paymentMethod ?? null,
     discountCode: opts.discountCode ?? null,
     stars: opts.stars ?? null,

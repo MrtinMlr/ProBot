@@ -1,6 +1,6 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
@@ -172,10 +172,10 @@ export default async function (input, ctx) {
       if (!await clearCart(user.id)) throw new EndpointError('خالی کردن سبد انجام نشد. دوباره تلاش کن.', { code: 'CART_ERROR' });
       return { ok: true, cart: await cartState(user, rates) };
     case 'cart:checkout': {
-      if (!rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
       const { items: ids, error: cartErr } = await getCartResult(user.id);
       if (cartErr) throw new EndpointError('سبد خرید موقتاً قابل خواندن نیست؛ چیزی کم نشد.', { code: 'CART_ERROR' });
       if (!ids.length) throw new EndpointError('سبد خرید خالیه.');
+      if (!rate && ids.some((id) => !isStarsProduct(shopProduct(id)))) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
       const r = await checkoutWallet(user, ids, rates);
       if (!r.ok) {
         const msg = { INSUFFICIENT: 'موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.',
@@ -216,7 +216,7 @@ export default async function (input, ctx) {
       const targetUsername=isTelegramProduct(p)?normalizeTelegramUsername(input.targetUsername):null;
       if(isTelegramProduct(p)&&!targetUsername)throw new EndpointError('آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
       if (method === 'wallet') {
-        if (!rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
+        if (!rate && !isStarsProduct(p)) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
         const r = await checkoutWallet(user, [p.id], rates, {targetUsername});
         if (!r.ok) throw new EndpointError(r.code === 'INSUFFICIENT' ? 'موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.' : 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.', { code: r.code });
         await notifyPaidOrder(api,r.orders[0],user); return { ok: true, order: orderPub(r.orders[0]), profile: await profile(user) };

@@ -395,7 +395,7 @@ export function starsCustomPromptView(lang='fa'){
  return {text:fa?'⭐ تعداد استارز دلخواه رو بفرست (حداقل ۵۰):':'⭐ Send the Stars amount (minimum 50):',reply_markup:{inline_keyboard:[navRow(lang,'shop:tgsub:tg-stars')]}};
 }
 export async function shopProductListView(title,products,lang='fa',back='shop'){
- const rates=await getPricingRates();
+ const rates=await getPricingRates().catch(()=>null);
  const rows=products.map(p=>[cb(`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?priceLabel(p,rates,lang):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
  if(!products.length) rows.push([cb(lang==='fa'?'هنوز محصولی ثبت نشده':'No products yet','shop:noop')]);
  rows.push(navRow(lang,back));
@@ -412,7 +412,7 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  return {text:lines.join('\n'),reply_markup:{inline_keyboard:[...actionRows,navRow(lang,p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]}};
 }
 export async function orderConfirmView(p, lang = 'fa') {
-  const fa = lang === 'fa', s = t(lang), rates = await getPricingRates();
+  const fa = lang === 'fa', s = t(lang), rates = await getPricingRates().catch(()=>null);
   const text = [s.orderConfirmTitle, '', `🧩 ${fa ? p.nameFa : p.nameEn}`,
     `💰 ${fa ? 'قیمت' : 'Price'}: ${priceLabel(p,rates,lang)}`, '', s.orderConfirmNote].join('\n');
   return { text, reply_markup: { inline_keyboard: [
@@ -517,11 +517,11 @@ const durationOf = (p, fa) => { const m = p.durationMonths ?? durationMonthsOf(p
 export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const fa=lang==='fa';
   if (!isProductAvailable(p)) return {text:fa?'❌ این محصول فعلاً ناموجود و قابل سفارش نیست.':'❌ This product is currently unavailable.',reply_markup:{inline_keyboard:[navRow(lang,`shop:product:${p.id}`)]}};
-  const rates=await getPricingRates();
-  const finalUsd=finalPriceUsd(p,rates.tonUsd);
+  const rates=await getPricingRates().catch(()=>null);
+  const finalUsd=finalPriceUsd(p,rates?.tonUsd);
   const usd=finalUsd==null?null:Math.round(finalUsd*(1-discount/100)*100)/100;
   const toman=priceTomanFor(p,rates,discount);
-  const ton=isTelegramProduct(p)?finalPriceTon(p,rates.tonUsd,discount):null;
+  const ton=isTelegramProduct(p)?finalPriceTon(p,rates?.tonUsd,discount):null;
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن انتخابی':'Selected plan'}: ${fa?p.nameFa:p.nameEn}`,
     `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):durationOf(p,fa)}`,
@@ -763,14 +763,14 @@ export function faqView(lang = 'fa', index = null) {
       navRow(lang, 'info')] } };
 }
 export async function cartView(items, lang = 'fa', balance = 0, discounts = []) {
-  const fa = lang === 'fa', rates = await getPricingRates();
+  const fa = lang === 'fa', rates = await getPricingRates().catch(()=>null);
   if (!items.length) return { photo: ORDERS_BANNER_URL, caption: fa ? '🛒 سبد خریدت خالیه.' : '🛒 Your cart is empty.',
     reply_markup: { inline_keyboard: [navRow(lang, 'shop')] } };
   // Totals must match checkout exactly: per-item effective discount
   // (promo/loyalty/spin/VIP) and per-item Toman rounding.
-  const lineUsd = items.map((p, i) => { const f=finalPriceUsd(p,rates.tonUsd); return f==null?0:Math.round(f * (1 - (discounts[i] ?? 0) / 100) * 100) / 100; });
+  const lineUsd = items.map((p, i) => { const f=finalPriceUsd(p,rates?.tonUsd); return f==null?0:Math.round(f * (1 - (discounts[i] ?? 0) / 100) * 100) / 100; });
   const totalUsd = Math.round(lineUsd.reduce((a, v) => a + v, 0) * 100) / 100;
-  const lineToman = items.map((p,i)=>priceTomanFor(p,rates,discounts[i]??0)); const totalToman = lineToman.some(v=>v==null)?null:lineToman.reduce((a,v)=>a+v,0); const totalTon = items.reduce((a,p,i)=>a+(finalPriceTon(p,rates.tonUsd,discounts[i]??0)??0),0);
+  const lineToman = items.map((p,i)=>priceTomanFor(p,rates,discounts[i]??0)); const totalToman = lineToman.some(v=>v==null)?null:lineToman.reduce((a,v)=>a+v,0); const totalTon = items.reduce((a,p,i)=>a+(finalPriceTon(p,rates?.tonUsd,discounts[i]??0)??0),0);
   const lines = [fa ? '🛒 سبد خرید' : '🛒 Cart', ''];
   items.forEach((p, i) => lines.push(`${i + 1}. ${fa ? p.nameFa : p.nameEn} — ${priceLabel(p,rates,lang,discounts[i]??0)}${discounts[i] ? ` (${fa ? 'تخفیف' : 'discount'} ${discounts[i]}٪)` : ''}`));
   lines.push('', `💵 ${fa ? 'مجموع' : 'Total'}: $${money(totalUsd)}${totalTon?` · ${tonText(Math.round(totalTon*10000)/10000)}`:''}${totalToman ? ` · ${money(totalToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,

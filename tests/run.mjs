@@ -1392,6 +1392,25 @@ await test('Stars fixed 5,400 Toman each and clean product descriptions', async 
   assert.match(sv.text, /270,000 تومان/);
 });
 
+await test('fixed-price Stars order needs no live rate anywhere', async () => {
+  const direct = await createOrder({ id: 1805, username: 'buyer' }, shopProduct('tg-stars-50'), null, { paymentMethod: 'card', targetUsername: 'buyer' });
+  assert.ok(direct, 'card order created with null rate');
+  assert.equal(direct.priceToman, 270000); assert.equal(direct.priceTon, null);
+  assert.equal(direct.productSnapshot.pricing, 'toman'); assert.equal(direct.rateLocked, true);
+  __test.store.set('wallet:1806', { balance: 1000000, topups: [], ledger: [], locked: false });
+  const wallet = await checkoutWallet({ id: 1806 }, ['tg-stars-50'], null, { targetUsername: 'buyer' });
+  assert.equal(wallet.ok, true, 'wallet checkout with null rate: ' + wallet.code);
+  assert.equal(wallet.totalToman, 270000);
+  assert.equal((await getWallet(1806)).balance, 730000);
+  const support = await checkoutSupport({ id: 1807 }, ['tg-stars-50'], null, { targetUsername: 'buyer' });
+  assert.equal(support.ok, true, 'support checkout with null rate: ' + support.code);
+  assert.equal(support.orders[0].priceToman, 270000);
+  // Rate-priced items still fail closed without a rate, incl. mixed carts.
+  assert.equal(await createOrder({ id: 1808 }, shopProduct('claude-pro'), null, { paymentMethod: 'card' }), null);
+  assert.equal((await checkoutWallet({ id: 1806 }, ['tg-stars-50', 'claude-pro'], null)).code, 'NO_RATE');
+  assert.equal((await checkoutSupport({ id: 1807 }, ['tg-stars-50', 'claude-pro'], null)).code, 'NO_RATE');
+});
+
 await test('security: group chat renders nothing, group callback blocked', async () => {
   const before = __test.apiCalls.length;
   await messageHandler({ chat: { id: -1001, type: 'supergroup' }, from: { id: 1901 }, text: '/profile' });
