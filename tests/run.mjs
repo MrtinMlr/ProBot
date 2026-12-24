@@ -948,18 +948,18 @@ await test('cardgozar: sdk json body, provider error detail, transient retry, re
   });
   assert.equal(retried.ok, true);
   assert.equal(attempts, 2);
-  // First-tap success: provider fails twice (empty body, then 429) and
-  // the same call still returns a link without another user tap.
+  // First-tap success: provider fails once (empty body) and the same
+  // call still returns a link without another user tap. Attempts are
+  // capped at 2 so a slow provider cannot make the link arrive late.
   let flaky = 0;
   const firstTap = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-F' }, {
     apiKey: 'k',
     fetchFn: async () => { flaky += 1;
       if (flaky === 1) return { ok: true, status: 200, json: async () => { throw new Error('empty'); } };
-      if (flaky === 2) return { ok: false, status: 429, json: async () => ({ status: 'error' }) };
       return jsonResponse({ status: 'success', order_token: 'ord_3', payment_url: 'https://pay.example/ord_3', final_amount: 1000 }); },
   });
-  assert.equal(firstTap.ok, true, 'link created on first tap after internal retries');
-  assert.equal(flaky, 3);
+  assert.equal(firstTap.ok, true, 'link created on first tap after one internal retry');
+  assert.equal(flaky, 2);
   // Auth failure is deterministic: no retry storm.
   let authAttempts = 0;
   const authFail = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-A' }, {

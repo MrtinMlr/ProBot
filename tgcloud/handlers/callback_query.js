@@ -78,7 +78,7 @@ async function attachCardGozarOrder(order, user) {
     await notifyCardGozarError('order', order, user, inv);
     const record = await updateOrder(user.id, order.id, {
       paymentMethod: 'card',
-      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, at: Date.now() },
+      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() },
     });
     return { record: record ?? order, error: inv };
   }
@@ -101,7 +101,7 @@ async function attachCardGozarTopup(topup, user) {
     await notifyCardGozarError('topup', topup, user, inv);
     const record = await updateTopup(user.id, topup.id, {
       paymentMethod: 'card',
-      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, at: Date.now() },
+      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() },
     });
     return { record: record ?? topup, error: inv };
   }

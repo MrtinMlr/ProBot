@@ -102,14 +102,14 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
       description: String(description || reference),
     },
   });
-  // CardGozar intermittently fails the first create (network drop,
-  // 429/5xx, or a malformed/empty body) and succeeds on a later tap.
-  // Retry inside this one tap instead of making the user tap again:
-  // up to 4 immediate attempts (no timers in serverless), same order_id,
-  // and only the latest invoice link is ever shown/stored. Deterministic
-  // auth failures (401/403) are not retried.
+  // CardGozar intermittently fails the first create and succeeds on a
+  // later tap, but each attempt can itself be slow (no timers/timeout in
+  // serverless), so 4 sequential attempts made the link arrive very late.
+  // Cap at 2 attempts inside one tap, same order_id, only the latest
+  // invoice link shown/stored. Deterministic failures (400/401/403) are
+  // never retried: a wrong key or inactive card will not heal by retry.
   let r = null;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 2; i++) {
     r = await attempt();
     if (r.ok) {
       const invoiceId = invoiceIdOf(r.payload);
@@ -119,7 +119,7 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
           && !(r.payload.final_amount != null && finalAmountRials == null)) break;
       r = { ok: false, code: 'INVALID_RESPONSE', status: r.status ?? null };
     }
-    if (r.status === 401 || r.status === 403) break;
+    if ([400, 401, 403].includes(r.status)) break;
   }
   if (!r.ok) return r;
   const invoiceId = invoiceIdOf(r.payload); // CardGozar order_token
