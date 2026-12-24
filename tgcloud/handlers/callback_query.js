@@ -60,6 +60,12 @@ async function notifyCardGozarError(kind, record, user, error) {
     ].join('\n') });
   } catch { /* admin unreachable must not break checkout */ }
 }
+async function updateWithRetry(fn) {
+  // A created link must not vanish because one KV update lost a lock
+  // race; that forced a second tap and a second invoice.
+  for (let i = 0; i < 3; i++) { const r = await fn(); if (r) return r; }
+  return null;
+}
 async function attachCardGozarOrder(order, user) {
   if (!order || order.status !== 'pending_payment' || !order.priceToman)
     return { record: null, error: { code: 'INVALID_ORDER' } };
@@ -76,11 +82,11 @@ async function attachCardGozarOrder(order, user) {
     });
     return { record: record ?? order, error: inv };
   }
-  const record = await updateOrder(user.id, order.id, {
+  const record = await updateWithRetry(() => updateOrder(user.id, order.id, {
     paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
     cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
     cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
-  });
+  }));
   return { record, error: record ? null : { code: 'UPDATE_FAILED' } };
 }
 async function attachCardGozarTopup(topup, user) {
@@ -99,11 +105,11 @@ async function attachCardGozarTopup(topup, user) {
     });
     return { record: record ?? topup, error: inv };
   }
-  const record = await updateTopup(user.id, topup.id, {
+  const record = await updateWithRetry(() => updateTopup(user.id, topup.id, {
     paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
     cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
     cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
-  });
+  }));
   return { record, error: record ? null : { code: 'UPDATE_FAILED' } };
 }
 async function notifyCardGozarPaid(kind, record, user) {

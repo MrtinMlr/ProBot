@@ -102,18 +102,29 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
       description: String(description || reference),
     },
   });
-  let r = await attempt();
-  // One immediate retry for transient failures (no timers in serverless).
-  // Same order_id, and only the latest invoice link is ever shown/stored.
-  if (!r.ok && (r.code === 'NETWORK_ERROR' || (r.status ?? 0) >= 500)) r = await attempt();
+  // CardGozar intermittently fails the first create (network drop,
+  // 429/5xx, or a malformed/empty body) and succeeds on a later tap.
+  // Retry inside this one tap instead of making the user tap again:
+  // up to 4 immediate attempts (no timers in serverless), same order_id,
+  // and only the latest invoice link is ever shown/stored. Deterministic
+  // auth failures (401/403) are not retried.
+  let r = null;
+  for (let i = 0; i < 4; i++) {
+    r = await attempt();
+    if (r.ok) {
+      const invoiceId = invoiceIdOf(r.payload);
+      const paymentUrl = paymentUrlOf(r.payload);
+      const finalAmountRials = finalAmountRialsOf(r.payload);
+      if (invoiceId && paymentUrl && /^https:\/\//i.test(String(paymentUrl))
+          && !(r.payload.final_amount != null && finalAmountRials == null)) break;
+      r = { ok: false, code: 'INVALID_RESPONSE', status: r.status ?? null };
+    }
+    if (r.status === 401 || r.status === 403) break;
+  }
   if (!r.ok) return r;
   const invoiceId = invoiceIdOf(r.payload); // CardGozar order_token
   const paymentUrl = paymentUrlOf(r.payload);
-  if (!invoiceId || !paymentUrl || !/^https:\/\//i.test(String(paymentUrl)))
-    return { ok: false, code: 'INVALID_RESPONSE' };
   const finalAmountRials = finalAmountRialsOf(r.payload);
-  if (r.payload.final_amount != null && finalAmountRials == null)
-    return { ok: false, code: 'INVALID_RESPONSE' };
   return {
     ok: true,
     invoiceId: String(invoiceId),

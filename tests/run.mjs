@@ -948,6 +948,26 @@ await test('cardgozar: sdk json body, provider error detail, transient retry, re
   });
   assert.equal(retried.ok, true);
   assert.equal(attempts, 2);
+  // First-tap success: provider fails twice (empty body, then 429) and
+  // the same call still returns a link without another user tap.
+  let flaky = 0;
+  const firstTap = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-F' }, {
+    apiKey: 'k',
+    fetchFn: async () => { flaky += 1;
+      if (flaky === 1) return { ok: true, status: 200, json: async () => { throw new Error('empty'); } };
+      if (flaky === 2) return { ok: false, status: 429, json: async () => ({ status: 'error' }) };
+      return jsonResponse({ status: 'success', order_token: 'ord_3', payment_url: 'https://pay.example/ord_3', final_amount: 1000 }); },
+  });
+  assert.equal(firstTap.ok, true, 'link created on first tap after internal retries');
+  assert.equal(flaky, 3);
+  // Auth failure is deterministic: no retry storm.
+  let authAttempts = 0;
+  const authFail = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-A' }, {
+    apiKey: 'k',
+    fetchFn: async () => { authAttempts += 1; return { ok: false, status: 401, json: async () => ({ status: 'error' }) }; },
+  });
+  assert.equal(authFail.ok, false);
+  assert.equal(authAttempts, 1);
   // No link yet: view offers create-link retry, not check-payment.
   const view = cardGozarOrderView({ id: 'PB-NL', nameFa: 'x', nameEn: 'x', priceToman: 100000, status: 'pending_payment' }, 'fa');
   const buttons = view.reply_markup.inline_keyboard.flat();
