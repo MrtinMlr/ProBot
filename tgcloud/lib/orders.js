@@ -56,7 +56,7 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   const now = Date.now();
   // Double-tap guard: same product still PENDING within a minute = same
   // order. A recently PAID order must never block buying the product again.
-  const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && o.status === 'pending_payment' && !isExpired(o) && now - o.createdAt < 60000);
+  const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && (o.targetUsername??null)===normalizeTelegramUsername(opts.targetUsername) && o.status === 'pending_payment' && !isExpired(o) && now - o.createdAt < 60000);
   if (dup) return dup;
   const discount = Math.min(90, Math.max(0, Number(opts.discount) || 0));
   const rates = normalizeRates(usdTomanRate);
@@ -68,6 +68,7 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
     id: randomId('PB'),
     userId: user.id,
     username: user.username ?? null,
+    targetUsername: normalizeTelegramUsername(opts.targetUsername),
     productId: product.id,
     nameFa: product.nameFa,
     nameEn: product.nameEn,
@@ -158,7 +159,7 @@ export async function indexOrder(order) {
   return l.ok;
 }
 const orderSummary = (order) => ({ id: order.id, userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
-  nameFa: order.nameFa, nameEn: order.nameEn, priceUsd: order.priceUsd, priceToman: order.priceToman, priceTon: order.priceTon ?? null,
+  nameFa: order.nameFa, nameEn: order.nameEn, targetUsername: order.targetUsername ?? null, priceUsd: order.priceUsd, priceToman: order.priceToman, priceTon: order.priceTon ?? null,
   status: order.status, activationStatus: order.activationStatus ?? null, timeline: order.timeline ?? [], deliveryEvidence: order.deliveryEvidence ?? null, refundStatus: order.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
   paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null });
 async function indexOrderInner(order) {
@@ -211,3 +212,9 @@ export async function soldCounts() {
   for (const o of all) if (o.status === 'paid' && o.productId) counts[o.productId] = (counts[o.productId] ?? 0) + 1;
   return counts;
 }
+
+export function normalizeTelegramUsername(v){const x=String(v??'').trim().replace(/^@/,'');return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(x)?x:null;}
+const tgTargetKey=(uid)=>`tg-target-wait:${uid}`;
+export async function setTgTargetWaiting(uid,v){try{await kv.set(tgTargetKey(uid),v,{ttl:900});}catch{try{await kv.set(tgTargetKey(uid),v);}catch{}}}
+export async function getTgTargetWaiting(uid){try{return await kv.get(tgTargetKey(uid));}catch{return null;}}
+export async function clearTgTargetWaiting(uid){try{await kv.set(tgTargetKey(uid),null);}catch{}}

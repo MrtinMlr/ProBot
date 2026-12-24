@@ -54,6 +54,7 @@ export async function notifyPendingOrder(api, order, user = {}) {
       '🧾 سفارش جدید در انتظار پرداخت دستی', '',
       `🧾 شماره سفارش: ${order.id}`,
       `🛍 محصول: ${order.nameFa}`,
+      ...(order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
       `💵 مبلغ: ${order.priceTon ? `${order.priceTon} TON · ` : ''}$${order.priceUsd}${order.priceToman ? ` · ${order.priceToman.toLocaleString('en-US')} تومان` : ''}`,
       `💳 روش پرداخت: ${order.paymentMethod ?? '—'}`,
       `👤 مشتری: ${user.username ? '@' + user.username : (order.username ? '@' + order.username : (user.first_name ?? '—'))}`,
@@ -97,11 +98,11 @@ async function cancelOrders(userId, orders, compensationOk = true) {
 
 // Wallet checkout for one or more product ids (duplicates = quantity).
 // Returns { ok, orders, totalToman } or { ok:false, code, orders: [] }.
-export async function checkoutWallet(user, productIds, rate) {
-  const locked = await withLock(`wallet-checkout:${user.id}`, () => checkoutWalletInner(user, productIds, rate));
+export async function checkoutWallet(user, productIds, rate, opts={}) {
+  const locked = await withLock(`wallet-checkout:${user.id}`, () => checkoutWalletInner(user, productIds, rate, opts));
   return locked.ok ? locked.value : { ok: false, code: 'LOCKED', orders: [] };
 }
-async function checkoutWalletInner(user, productIds, rateInput) {
+async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
   if(!await featureOn('shop'))return{ok:false,code:'SHOP_DISABLED',orders:[]};
   const rate = normalizeRates(rateInput);
   if (!rate.usdToman) return { ok: false, code: 'NO_RATE', orders: [] };
@@ -140,7 +141,7 @@ async function checkoutWalletInner(user, productIds, rateInput) {
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
       paymentMethod: 'wallet', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true,
-      checkoutId, checkoutIndex: i,
+      checkoutId, checkoutIndex: i, targetUsername: opts.targetUsername ?? null,
     });
     if (!order || order.status !== 'pending_payment' || order.priceToman !== lines[i].toman) {
       await cancelOrders(user.id, created);
@@ -174,11 +175,11 @@ async function checkoutWalletInner(user, productIds, rateInput) {
 // Create pending orders for support/manual payment (validate all first).
 // Locked per user + signature idempotency: a double-tap (same products,
 // still pending, <60s) returns the same orders instead of a second set.
-export async function checkoutSupport(user, productIds, rate) {
- const l=await withLock(`support-checkout:${user.id}`,()=>checkoutSupportInner(user,productIds,rate));
+export async function checkoutSupport(user, productIds, rate, opts={}) {
+ const l=await withLock(`support-checkout:${user.id}`,()=>checkoutSupportInner(user,productIds,rate,opts));
  return l.ok?l.value:{ok:false,code:'LOCKED',orders:[]};
 }
-async function checkoutSupportInner(user, productIds, rateInput) {
+async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
   if(!await featureOn('shop'))return{ok:false,code:'SHOP_DISABLED',orders:[]};
   const rate = normalizeRates(rateInput);
   if (!Number.isFinite(rate.usdToman) || rate.usdToman <= 0) return { ok: false, code: 'NO_RATE', orders: [] };
@@ -201,7 +202,7 @@ async function checkoutSupportInner(user, productIds, rateInput) {
   const created = [];
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
-      paymentMethod: 'card', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true, checkoutId, checkoutIndex: i, checkoutSignature: signature,
+      paymentMethod: 'card', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true, checkoutId, checkoutIndex: i, checkoutSignature: signature, targetUsername: opts.targetUsername ?? null,
     });
     if (!order) { await cancelOrders(user.id, created); return { ok: false, code: 'ORDER_FAILED', orders: [] }; }
     created.push(order);
@@ -312,3 +313,11 @@ async function refundOrderInner(api, userId, order) {
   await auditLog('order.refund', userId, { orderId: order.id, method }).catch(() => {});
   return { ok: true, order: updated, already: false, method };
 }
+
+export async function notifyPaidOrder(api,order,user={}){if(!order||order.status!=='paid')return;try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
+ '✅ پرداخت موفق سفارش','',`🧾 شماره سفارش: ${order.id}`,`🛍 محصول: ${order.nameFa}`,
+ ...(order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
+ `💵 مبلغ: ${order.priceToman?order.priceToman.toLocaleString('en-US')+' تومان':''}${order.priceUsd?' · $'+order.priceUsd:''}`,
+ `💳 روش پرداخت: ${order.paymentMethod??'—'}`,
+ `👤 مشتری: ${user.username?'@'+user.username:(order.username?'@'+order.username:'—')}`,
+ `🆔 شناسه مشتری: ${order.userId}`,'','فعال‌سازی رو انجام بده و بعد در پنل ادمین فعالش کن.'].join('\n')});}catch{}}

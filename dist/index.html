@@ -496,6 +496,7 @@ function openBuy(id){
   <div class="row"><input id="promoCode" placeholder="کد تخفیف (اگه داری)" autocomplete="off">
   <button class="ghost" onclick="applyPromo('${p.id}')">اعمال کد</button></div>
   <p class="muted" id="promoMsg"></p>
+  ${p.category==='telegram'?`<div class="row"><input id="targetUsername" placeholder="آیدی اکانت مقصد، مثال @username" autocomplete="off"></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و آیدی اشتباه یا تغییرش بعد از خرید ممکنه قابل برگشت نباشه.</p>`:''}
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
   ${METHODS.map(([m,ic,t,d])=>`<button class="method" data-m="${m}" onclick="buy('${p.id}','${m}')"><span class="ic">${icon(ic)}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
@@ -509,9 +510,15 @@ async function applyPromo(id){ await guard(async()=>{
   toast('کد تخفیف اعمال شد ✅');
 }); }
 async function buy(id,method){ await guard(async()=>{
-  const r=await call('order:create',{productId:id,method});
+  const p=products.find(x=>x.id===id)||S.popular.find(x=>x.id===id);
+  let targetUsername=null;
+  if(p?.category==='telegram'){targetUsername=(document.getElementById('targetUsername')?.value||'').trim().replace(/^@/,'');
+    if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(targetUsername))return toast('آیدی اکانت مقصد معتبر نیست.');
+    if(!confirm(`فعال‌سازی برای اکانت @${targetUsername} انجام می‌شه. آیدی رو دقیق بررسی کردی؟`))return;}
+  const r=await call('order:create',{productId:id,method,targetUsername});
   closeSheet();
   if(r.invoiceLink){ tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'پرداخت موفق ✅':'وضعیت پرداخت: '+st); refresh(); }); }
+  else if(r.paymentUrl){tg.openLink(r.paymentUrl);toast('لینک پرداخت باز شد؛ بعد از پرداخت برگرد و بررسی پرداخت رو بزن.');await refresh();go('services');}
   else if(r.order.status==='paid'){ toast('سفارش پرداخت شد ✅'); await refresh(); go('services'); }
   else { toast(`سفارش ${r.order.id} ثبت شد؛ برای پرداخت به پشتیبانی @${r.support} پیام بده.`); await refresh(); go('services'); }
 }); }

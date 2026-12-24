@@ -4,12 +4,12 @@ import {
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetConfirmView, paymentSuccessView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex } from '../lib/orders.js';
+import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, normalizeTelegramUsername } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
 import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
@@ -144,6 +144,7 @@ export default async function (payload) {
             '',
             `🧾 شماره سفارش: ${order.id}`,
             `🛍 محصول: ${order.nameFa}`,
+            ...(order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
             `⭐ مبلغ: ${payment.total_amount} Stars`,
             `👤 مشتری: ${user.username ? '@' + user.username : (user.first_name ?? '—')}`,
             `🆔 شناسه مشتری: ${user.id}`,
@@ -151,14 +152,7 @@ export default async function (payload) {
         } catch { /* admin unreachable must not break customer confirmation */ }
       }
     }
-    const fa = lang === 'fa';
-    return send({ text: [
-      fa ? '✅ پرداخت استارز با موفقیت انجام شد!' : '✅ Stars payment successful!',
-      ...(order ? ['', `🧾 ${fa?'شماره سفارش':'Order ID'}: ${order.id}`,
-        `⭐ ${fa?order.nameFa:order.nameEn}`,
-        `⭐ ${payment.total_amount} Stars`] : []),
-      '', fa ? 'سفارش ثبت شد و فعال‌سازی شروع می‌شود. برای پیگیری با پشتیبانی در تماس باش.' : 'Your order is confirmed and activation will start. Contact support to follow up.',
-    ].join('\n'), reply_markup: mainMenu(lang) });
+    return send(paymentSuccessView(order,lang));
   }
   registerKnownUser(user);
   const action = REPLY_ACTIONS[text];
@@ -447,6 +441,13 @@ export default async function (payload) {
   // "Golden" must never be treated as a search query, even if a stale
   // search flag is also armed.
   if (!command.startsWith('/') && !action) {
+    const tgWaiting=await getTgTargetWaiting(user.id);
+    if(tgWaiting){
+      const target=normalizeTelegramUsername(text); const product=shopProduct(tgWaiting?.productId);
+      if(!product||!tgWaiting?.method){await clearAllWaiting(user.id);return send({text:lang==='fa'?'❌ محصول پیدا نشد؛ دوباره از فروشگاه انتخاب کن.':'❌ Product not found.',reply_markup:mainMenu(lang)});}
+      if(!target)return send({text:lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و ۵ تا ۳۲ کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
+      await clearAllWaiting(user.id); return send(telegramTargetConfirmView(product,tgWaiting.method,target,lang));
+    }
     const promoProductId = await getPromoWaiting(user.id);
     if (promoProductId && shopProduct(promoProductId)) {
       if(!await plainLimit('promo-code',10,600000))return;

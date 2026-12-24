@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, telegramTargetConfirmView, paymentSuccessView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -1496,6 +1496,23 @@ await test('security audit fixes: reservation, kill switch, strict lists, limits
   assert.match(fs.readFileSync(new URL('../dist/index.html',import.meta.url),'utf8'),/Content-Security-Policy/);
 });
 
+await test('telegram target username before payment + success support links + nested CardGozar response', async () => {
+  const inv=await createCardGozarInvoice({amountToman:250000,reference:'PB-TG1'},{apiKey:'test-key',fetchFn:async()=>jsonResponse({status:'success',data:{result:{token:'tok-1',checkout_url:'/pay/tok-1',final_amount:'۲۵۰۰۰۰۰'}}})});
+  assert.equal(inv.ok,true); assert.equal(inv.invoiceId,'tok-1'); assert.match(inv.paymentUrl,/cardgozar\.ir\/pay\/tok-1/);
+  const prod=shopProduct('tg-stars-50');
+  assert.match(telegramTargetPromptView(prod,'fa').text,/آیدی اکانت موردنظر/);
+  const confirm=telegramTargetConfirmView(prod,'card','target_user','fa');
+  assert.match(confirm.text,/@target_user/); assert.match(confirm.text,/قابل برگشت نباشه/);
+  assert.equal(confirm.reply_markup.inline_keyboard[0][0].text,'✅ فعال‌سازی برای همین اکانت');
+  const order=await createOrder({id:3001,username:'buyer'},prod,{usdToman:290000,tonUsd:0.73,tonToman:211700},{paymentMethod:'card',targetUsername:'@target_user'});
+  assert.equal(order.targetUsername,'target_user');
+  const success=paymentSuccessView({...order,status:'paid'},'fa');
+  assert.match(success.text,/پرداخت با موفقیت انجام شد/); assert.match(success.text,/@target_user/);
+  const flat=success.reply_markup.inline_keyboard.flat();
+  assert.ok(flat.some(b=>b.callback_data==='ticket:new'));
+  assert.ok(flat.some(b=>b.url==='https://t.me/prmpli'));
+  assert.ok(flat.some(b=>b.url==='https://t.me/pgapy'));
+});
 console.log(`TESTS PASS (${passed})`);
 
 

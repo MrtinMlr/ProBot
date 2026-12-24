@@ -1,9 +1,9 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES } from '../lib/shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied } from '../lib/orders.js';
-import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername } from '../lib/orders.js';
+import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired } from '../lib/wallet.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup } from '../lib/cardgozar.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
@@ -27,7 +27,7 @@ const pub = (p, rates, sold = {}, favorites = []) => ({
   stars: finalPriceUsd(p, rates?.tonUsd) ? starsForUsd(finalPriceUsd(p, rates?.tonUsd)) : null, apiCompany: p.apiCompany ?? null, apiInputPer1M: p.apiInputPer1M ?? null, apiOutputPer1M: p.apiOutputPer1M ?? null, sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
 });
 const orderPub = (o) => o && ({
-  id: o.id, userId: o.userId, username: o.username ?? null, productId: o.productId ?? null,
+  id: o.id, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman, priceTon: o.priceTon ?? null,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
   paymentMethod: o.paymentMethod ?? null, createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: o.cardgozarPaymentUrl ?? null, timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
@@ -213,14 +213,16 @@ export default async function (input, ctx) {
       const p = shopProduct(String(input.productId ?? ''));
       if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const method = ['wallet', 'stars', 'card', 'usdt', 'ton', 'trx'].includes(input.method) ? input.method : 'card';
+      const targetUsername=isTelegramProduct(p)?normalizeTelegramUsername(input.targetUsername):null;
+      if(isTelegramProduct(p)&&!targetUsername)throw new EndpointError('آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
       if (method === 'wallet') {
         if (!rate) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
-        const r = await checkoutWallet(user, [p.id], rates);
+        const r = await checkoutWallet(user, [p.id], rates, {targetUsername});
         if (!r.ok) throw new EndpointError(r.code === 'INSUFFICIENT' ? 'موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.' : 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.', { code: r.code });
-        return { ok: true, order: orderPub(r.orders[0]), profile: await profile(user) };
+        await notifyPaidOrder(api,r.orders[0],user); return { ok: true, order: orderPub(r.orders[0]), profile: await profile(user) };
       }
       const info = await effectiveDiscountInfo(user.id, p.id);
-      const order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: info.code });
+      const order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: info.code, targetUsername });
       if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
       if (method === 'card' && cardGozarConfigured() && order.priceToman && order.status === 'pending_payment') {
         if (order.cardgozarInvoiceId && order.cardgozarPaymentUrl)
@@ -307,6 +309,7 @@ export default async function (input, ctx) {
           invoiceId: order.cardgozarInvoiceId, reference: order.id, amountToman: order.priceToman,
         });
         const confirmed = await confirmCardGozarOrder(user.id, order, verification);
+        if(confirmed.newlyPaid)await notifyPaidOrder(api,confirmed.order??order,user);
         if(confirmed.code==='PAID_AFTER_EXPIRY'&&!order.cardgozarExpiredAlertAt){await updateOrder(user.id,order.id,{cardgozarExpiredAlertAt:Date.now()});
           try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}}
         return { ok: true, paid: confirmed.order?.status === 'paid', code:confirmed.code??null, order: orderPub(confirmed.order ?? order), profile: await profile(user) };

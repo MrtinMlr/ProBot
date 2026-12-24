@@ -4,19 +4,19 @@ import {
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts } from '../lib/shop.js';
+import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied } from '../lib/orders.js';
-import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
+import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied, setTgTargetWaiting, normalizeTelegramUsername } from '../lib/orders.js';
+import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
 import { withLock } from '../lib/reliability.js';
@@ -132,7 +132,7 @@ async function notifyCardGozarPaid(kind, record, user) {
     await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
       kind === 'order' ? '✅ پرداخت کارت‌به‌کارت سفارش تأیید شد' : '✅ پرداخت کارت‌به‌کارت شارژ تأیید شد', '',
       `🧾 شماره: ${record.id}`,
-      ...(kind === 'order' ? [`🛍 محصول: ${record.nameFa}`] : []),
+      ...(kind === 'order' ? [`🛍 محصول: ${record.nameFa}`, ...(record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])] : []),
       `💵 مبلغ: ${(kind === 'order' ? record.priceToman : record.amountToman).toLocaleString('en-US')} تومان`,
       `👤 مشتری: ${user.username ? '@' + user.username : (record.username ? '@' + record.username : '—')}`,
       `🆔 شناسه مشتری: ${record.userId}`,
@@ -487,21 +487,29 @@ export default async function (payload) {
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
-  const pay=/^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
+  const tgConfirm=/^shop:tgconfirm:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+):([A-Za-z][A-Za-z0-9_]{4,31})$/.exec(data??'');
+  const pay=tgConfirm ? [data,tgConfirm[1],tgConfirm[2]] : /^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
+  const targetUsername=tgConfirm ? normalizeTelegramUsername(tgConfirm[3]) : null;
   if(pay && user.id!==ADMIN_CHAT_ID && !await featureOn('shop')){
     try{await editMessageText({chat_id:chatId,message_id:messageId,text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});}catch{} return;
+  }
+  if(pay && isProductAvailable(shopProduct(pay[2])) && isTelegramProduct(shopProduct(pay[2])) && !targetUsername){
+    await setTgTargetWaiting(user.id,{method:pay[1],productId:pay[2]});
+    view=telegramTargetPromptView(shopProduct(pay[2]),lang);
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}}
+    return;
   }
   if(pay && isProductAvailable(shopProduct(pay[2]))){
     const rate=await getPricingRates();
     let order;
     if(pay[1]==='wallet'){
-      const r=await checkoutWallet(user,[pay[2]],rate);
+      const r=await checkoutWallet(user,[pay[2]],rate,{targetUsername});
       if(!r.ok){ view=await invoiceView(shopProduct(pay[2]),lang,await effectiveDiscount(user.id,pay[2]),await getBalance(user.id));
         try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return; }
-      order=r.orders[0];
+      order=r.orders[0]; await notifyPaidOrder(api,order,user); view=paymentSuccessView(order,lang); try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return;
     } else {
       const info=await effectiveDiscountInfo(user.id,pay[2]);
-      order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code});
+      order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code,targetUsername});
       if(!order) return;
       if(pay[1]==='card' && cardGozarConfigured()){
         const { record } = await attachCardGozarOrder(order,user);

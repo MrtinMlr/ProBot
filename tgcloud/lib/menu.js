@@ -541,6 +541,32 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   rows.push(navRow(lang,`shop:product:${p.id}`));
   return {text:lines.join('\n'),reply_markup:{inline_keyboard:rows}};
 }
+export const supportRows=(lang='fa')=>{const fa=lang==='fa';return [
+ [cb(fa?'🤖 پیام به پشتیبانی ربات':'🤖 Message bot support','ticket:new','success')],
+ [{text:fa?'💬 پیام به اکانت پشتیبانی':'💬 Message support account',url:`https://t.me/${SUPPORT_USERNAME}`}],
+ [{text:fa?'👥 پرسش در گروه':'👥 Ask in the group',url:'https://t.me/pgapy'}]];};
+export function telegramTargetPromptView(p,lang='fa'){const fa=lang==='fa';return{text:[
+ fa?'✈️ آیدی اکانت موردنظر رو وارد کن':'✈️ Enter the target account username','',
+ `📦 ${fa?p.nameFa:p.nameEn}`,'',
+ fa?'مثال: @username':'Example: @username','',
+ fa?'⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و اگه اشتباه بدی یا بعداً تغییرش بدی، ممکنه قابل برگشت نباشه.':'⚠️ Check it carefully; activation is for this account and a wrong/changed username may not be reversible.'].join('\n'),
+ reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${p.id}`)]}};}
+export function telegramTargetConfirmView(p,method,target,lang='fa'){const fa=lang==='fa';return{text:[
+ fa?'✈️ تأیید اکانت مقصد':'✈️ Confirm target account','',
+ `📦 ${fa?p.nameFa:p.nameEn}`,`👤 ${fa?'آیدی مقصد':'Target'}: @${target}`,'',
+ fa?'⚠️ دوباره چک کن؛ بعد از پرداخت فعال‌سازی برای همین اکانت انجام می‌شه. آیدی اشتباه یا تغییر آیدی بعد از خرید ممکنه قابل برگشت نباشه.':'⚠️ Check again; after payment activation is for this account. A wrong or later-changed username may not be reversible.'].join('\n'),
+ reply_markup:{inline_keyboard:[
+  [cb(fa?'✅ فعال‌سازی برای همین اکانت':'✅ Activate for this account',`shop:tgconfirm:${method}:${p.id}:${target}`,'success')],
+  [cb(fa?'✏️ اصلاح آیدی':"✏️ Edit username",`shop:pay:${method}:${p.id}`,'primary')],
+  navRow(lang,`shop:order:${p.id}`)]}};}
+export function paymentSuccessView(order,lang='fa'){const fa=lang==='fa';return{text:[
+ fa?'✅ پرداخت با موفقیت انجام شد!':'✅ Payment successful!','',
+ `🧾 ${fa?'شماره سفارش':'Order ID'}: ${order.id}`,
+ `📦 ${fa?order.nameFa:order.nameEn}`,
+ ...(order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[]),
+ ...(order.priceToman?[`💵 ${fa?'مبلغ':'Amount'}: ${money(order.priceToman,0)} ${fa?'تومان':'Toman'}`]:[]),'',
+ fa?'سفارشت ثبت شد و فعال‌سازی شروع می‌شود. برای پیگیری از یکی از راه‌های پشتیبانی زیر پیام بده:':'Your order is confirmed and activation will start. Contact support below to follow up:'].join('\n'),
+ reply_markup:{inline_keyboard:[...supportRows(lang),navRow(lang,'purchases')]}};}
 export function promoPromptView(p, lang='fa'){
   const fa=lang==='fa';
   return {text:fa?'🎁 کد تخفیف رو بفرست:':'🎁 Send your discount code:',
@@ -568,18 +594,19 @@ export function paymentInstructionsView(order, method, lang='fa'){
 
 
 // ---- CardGozar card-to-card invoice / polling status ----
-const allowedPayUrl=(u)=>{try{const x=new URL(String(u));return x.protocol==='https:'&&(x.hostname==='cardgozar.ir'||x.hostname.endsWith('.cardgozar.ir'));}catch{return false;}};
+const allowedPayUrl=(u)=>{try{const x=new URL(String(u));return x.protocol==='https:'&&/(^|\.)cardgozar\.[a-z]{2,}$/.test(x.hostname);}catch{return false;}};
 export function cardGozarOrderView(order, lang='fa', note=null){
   const fa=lang==='fa', s=t(lang);
   const paid=order?.status==='paid';
   const text=[fa?'💳 پرداخت کارت‌به‌کارت':'💳 Card-to-card payment','━━━━━━━━━━━━━━━','',
     `🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
+    ...(order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[]),
     `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${money(order.priceToman,0)} ${fa?'تومان':'Toman'}`,
     `⭐ ${s.orderStatus}: ${paid?s.statusPaid:s.statusPending}`,'',
     ...(note?[note,'']:[]),
     paid
-      ? (fa?'✅ پرداخت تأیید شد و فعال‌سازی شروع می‌شود.':'✅ Payment verified; activation will start.')
+      ? (fa?'✅ پرداخت با موفقیت انجام شد! سفارشت ثبت شد و فعال‌سازی شروع می‌شود. برای پیگیری از پشتیبانی زیر پیام بده:':'✅ Payment successful! Your order is confirmed and activation will start. Contact support below:')
       : allowedPayUrl(order.cardgozarPaymentUrl)
       ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
       : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
@@ -587,7 +614,7 @@ export function cardGozarOrderView(order, lang='fa', note=null){
     ...(!paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
     ...(!paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
     ...(!paid && !allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
-    [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
+    ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
     navRow(lang,'purchases'),
   ]}};
 }
