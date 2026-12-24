@@ -1411,6 +1411,25 @@ await test('fixed-price Stars order needs no live rate anywhere', async () => {
   assert.equal((await checkoutSupport({ id: 1807 }, ['tg-stars-50', 'claude-pro'], null)).code, 'NO_RATE');
 });
 
+await test('legacy tgconfirm button: Stars order needs no live rate', async () => {
+  // Old messages still carry shop:tgconfirm:... buttons. Tapping one for
+  // fixed-Toman Stars must create the order without any rate fetch.
+  __test.fetchHandler = async () => { throw new Error('rate fetch must not happen for Stars'); };
+  await callbackHandler({ id: 'cb-legacy', data: 'shop:tgconfirm:card:tg-stars-50:xctea',
+    from: { id: 3002, username: 'xctea', first_name: 'M' },
+    message: { chat: { id: 3002, type: 'private' }, message_id: 9 } });
+  assert.equal(__test.fetchCalls.length, 0, 'no rate fetch on legacy Stars confirm');
+  const texts = __test.apiCalls.map((c) => c.payload?.text ?? '').join('\n');
+  assert.ok(!texts.includes('نرخ لحظه‌ای'), 'no rate error on legacy Stars confirm');
+  assert.match(texts, /270,000/);
+  assert.match(texts, /@xctea/);
+  const orders = __test.store.get('orders:3002') ?? [];
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].priceToman, 270000);
+  assert.equal(orders[0].targetUsername, 'xctea');
+  assert.equal(orders[0].rateLocked, true);
+});
+
 await test('security: group chat renders nothing, group callback blocked', async () => {
   const before = __test.apiCalls.length;
   await messageHandler({ chat: { id: -1001, type: 'supergroup' }, from: { id: 1901 }, text: '/profile' });

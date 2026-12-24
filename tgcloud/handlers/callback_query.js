@@ -514,17 +514,32 @@ export default async function (payload) {
     return;
   }
   if(pay && isProductAvailable(shopProduct(pay[2]))){
-    const rate=isStarsProduct(shopProduct(pay[2])) ? null : await getPricingRates();
+    const product=shopProduct(pay[2]);
+    const stars=isStarsProduct(product);
+    // Fixed-Toman Stars (incl. legacy tgconfirm buttons on old messages)
+    // must never fetch or require a live rate.
+    const rate=stars ? null : await getPricingRates();
     let order;
     if(pay[1]==='wallet'){
       const r=await checkoutWallet(user,[pay[2]],rate,{targetUsername});
-      if(!r.ok){ view=await invoiceView(shopProduct(pay[2]),lang,await effectiveDiscount(user.id,pay[2]),await getBalance(user.id));
+      if(!r.ok){ view=await invoiceView(product,lang,await effectiveDiscount(user.id,pay[2]),await getBalance(user.id));
         try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return; }
       order=r.orders[0]; await notifyPaidOrder(api,order,user); view=paymentSuccessView(order,lang); try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return;
     } else {
-      const info=await effectiveDiscountInfo(user.id,pay[2]);
-      order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code,targetUsername});
-      if(!order){ view={text:lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};
+      let info=await effectiveDiscountInfo(user.id,pay[2]);
+      order=await createOrder(user,product,rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code,targetUsername});
+      // A reserved/exhausted discount code makes createOrder return null;
+      // that is not a rate failure and must not dead-end the legacy
+      // confirm button. Retry once without the code (loyalty/spin/VIP
+      // still apply) so the fixed-price Stars order can proceed.
+      if(!order && info.code){
+        info=await effectiveDiscountInfo(user.id,pay[2],{excludePromo:true});
+        order=await createOrder(user,product,rate,{paymentMethod:pay[1],discount:info.percent,discountCode:null,targetUsername});
+      }
+      if(!order){ view={text:stars
+          ? (lang==='fa'?'❌ سفارش ساخته نشد. چند ثانیه بعد دوباره بزن.':'❌ Order could not be created. Try again shortly.')
+          : (lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.'),
+        reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};
         try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}} return; }
       if(pay[1]==='card' && cardGozarConfigured()){
         const { record, error } = await attachCardGozarOrder(order,user);
