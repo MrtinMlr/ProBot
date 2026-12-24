@@ -43,33 +43,68 @@ async function makeTopup(user, amount) {
 }
 
 
+// Returns { record, error }: record always carries the payment link on
+// success; on failure error holds the sanitized provider detail, the
+// admin is told the real reason, and the user gets a retry button
+// instead of a silent support fallback.
+async function notifyCardGozarError(kind, record, user, error) {
+  try {
+    await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
+      '⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود', '',
+      `🧾 ${kind === 'order' ? 'سفارش' : 'شارژ'}: ${record.id}`,
+      `👤 مشتری: ${user.username ? '@' + user.username : user.id}`,
+      `❌ خطا: ${error?.code ?? 'UNKNOWN'}${error?.status ? ` (HTTP ${error.status})` : ''}`,
+      ...(error?.providerCode ? [`🔎 کد درگاه: ${error.providerCode}`] : []),
+      ...(error?.providerError ? [`📝 پیام درگاه: ${error.providerError}`] : []),
+      '', 'اگه خطا 401 بود کلید درگاه اشتباهه؛ 400 معمولاً یعنی کارت فعال توی پنل کارت‌گذر نیست.',
+    ].join('\n') });
+  } catch { /* admin unreachable must not break checkout */ }
+}
 async function attachCardGozarOrder(order, user) {
-  if (!order || order.status !== 'pending_payment' || !order.priceToman) return null;
-  if (order.cardgozarInvoiceId && order.cardgozarPaymentUrl) return order;
+  if (!order || order.status !== 'pending_payment' || !order.priceToman)
+    return { record: null, error: { code: 'INVALID_ORDER' } };
+  if (order.cardgozarInvoiceId && order.cardgozarPaymentUrl) return { record: order, error: null };
   const inv = await createCardGozarInvoice({
     amountToman: order.priceToman, reference: order.id,
     description: `ProBot order ${order.id}`,
   });
-  if (!inv.ok) return null;
-  return updateOrder(user.id, order.id, {
+  if (!inv.ok) {
+    await notifyCardGozarError('order', order, user, inv);
+    const record = await updateOrder(user.id, order.id, {
+      paymentMethod: 'card',
+      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, at: Date.now() },
+    });
+    return { record: record ?? order, error: inv };
+  }
+  const record = await updateOrder(user.id, order.id, {
     paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
     cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
-    cardgozarFinalAmountRials: inv.finalAmountRials,
+    cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
   });
+  return { record, error: record ? null : { code: 'UPDATE_FAILED' } };
 }
 async function attachCardGozarTopup(topup, user) {
-  if (!topup || topup.status !== 'pending_payment') return null;
-  if (topup.cardgozarInvoiceId && topup.cardgozarPaymentUrl) return topup;
+  if (!topup || topup.status !== 'pending_payment')
+    return { record: null, error: { code: 'INVALID_TOPUP' } };
+  if (topup.cardgozarInvoiceId && topup.cardgozarPaymentUrl) return { record: topup, error: null };
   const inv = await createCardGozarInvoice({
     amountToman: topup.amountToman, reference: topup.id,
     description: `ProBot wallet top-up ${topup.id}`,
   });
-  if (!inv.ok) return null;
-  return updateTopup(user.id, topup.id, {
+  if (!inv.ok) {
+    await notifyCardGozarError('topup', topup, user, inv);
+    const record = await updateTopup(user.id, topup.id, {
+      paymentMethod: 'card',
+      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, at: Date.now() },
+    });
+    return { record: record ?? topup, error: inv };
+  }
+  const record = await updateTopup(user.id, topup.id, {
     paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
     cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
-    cardgozarFinalAmountRials: inv.finalAmountRials,
+    cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
   });
+  return { record, error: record ? null : { code: 'UPDATE_FAILED' } };
 }
 async function notifyCardGozarPaid(kind, record, user) {
   try {
@@ -273,6 +308,22 @@ export default async function (payload) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, ...(await rateCategoryView(rm[2], lang, !!rm[1])) }); } catch { /* unchanged */ }
     return;
   }
+  const cardCreate=/^card:create:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
+  if(cardCreate){
+    if(cardCreate[1]==='order'){
+      const order=await getOrder(user.id,cardCreate[2]);
+      if(!order || order.status!=='pending_payment' || isExpired(order) || !cardGozarConfigured())
+        view=order?paymentInstructionsView(order,'card',lang):trackOrderView(null,lang);
+      else { const { record } = await attachCardGozarOrder(order,user); view=cardGozarOrderView(record ?? order,lang); }
+    } else {
+      const topup=await getTopup(user.id,cardCreate[2]);
+      if(!topup || topup.status!=='pending_payment' || isExpired(topup) || !cardGozarConfigured())
+        view=topup?topupInstructionsView(topup,'card',lang):topupStatusView(null,lang,await getBalance(user.id));
+      else { const { record } = await attachCardGozarTopup(topup,user); view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id)); }
+    }
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    return;
+  }
   const cardCheck=/^card:check:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
   if(cardCheck){
     const fa=lang==='fa';
@@ -348,12 +399,8 @@ export default async function (payload) {
     topup=await updateTopup(user.id,topup.id,{paymentMethod:tuPay[1]});
     if(!topup) return;
     if(tuPay[1]==='card' && cardGozarConfigured()){
-      const attached=await attachCardGozarTopup(topup,user);
-      if(attached){ view=cardGozarTopupView(attached,lang,await getBalance(user.id)); }
-      else {
-        if(firstManualChoice) await notifyPendingTopup(api, topup, user);
-        view=topupInstructionsView(topup,tuPay[1],lang);
-      }
+      const { record } = await attachCardGozarTopup(topup,user);
+      view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id));
     } else {
       if(tuPay[1]!=='stars' && firstManualChoice) await notifyPendingTopup(api, topup, user);
       view=tuPay[1]==='stars' ? topupStarsView(topup,lang) : topupInstructionsView(topup,tuPay[1],lang);
@@ -402,12 +449,10 @@ export default async function (payload) {
       order=await createOrder(user,shopProduct(pay[2]),rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code});
       if(!order) return;
       if(pay[1]==='card' && cardGozarConfigured()){
-        const attached=await attachCardGozarOrder(order,user);
-        if(attached){
-          view=cardGozarOrderView(attached,lang);
-          try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
-          return;
-        }
+        const { record } = await attachCardGozarOrder(order,user);
+        view=cardGozarOrderView(record ?? order,lang);
+        try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+        return;
       }
       if(pay[1]!=='stars') await notifyPendingOrder(api, order, user);
     }

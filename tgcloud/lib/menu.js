@@ -572,10 +572,13 @@ export function cardGozarOrderView(order, lang='fa', note=null){
     ...(note?[note,'']:[]),
     paid
       ? (fa?'✅ پرداخت تأیید شد و فعال‌سازی شروع می‌شود.':'✅ Payment verified; activation will start.')
-      : (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')].join('\n');
+      : order.cardgozarPaymentUrl
+      ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
+      : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
   return {text,reply_markup:{inline_keyboard:[
     ...(!paid && order.cardgozarPaymentUrl?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
-    ...(!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
+    ...(!paid && order.cardgozarPaymentUrl?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
+    ...(!paid && !order.cardgozarPaymentUrl?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'purchases'),
   ]}};
@@ -591,10 +594,13 @@ export function cardGozarTopupView(topup, lang='fa', balance=null, note=null){
     ...(note?[note,'']:[]),
     paid
       ? (fa?'✅ پرداخت تأیید و کیف پول شارژ شد.':'✅ Payment verified and wallet credited.')
-      : (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')].join('\n');
+      : topup.cardgozarPaymentUrl
+      ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
+      : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
   return {text,reply_markup:{inline_keyboard:[
     ...(!paid && topup.cardgozarPaymentUrl?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:topup.cardgozarPaymentUrl,style:'success'}]]:[]),
-    ...(!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:topup:${topup.id}`,'primary')]]:[]),
+    ...(!paid && topup.cardgozarPaymentUrl?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:topup:${topup.id}`,'primary')]]:[]),
+    ...(!paid && !topup.cardgozarPaymentUrl?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:topup:${topup.id}`,'success')]]:[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'topups'),
   ]}};

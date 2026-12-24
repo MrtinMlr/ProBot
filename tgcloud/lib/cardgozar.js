@@ -50,6 +50,11 @@ async function request(path, { method = 'GET', body = null, apiKey, baseUrl, fet
   const url = `${base}/${String(path).replace(/^\/+/, '')}`;
   let res;
   try {
+    // Telegram Serverless fetch wants its own body helper for JSON posts;
+    // a plain string body can be dropped by the runtime, which made
+    // CardGozar reject invoice creation and the bot silently fall back
+    // to the support flow. Test doubles without the helper get JSON text.
+    const encodeJson = fetchFn ? fetchFn.body?.json : fetch.body?.json;
     res = await (fetchFn ?? fetch)(url, {
       method,
       headers: {
@@ -57,18 +62,29 @@ async function request(path, { method = 'GET', body = null, apiKey, baseUrl, fet
         authorization: `Bearer ${key}`,
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body ? { body: encodeJson ? encodeJson(body) : JSON.stringify(body) } : {}),
     });
   } catch {
-    return { ok: false, code: 'NETWORK_ERROR' };
+    return { ok: false, code: 'NETWORK_ERROR', status: null };
   }
   let json = null;
   try { json = await res.json(); } catch { /* handled below */ }
+  // Sanitized provider detail so a failure is diagnosable (admin notice /
+  // stored on the order) instead of a silent support fallback. The API
+  // key is never included.
+  const detail = {
+    status: res?.status ?? null,
+    providerCode: typeof json?.code === 'string' ? json.code.slice(0, 80) : null,
+    providerError: typeof (json?.error ?? json?.message) === 'string'
+      ? String(json.error ?? json.message).replaceAll(key, '[redacted]').slice(0, 200) : null,
+  };
   if (!res || res.ok === false || !json || typeof json !== 'object')
-    return { ok: false, code: 'API_ERROR', status: res?.status ?? null };
-  if (json.success === false || json.ok === false)
-    return { ok: false, code: 'API_REJECTED', status: res.status ?? null };
-  return { ok: true, body: json, payload: payloadOf(json) };
+    return { ok: false, code: 'API_ERROR', ...detail };
+  const payload = payloadOf(json);
+  if (json.success === false || json.ok === false
+      || ['error', 'suspended', 'failed'].includes(statusOf(payload)))
+    return { ok: false, code: 'API_REJECTED', ...detail };
+  return { ok: true, body: json, payload };
 }
 
 export async function createCardGozarInvoice({ amountToman, reference, description = '', returnUrl } = {}, opts = {}) {
@@ -77,7 +93,7 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
   if (!Number.isInteger(amountToman) || amountToman <= 0 || !reference)
     return { ok: false, code: 'INVALID_AMOUNT' };
   const amountRials = tomanToRials(amountToman);
-  const r = await request(opts.createPath ?? CARDGOZAR_CREATE_INVOICE_PATH, {
+  const attempt = () => request(opts.createPath ?? CARDGOZAR_CREATE_INVOICE_PATH, {
     method: 'POST', ...opts,
     body: {
       amount: amountRials,
@@ -86,6 +102,10 @@ export async function createCardGozarInvoice({ amountToman, reference, descripti
       description: String(description || reference),
     },
   });
+  let r = await attempt();
+  // One immediate retry for transient failures (no timers in serverless).
+  // Same order_id, and only the latest invoice link is ever shown/stored.
+  if (!r.ok && (r.code === 'NETWORK_ERROR' || (r.status ?? 0) >= 500)) r = await attempt();
   if (!r.ok) return r;
   const invoiceId = invoiceIdOf(r.payload); // CardGozar order_token
   const paymentUrl = paymentUrlOf(r.payload);

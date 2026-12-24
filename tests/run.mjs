@@ -917,6 +917,39 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
   assert.match(edited.payload.text, /پشتیبانی/, 'empty key falls back to support flow');
 });
 
+await test('cardgozar: sdk json body, provider error detail, transient retry, retry view', async () => {
+  // Body must go through fetch.body.json when the runtime provides it.
+  let seenBody = null;
+  const helperFetch = async (url, options) => { seenBody = options.body; return jsonResponse({ status: 'success', order_token: 'ord_1', payment_url: 'https://pay.example/ord_1', final_amount: 1000 }); };
+  helperFetch.body = { json: (v) => ({ __sdkJsonBody: v }) };
+  const inv = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-H' }, { apiKey: 'k', fetchFn: helperFetch });
+  assert.equal(inv.ok, true);
+  assert.equal(seenBody.__sdkJsonBody.amount, 1000000, 'json body helper used, rials amount');
+  // Provider rejection keeps sanitized detail instead of silent fallback.
+  const rejected = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-R' }, {
+    apiKey: 'secret-test-key',
+    fetchFn: async () => ({ ok: false, status: 400, json: async () => ({ status: 'error', code: 'no_active_card', error: 'no card secret-test-key' }) }),
+  });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.providerCode, 'no_active_card');
+  assert.ok(!rejected.providerError.includes('secret-test-key'), 'key never leaks into error detail');
+  // Transient network failure retries once and can still produce the link.
+  let attempts = 0;
+  const retried = await createCardGozarInvoice({ amountToman: 100000, reference: 'PB-T' }, {
+    apiKey: 'k',
+    fetchFn: async () => { attempts += 1; if (attempts === 1) throw new Error('boom');
+      return jsonResponse({ status: 'success', order_token: 'ord_2', payment_url: 'https://pay.example/ord_2', final_amount: 1000 }); },
+  });
+  assert.equal(retried.ok, true);
+  assert.equal(attempts, 2);
+  // No link yet: view offers create-link retry, not check-payment.
+  const view = cardGozarOrderView({ id: 'PB-NL', nameFa: 'x', nameEn: 'x', priceToman: 100000, status: 'pending_payment' }, 'fa');
+  const buttons = view.reply_markup.inline_keyboard.flat();
+  assert.ok(buttons.some((b) => b.callback_data === 'card:create:order:PB-NL'), 'retry create-link button');
+  assert.ok(!buttons.some((b) => b.callback_data === 'card:check:order:PB-NL'), 'no check button without invoice');
+});
+
 await test('main menu layout + support three options', async () => {
   const rows = mainMenu('fa').inline_keyboard;
   assert.equal(rows[1].length, 1); assert.equal(rows[1][0].callback_data, 'shop');

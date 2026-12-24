@@ -215,11 +215,15 @@ export default async function (input, ctx) {
           const attached = await updateOrder(user.id, order.id, {
             paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
             cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
-            cardgozarFinalAmountRials: inv.finalAmountRials,
+            cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
           });
           if (attached) return { ok: true, order: orderPub(attached), paymentUrl: inv.paymentUrl, cardgozar: true };
         }
-        // Invoice creation failed: fall through to the support flow below.
+        // Invoice creation failed: keep the real provider reason for the
+        // admin instead of silently pretending support is the flow.
+        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 سفارش: ${order.id}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
+        await updateOrder(user.id, order.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, at: Date.now() } });
+        return { ok: true, order: orderPub(order), support: SUPPORT_USERNAME, cardgozarError: inv.code };
       }
       if (method !== 'stars') await notifyPendingOrder(api, order, user);
       if (method === 'stars' && order.status === 'pending_payment') {
@@ -263,10 +267,13 @@ export default async function (input, ctx) {
           const attached = await updateTopup(user.id, topup.id, {
             paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
             cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
-            cardgozarFinalAmountRials: inv.finalAmountRials,
+            cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
           });
           if (attached) return { ok: true, topup: attached, paymentUrl: inv.paymentUrl, cardgozar: true };
         }
+        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 شارژ: ${topup.id}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
+        await updateTopup(user.id, topup.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, at: Date.now() } });
+        return { ok: true, topup, support: SUPPORT_USERNAME, cardgozarError: inv.code };
       }
       await notifyPendingTopup(api, topup, user);
       return { ok: true, topup, support: SUPPORT_USERNAME };

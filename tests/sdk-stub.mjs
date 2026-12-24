@@ -33,6 +33,12 @@ export async function fetch(url, options) {
   if (!__test.fetchHandler) throw new Error('no fetch handler in test');
   return __test.fetchHandler(String(url), options);
 }
+// Mirror the runtime body helpers: JSON posts must go through fetch.body.json.
+fetch.body = {
+  json: (value) => ({ __sdkJsonBody: value }),
+  form: (value) => ({ __sdkFormBody: value }),
+  text: (value) => ({ __sdkTextBody: value }),
+};
 const record = (name) => async (payload) => {
   __test.apiCalls.push({ name, payload });
   if (name === 'createInvoiceLink') return 'https://t.me/invoice/test';
