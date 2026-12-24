@@ -9,11 +9,11 @@ import {
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { createOrder, listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, normalizeTelegramUsername } from '../lib/orders.js';
-import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet } from '../lib/checkout.js';
+import { createOrder, listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
+import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { cardGozarConfigured, createCardGozarInvoice } from '../lib/cardgozar.js';
-import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct } from '../lib/shop.js';
-import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
+import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct } from '../lib/shop.js';
+import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
@@ -452,16 +452,43 @@ export default async function (payload) {
       if(user.id!==ADMIN_CHAT_ID && !await featureOn('shop'))
         return send({text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});
       const method=tgWaiting.method;
+      if(method==='cart:wallet' || method==='cart:support'){
+        const ids=await getCart(user.id);
+        const items=ids.map(id=>shopProduct(id)).filter(Boolean);
+        if(!ids.length) return send({text:lang==='fa'?'🛒 سبد خریدت خالیه.':'🛒 Your cart is empty.',reply_markup:mainMenu(lang)});
+        const cartRate=items.every(x=>isStarsProduct(x)) ? null : await getPricingRates();
+        const r=method==='cart:wallet'
+          ? await checkoutWallet(user,ids,cartRate,{targetUsername:target})
+          : await checkoutSupport(user,ids,cartRate,{targetUsername:target});
+        if(!r.ok) return send({text:r.code==='INSUFFICIENT'
+          ? (lang==='fa'?'❌ موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.':'❌ Wallet balance is not enough for the whole cart; nothing was charged.')
+          : (lang==='fa'?'❌ خرید سبد انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Cart checkout failed and nothing was charged. Try again.'),reply_markup:mainMenu(lang)});
+        if(method==='cart:wallet') for(const o of r.orders) await notifyPaidOrder(api,o,user);
+        else for(const o of r.orders) await notifyPendingOrder(api,o,user);
+        await clearCart(user.id);
+        return send({text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`)].join('\n'),reply_markup:mainMenu(lang)});
+      }
       const rate=isStarsProduct(product) ? null : await getPricingRates();
+      await cancelSupersededPending(user.id, product.id, target, method);
       if(method==='wallet'){
         const r=await checkoutWallet(user,[product.id],rate,{targetUsername:target});
-        if(!r.ok) return send(await invoiceView(product,lang,await effectiveDiscount(user.id,product.id),await getBalance(user.id)));
+        if(!r.ok) return send({text:r.code==='INSUFFICIENT'
+          ? (lang==='fa'?'❌ موجودی کیف پولت کافی نیست؛ چیزی کم نشد. اول افزایش اعتبار بده یا روش دیگه‌ای انتخاب کن.':'❌ Wallet balance is insufficient; nothing was charged. Top up or pick another method.')
+          : r.code==='PROMO_RESERVED'
+          ? (lang==='fa'?'❌ کد تخفیف برای سفارش دیگه‌ای رزرو شده؛ چیزی کم نشد.':'❌ Discount code is reserved by another order; nothing was charged.')
+          : (lang==='fa'?'❌ خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Purchase failed and nothing was charged. Try again.'),reply_markup:mainMenu(lang)});
         await notifyPaidOrder(api,r.orders[0],user);
         return send(paymentSuccessView(r.orders[0],lang));
       }
-      const info=await effectiveDiscountInfo(user.id,product.id);
-      const order=await createOrder(user,product,rate,{paymentMethod:method,discount:info.percent,discountCode:info.code,targetUsername:target});
-      if(!order) return send({text:lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.',reply_markup:mainMenu(lang)});
+      let info=await effectiveDiscountInfo(user.id,product.id);
+      let order=await createOrder(user,product,rate,{paymentMethod:method,discount:info.percent,discountCode:info.code,targetUsername:target});
+      if(!order && info.code){
+        info=await effectiveDiscountInfo(user.id,product.id,{excludePromo:true});
+        order=await createOrder(user,product,rate,{paymentMethod:method,discount:info.percent,discountCode:null,targetUsername:target});
+      }
+      if(!order) return send({text:isStarsProduct(product)
+        ? (lang==='fa'?'❌ سفارش ساخته نشد. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created. Try again shortly.')
+        : (lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.'),reply_markup:mainMenu(lang)});
       if(method==='card' && cardGozarConfigured()){
         const inv=await createCardGozarInvoice({amountToman:order.priceToman,reference:order.id,description:`ProBot order ${order.id}`});
         if(inv.ok){

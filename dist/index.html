@@ -576,13 +576,25 @@ function viewCart(){
   <div class="kv"><span>مجموع سبد</span><b>${fmt(c.totalToman)} تومان</b></div>
   <div class="kv"><span>موجودی کیف پول</span><b>${c.balance==null?'نامشخص':fmt(c.balance)+' تومان'}</b></div>
   ${c.balance!=null&&c.totalToman!=null&&c.balance<c.totalToman?'<p class="muted">موجودی برای همه سبد کافی نیست؛ اول افزایش اعتبار بده.</p>':''}
+  ${c.items.some(i=>i.category==='telegram')?`<div class="row"><input id="cartTargetUsername" placeholder="آیدی اکانت مقصد، مثال @username" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnCartUsername()">✅ برای همین اکانت فعال کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی محصولات تلگرام برای همین اکانت انجام می‌شه.</p>`:''}
   <div class="row"><button class="act" onclick="checkout()">پرداخت همه با کیف پول</button>
   <button class="ghost" onclick="clearCart()">خالی کردن</button></div></div>`;
 }
 async function removeCart(i){ await guard(async()=>{ const r=await call('cart:remove',{index:i}); S.cart=r.cart; render(); }); }
 async function clearCart(){ await guard(async()=>{ const r=await call('cart:clear'); S.cart=r.cart; render(); }); }
+function useOwnCartUsername(){
+  const own=(S.profile.user.username||'').replace(/^@/,'');
+  if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(own))return toast('اکانتت یوزرنیم نداره؛ آیدی مقصد رو دستی وارد کن.');
+  const input=document.getElementById('cartTargetUsername'); if(input)input.value='@'+own;
+  toast('یوزرنیم خودت گذاشته شد ✅');
+}
 async function checkout(){ await guard(async()=>{
-  await call('cart:checkout'); toast('خرید انجام شد ✅'); await refresh(); go('services'); }); }
+  let targetUsername=null;
+  if(S.cart.items.some(i=>i.category==='telegram')){
+    targetUsername=(document.getElementById('cartTargetUsername')?.value||'').trim().replace(/^@/,'');
+    if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(targetUsername))return toast('آیدی اکانت مقصد معتبر نیست.');
+  }
+  await call('cart:checkout',{targetUsername}); toast('خرید انجام شد ✅'); await refresh(); go('services'); }); }
 
 function viewWallet(){
   const p=S.profile;

@@ -15,7 +15,7 @@ import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied, setTgTargetWaiting, normalizeTelegramUsername } from '../lib/orders.js';
+import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
 import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
@@ -172,6 +172,12 @@ export default async function (payload) {
     }
     return api.editMessageText({ chat_id, message_id, ...v });
   };
+  // Payment screens must never vanish because an edit failed (old/deleted
+  // message, identical content): fall back to a fresh message.
+  const show = async (view) => {
+    try { return await editMessageText({ chat_id: chatId, message_id: messageId, ...view }); }
+    catch { return view?.photo ? api.sendPhoto({ chat_id: chatId, ...view }) : api.sendMessage({ chat_id: chatId, ...view }); }
+  };
   const user = payload.from ?? {};
   registerKnownUser(user);
   // Independent KV checks in parallel: sequential awaits stacked a
@@ -184,7 +190,7 @@ export default async function (payload) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
-  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:order|cart:checkout|topup:|card:check:|card:create:)/.test(data)) {
+  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:tgself|shop:tgconfirm|shop:stars:|shop:order|cart:checkout|cart:self|topup:|card:check:|card:create:)/.test(data)) {
     const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
     if (!rl.ok) { try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
   }
@@ -321,26 +327,44 @@ export default async function (payload) {
       : await cartViewFor(user, lang); }
   else if (cartRemove) { await removeFromCart(user.id, Number(cartRemove[1])); view=await cartViewFor(user, lang); }
   else if (data==='cart:clear') { await clearCart(user.id); view=await cartView([], lang, await getBalance(user.id)); }
-  else if (data==='cart:checkout:wallet' || data==='cart:checkout:support') {
-    const ids=await getCart(user.id); const rate=await getPricingRates();
+  else if (data==='cart:checkout:wallet' || data==='cart:checkout:support' || data==='cart:self:wallet' || data==='cart:self:support') {
+    const ids=await getCart(user.id);
+    const method=data.endsWith('wallet')?'wallet':'support';
+    const items=ids.map(id=>shopProduct(id)).filter(Boolean);
+    const tgItem=items.find(x=>isTelegramProduct(x));
+    const ownTarget=data.startsWith('cart:self:') ? normalizeTelegramUsername(user.username) : null;
     if (!ids.length) view=await cartView([], lang, await getBalance(user.id));
-    else {
-      const r = data==='cart:checkout:wallet'
-        ? await checkoutWallet(user, ids, rate)
-        : await checkoutSupport(user, ids, rate);
+    else if (tgItem && !ownTarget) {
+      // Telegram items in a cart need a target account too; never create
+      // a paid order with nobody to deliver to.
+      await setTgTargetWaiting(user.id,{method:`cart:${method}`,productId:tgItem.id});
+      const prompt=telegramTargetPromptView(tgItem,lang,null,user.username);
+      const own=normalizeTelegramUsername(user.username);
+      view={...prompt,reply_markup:{inline_keyboard:[
+        [cb(lang==='fa'?`✅ برای همین اکانت فعال کن${own?` (@${own})`:''}`:`✅ Activate for this account${own?` (@${own})`:''}`,`cart:self:${method}`,'success')],
+        navRow(lang,'cart')]}};
+      if (data.startsWith('cart:self:'))
+        view={...view,text:(lang==='fa'?'❌ اکانتت یوزرنیم نداره؛ آیدی مقصد رو دستی وارد کن.':'❌ Your account has no username; enter the target username manually.')+'\n\n'+view.text};
+    } else {
+      const rate=items.every(x=>isStarsProduct(x)) ? null : await getPricingRates();
+      const r = method==='wallet'
+        ? await checkoutWallet(user, ids, rate, {targetUsername:ownTarget})
+        : await checkoutSupport(user, ids, rate, {targetUsername:ownTarget});
       if (!r.ok) {
-        // Cart is NOT cleared on failure; nothing was charged.
         const msg = { INSUFFICIENT: lang==='fa'?'❌ موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.':'❌ Wallet balance is not enough for the whole cart; nothing was charged.',
           UNAVAILABLE: lang==='fa'?'❌ یکی از محصولات سبد ناموجوده؛ سبد دست نخورده موند.':'❌ One cart item is unavailable; cart unchanged.',
           WALLET_LOCKED: lang==='fa'?'🔒 کیف پولت قفله؛ با پشتیبانی در تماس باش.':'🔒 Your wallet is locked; contact support.',
+          TARGET_REQUIRED: lang==='fa'?'❌ آیدی اکانت مقصد رو وارد کن.':'❌ Enter the target username.',
+          PROMO_RESERVED: lang==='fa'?'❌ کد تخفیف برای سفارش دیگه‌ای رزرو شده؛ چیزی کم نشد.':'❌ Discount code is reserved by another order; nothing was charged.',
           DAILY_LIMIT: lang==='fa'?'❌ سقف خرج روزانه کیف پول پر شده.':'❌ Daily wallet spending limit reached.' }[r.code]
           ?? (lang==='fa'?'❌ خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Checkout failed and nothing was charged. Try again.');
         view={ text:msg, reply_markup:{inline_keyboard:[navRow(lang,'cart')]} };
       } else {
-        if (data==='cart:checkout:support') for (const o of r.orders) await notifyPendingOrder(api, o, user);
+        if (method==='support') for (const o of r.orders) await notifyPendingOrder(api, o, user);
+        if (method==='wallet') for (const o of r.orders) await notifyPaidOrder(api, o, user);
         await clearCart(user.id);
-        view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}`),'',
-          data.endsWith('wallet')?(lang==='fa'?'از کیف پول پرداخت شد و فعال‌سازی شروع می‌شود.':'Paid from wallet; activation will start.'):(lang==='fa'?'شماره سفارش‌ها رو به پشتیبانی بفرست تا پرداخت رو تکمیل کنی.':'Send the order IDs to support to complete payment.')].join('\n'),
+        view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`),'',
+          method==='wallet'?(lang==='fa'?'از کیف پول پرداخت شد و فعال‌سازی شروع می‌شود.':'Paid from wallet; activation will start.'):(lang==='fa'?'شماره سفارش‌ها رو به پشتیبانی بفرست تا پرداخت رو تکمیل کنی.':'Send the order IDs to support to complete payment.')].join('\n'),
           reply_markup:{inline_keyboard:[navRow(lang,'purchases')]}};
       }
     }
@@ -519,12 +543,18 @@ export default async function (payload) {
     // Fixed-Toman Stars (incl. legacy tgconfirm buttons on old messages)
     // must never fetch or require a live rate.
     const rate=stars ? null : await getPricingRates();
+    await cancelSupersededPending(user.id, product.id, targetUsername, pay[1]);
     let order;
     if(pay[1]==='wallet'){
       const r=await checkoutWallet(user,[pay[2]],rate,{targetUsername});
-      if(!r.ok){ view=await invoiceView(product,lang,await effectiveDiscount(user.id,pay[2]),await getBalance(user.id));
-        try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return; }
-      order=r.orders[0]; await notifyPaidOrder(api,order,user); view=paymentSuccessView(order,lang); try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{} return;
+      if(!r.ok){ const reason={INSUFFICIENT:lang==='fa'?'❌ موجودی کیف پولت کافی نیست؛ چیزی کم نشد. اول افزایش اعتبار بده یا روش دیگه‌ای انتخاب کن.':'❌ Wallet balance is insufficient; nothing was charged. Top up or pick another method.',
+          WALLET_LOCKED:lang==='fa'?'🔒 کیف پولت قفله؛ با پشتیبانی در تماس باش.':'🔒 Your wallet is locked; contact support.',
+          PROMO_RESERVED:lang==='fa'?'❌ کد تخفیف برای سفارش دیگه‌ای رزرو شده؛ چیزی کم نشد.':'❌ Discount code is reserved by another order; nothing was charged.',
+          DAILY_LIMIT:lang==='fa'?'❌ سقف خرج روزانه کیف پول پر شده.':'❌ Daily wallet spending limit reached.'}[r.code]
+          ??(lang==='fa'?'❌ خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Purchase failed and nothing was charged. Try again.');
+        view={text:reason,reply_markup:{inline_keyboard:[[cb(lang==='fa'?'👛 افزایش اعتبار':'👛 Add funds','addfunds','success')],navRow(lang,`shop:order:${pay[2]}`)]}};
+        await show(view); return; }
+      order=r.orders[0]; await notifyPaidOrder(api,order,user); view=paymentSuccessView(order,lang); await show(view); return;
     } else {
       let info=await effectiveDiscountInfo(user.id,pay[2]);
       order=await createOrder(user,product,rate,{paymentMethod:pay[1],discount:info.percent,discountCode:info.code,targetUsername});
@@ -544,13 +574,13 @@ export default async function (payload) {
       if(pay[1]==='card' && cardGozarConfigured()){
         const { record, error } = await attachCardGozarOrder(order,user);
         view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null);
-        try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+        await show(view);
         return;
       }
       if(pay[1]!=='stars') await notifyPendingOrder(api, order, user);
     }
     view=pay[1]==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,pay[1],lang);
-    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    await show(view);
     return;
   }
   const promo=/^shop:promo:([a-z0-9_-]+)$/.exec(data??'');

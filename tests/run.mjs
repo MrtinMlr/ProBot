@@ -16,6 +16,7 @@ import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topups
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
+import appEndpoint from '../tgcloud/endpoints/app.js';
 import { ADMIN_CHAT_ID, CARDGOZAR_API_KEY, CARDGOZAR_API_BASE_URL, CARDGOZAR_CREATE_INVOICE_PATH, CARDGOZAR_VERIFY_INVOICE_PATH } from '../tgcloud/lib/config.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, tomanToRials, isAllowedCardGozarUrl } from '../tgcloud/lib/cardgozar.js';
 import { dailyWalletUsage } from '../tgcloud/lib/wallet.js';
@@ -1407,8 +1408,8 @@ await test('fixed-price Stars order needs no live rate anywhere', async () => {
   assert.equal(support.orders[0].priceToman, 270000);
   // Rate-priced items still fail closed without a rate, incl. mixed carts.
   assert.equal(await createOrder({ id: 1808 }, shopProduct('claude-pro'), null, { paymentMethod: 'card' }), null);
-  assert.equal((await checkoutWallet({ id: 1806 }, ['tg-stars-50', 'claude-pro'], null)).code, 'NO_RATE');
-  assert.equal((await checkoutSupport({ id: 1807 }, ['tg-stars-50', 'claude-pro'], null)).code, 'NO_RATE');
+  assert.equal((await checkoutWallet({ id: 1806 }, ['tg-stars-50', 'claude-pro'], null, { targetUsername: 'buyer' })).code, 'NO_RATE');
+  assert.equal((await checkoutSupport({ id: 1807 }, ['tg-stars-50', 'claude-pro'], null, { targetUsername: 'buyer' })).code, 'NO_RATE');
 });
 
 await test('legacy tgconfirm button: Stars order needs no live rate', async () => {
@@ -1582,6 +1583,77 @@ await test('speed: slow CardGozar failure is not retried in same tap', async () 
     assert.equal(r.ok, false); assert.equal(calls, 1, 'slow attempt not doubled');
   } finally { Date.now = realNow; }
 });
+
+await test('stars audit: every payment method tap, cart target, supersede, wallet reason', async () => {
+  const methods=['card','wallet','stars','usdt','ton','trx'];
+  const tap=async(id,data,username='buyer_'+id)=>{__test.apiCalls.length=0;
+    await callbackHandler({id:'cb-audit',data,from:{id,username,first_name:'B'},message:{chat:{id,type:'private'},message_id:1}});
+    return __test.apiCalls;};
+  // Bot: choose method -> target prompt -> own-account button -> payment.
+  for(let i=0;i<methods.length;i++){
+    const id=4001+i, m=methods[i];
+    __test.store.set('wallet:'+id,{balance:1000000,topups:[],ledger:[],locked:false});
+    let calls=await tap(id,`shop:pay:${m}:tg-stars-50`);
+    assert.ok(calls.some(c=>/آیدی اکانت موردنظر/.test(c.payload?.text??'')),m+' target prompt');
+    calls=await tap(id,`shop:tgself:${m}:tg-stars-50`);
+    const orders=__test.store.get('orders:'+id)??[];
+    assert.equal(orders.length,1,m+' one order');
+    assert.equal(orders[0].targetUsername,'buyer_'+id,m+' target saved');
+    assert.equal(orders[0].priceToman,270000,m+' fixed price');
+    assert.equal(orders[0].status,m==='wallet'?'paid':'pending_payment',m+' status');
+    assert.ok(calls.some(c=>c.name==='editMessageText'||c.name==='sendMessage'),m+' visible result');
+  }
+  // Bot manual username for every method.
+  for(let i=0;i<methods.length;i++){
+    const id=4101+i, m=methods[i];
+    __test.store.set('wallet:'+id,{balance:1000000,topups:[],ledger:[],locked:false});
+    await tap(id,`shop:pay:${m}:tg-stars-50`);
+    await messageHandler({chat:{id,type:'private'},from:{id,username:'buyer_'+id},text:'@target_user'});
+    const orders=__test.store.get('orders:'+id)??[];
+    assert.equal(orders[0]?.targetUsername,'target_user',m+' manual target');
+    assert.equal(orders[0]?.status,m==='wallet'?'paid':'pending_payment',m+' manual status');
+  }
+  // Wallet insufficient explains itself instead of looping to invoice.
+  __test.store.set('wallet:4201',{balance:0,topups:[],ledger:[],locked:false});
+  const calls=await tap(4201,'shop:tgself:wallet:tg-stars-50');
+  assert.ok(calls.some(c=>/موجودی کیف پولت کافی نیست/.test(c.payload?.text??'')),'wallet reason shown');
+  assert.equal((__test.store.get('orders:4201')??[]).length,0,'no order on insufficient');
+  // Cart: telegram item asks target, own button pays with target saved.
+  __test.store.set('wallet:4202',{balance:1000000,topups:[],ledger:[],locked:false});
+  await tap(4202,'cart:add:tg-stars-50');
+  let cartCalls=await tap(4202,'cart:checkout:wallet');
+  assert.ok(cartCalls.some(c=>/آیدی اکانت موردنظر/.test(c.payload?.text??c.payload?.caption??'')),'cart target prompt');
+  assert.equal((__test.store.get('orders:4202')??[]).length,0,'cart not paid before target');
+  await tap(4202,'cart:self:wallet');
+  const cartOrders=__test.store.get('orders:4202')??[];
+  assert.equal(cartOrders[0]?.status,'paid'); assert.equal(cartOrders[0]?.targetUsername,'buyer_4202','cart target saved');
+  // Switching method cancels the old pending order (no double payment).
+  __test.store.set('wallet:4203',{balance:1000000,topups:[],ledger:[],locked:false});
+  await tap(4203,'shop:tgself:card:tg-stars-50');
+  await tap(4203,'shop:tgself:wallet:tg-stars-50');
+  const switched=__test.store.get('orders:4203')??[];
+  assert.equal(switched.filter(o=>o.status==='paid').length,1,'one paid after switch');
+  assert.equal(switched.find(o=>o.paymentMethod==='card')?.status,'cancelled','old pending cancelled');
+  // Mini App: every method + cart target enforcement.
+  for(let i=0;i<methods.length;i++){
+    const id=4301+i, m=methods[i];
+    __test.store.set('wallet:'+id,{balance:1000000,topups:[],ledger:[],locked:false});
+    const r=await appEndpoint({action:'order:create',productId:'tg-stars-50',method:m,targetUsername:'target_user'},
+      {initData:{user:{id,username:'buyer_'+id,first_name:'B'}}});
+    assert.equal(r.order.targetUsername,'target_user','mini '+m+' target');
+    assert.equal(r.order.priceToman,270000,'mini '+m+' price');
+    assert.equal(r.order.status,m==='wallet'?'paid':'pending_payment','mini '+m+' status');
+    if(m==='stars') assert.ok(r.invoiceLink&&r.stars>0,'mini stars invoice link');
+  }
+  __test.store.set('wallet:4310',{balance:1000000,topups:[],ledger:[],locked:false});
+  await appEndpoint({action:'cart:add',productId:'tg-stars-50'},{initData:{user:{id:4310,username:'buyer_4310'}}});
+  await assert.rejects(()=>appEndpoint({action:'cart:checkout'},{initData:{user:{id:4310,username:'buyer_4310'}}}),
+    /آیدی اکانت مقصد/,'mini cart requires target');
+  const miniCart=await appEndpoint({action:'cart:checkout',targetUsername:'target_user'},{initData:{user:{id:4310,username:'buyer_4310'}}});
+  assert.equal(miniCart.orders[0].targetUsername,'target_user','mini cart target saved');
+  assert.equal(miniCart.orders[0].status,'paid');
+});
+
 console.log(`TESTS PASS (${passed})`);
 
 

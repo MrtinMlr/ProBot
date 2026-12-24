@@ -108,6 +108,8 @@ async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
   if (!Array.isArray(productIds) || !productIds.length) return { ok: false, code: 'EMPTY', orders: [] };
   const products = productIds.map((id) => shopProduct(id));
   if (products.some((p) => !isProductAvailable(p))) return { ok: false, code: 'UNAVAILABLE', orders: [] };
+  if (products.some((p) => isTelegramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')))
+    return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
   // Fixed-Toman Stars never need a live rate; only rate-priced items do.
   if (!rate.usdToman && products.some((p) => !isStarsProduct(p))) return { ok: false, code: 'NO_RATE', orders: [] };
 
@@ -146,7 +148,7 @@ async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
     });
     if (!order || order.status !== 'pending_payment' || order.priceToman !== lines[i].toman) {
       await cancelOrders(user.id, created);
-      return { ok: false, code: 'ORDER_FAILED', orders: [] };
+      return { ok: false, code: lines[i].code ? 'PROMO_RESERVED' : 'ORDER_FAILED', orders: [] };
     }
     created.push(order);
   }
@@ -186,6 +188,8 @@ async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
   const products = (productIds ?? []).map((id) => shopProduct(id));
   if (!products.length || products.some((p) => !isProductAvailable(p)))
     return { ok: false, code: 'UNAVAILABLE', orders: [] };
+  if (products.some((p) => isTelegramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')))
+    return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
   if ((!Number.isFinite(rate.usdToman) || rate.usdToman <= 0) && products.some((p) => !isStarsProduct(p)))
     return { ok: false, code: 'NO_RATE', orders: [] };
   const lines=[]; const usedCodes=new Set(); let discount=0;
@@ -194,7 +198,7 @@ async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
    if(code)usedCodes.add(code); discount=Math.max(discount,lineDiscount);
    const toman=priceTomanFor(prod,rate,lineDiscount); if(toman==null||finalPriceUsd(prod,rate.tonUsd)==null) return {ok:false,code:'NO_RATE',orders:[]}; lines.push({product:prod,discount:lineDiscount,code,toman});}
   const totalToman=lines.reduce((s,l)=>s+l.toman,0);
-  const signature=productIds.join(',');
+  const signature=productIds.join(',')+'|'+String(opts.targetUsername??'');
   const recent=(await listOrders(user.id)).filter(o=>o.checkoutSignature===signature&&o.status==='pending_payment'&&Date.now()-o.createdAt<60000);
   if(recent.length===lines.length&&recent.every(o=>o.checkoutId===recent[0].checkoutId))
     return{ok:true,orders:recent.slice().reverse(),checkoutId:recent[0].checkoutId,discount,totalToman,duplicate:true};
@@ -206,7 +210,7 @@ async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
     const order = await createOrder(user, lines[i].product, rate, {
       paymentMethod: 'card', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true, checkoutId, checkoutIndex: i, checkoutSignature: signature, targetUsername: opts.targetUsername ?? null,
     });
-    if (!order) { await cancelOrders(user.id, created); return { ok: false, code: 'ORDER_FAILED', orders: [] }; }
+    if (!order) { await cancelOrders(user.id, created); return { ok: false, code: lines[i].code ? 'PROMO_RESERVED' : 'ORDER_FAILED', orders: [] }; }
     created.push(order);
   }
   await journal({id:checkoutId,status:'done',steps:[{at:Date.now(),step:'created',orderIds:created.map(o=>o.id)}]}); return { ok: true, orders: created, checkoutId, discount, totalToman };

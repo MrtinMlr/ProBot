@@ -2,7 +2,7 @@ import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername } from '../lib/orders.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired } from '../lib/wallet.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup } from '../lib/cardgozar.js';
@@ -175,15 +175,20 @@ export default async function (input, ctx) {
       const { items: ids, error: cartErr } = await getCartResult(user.id);
       if (cartErr) throw new EndpointError('سبد خرید موقتاً قابل خواندن نیست؛ چیزی کم نشد.', { code: 'CART_ERROR' });
       if (!ids.length) throw new EndpointError('سبد خرید خالیه.');
+      const targetUsername=ids.some((id)=>isTelegramProduct(shopProduct(id)))?normalizeTelegramUsername(input.targetUsername):null;
+      if (ids.some((id)=>isTelegramProduct(shopProduct(id)))&&!targetUsername)
+        throw new EndpointError('آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
       if (!rate && ids.some((id) => !isStarsProduct(shopProduct(id)))) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
-      const r = await checkoutWallet(user, ids, rates);
+      const r = await checkoutWallet(user, ids, rates, {targetUsername});
       if (!r.ok) {
         const msg = { INSUFFICIENT: 'موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.',
+          PROMO_RESERVED: 'کد تخفیف برای سفارش دیگه‌ای رزرو شده؛ چیزی کم نشد.',
           UNAVAILABLE: 'یکی از محصولات سبد ناموجوده؛ سبد دست نخورده موند.',
           WALLET_LOCKED: 'کیف پولت قفله؛ با پشتیبانی در تماس باش.',
           DAILY_LIMIT: 'سقف خرج روزانه کیف پول پر شده.' }[r.code] ?? 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.';
         throw new EndpointError(msg, { code: r.code });
       }
+      for (const o of r.orders) await notifyPaidOrder(api,o,user);
       await clearCart(user.id);
       return { ok: true, orders: r.orders.map(orderPub), profile: await profile(user), cart: await cartState(user, rates) };
     }
@@ -215,14 +220,19 @@ export default async function (input, ctx) {
       const method = ['wallet', 'stars', 'card', 'usdt', 'ton', 'trx'].includes(input.method) ? input.method : 'card';
       const targetUsername=isTelegramProduct(p)?normalizeTelegramUsername(input.targetUsername):null;
       if(isTelegramProduct(p)&&!targetUsername)throw new EndpointError('آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
+      await cancelSupersededPending(user.id, p.id, targetUsername, method);
       if (method === 'wallet') {
         if (!rate && !isStarsProduct(p)) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
         const r = await checkoutWallet(user, [p.id], rates, {targetUsername});
-        if (!r.ok) throw new EndpointError(r.code === 'INSUFFICIENT' ? 'موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.' : 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.', { code: r.code });
+        if (!r.ok) throw new EndpointError(r.code === 'INSUFFICIENT' ? 'موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.' : r.code === 'PROMO_RESERVED' ? 'کد تخفیف برای سفارش دیگه‌ای رزرو شده؛ چیزی کم نشد.' : 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.', { code: r.code });
         await notifyPaidOrder(api,r.orders[0],user); return { ok: true, order: orderPub(r.orders[0]), profile: await profile(user) };
       }
-      const info = await effectiveDiscountInfo(user.id, p.id);
-      const order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: info.code, targetUsername });
+      let info = await effectiveDiscountInfo(user.id, p.id);
+      let order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: info.code, targetUsername });
+      if (!order && info.code) {
+        info = await effectiveDiscountInfo(user.id, p.id, { excludePromo: true });
+        order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: null, targetUsername });
+      }
       if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
       if (method === 'card' && cardGozarConfigured() && order.priceToman && order.status === 'pending_payment') {
         if (order.cardgozarInvoiceId && order.cardgozarPaymentUrl)

@@ -524,7 +524,7 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const ton=isTelegramProduct(p)?finalPriceTon(p,rates?.tonUsd,discount):null;
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن انتخابی':'Selected plan'}: ${fa?p.nameFa:p.nameEn}`,
-    `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):durationOf(p,fa)}`,
+    `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):p.subcategory==='tg-stars'?(fa?'تعداد':'Amount'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):p.subcategory==='tg-stars'?`${p.starsAmount} ${fa?'استارز':'Stars'}`:durationOf(p,fa)}`,
     `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${ton?`${tonText(ton)} · `:''}${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}${usd?`$${money(usd)}`:''}`,
     ...(discount?[`🏷️ ${fa?'تخفیف اعمال شد':'Discount applied'}: ${discount}٪`]:[]),
     `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: ${balText(walletBalance, lang)}`,'',
@@ -581,7 +581,9 @@ export function paymentInstructionsView(order, method, lang='fa'){
     `⭐ ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${order.priceToman?`${money(order.priceToman,0)} ${fa?'تومان':'Toman'} · `:''}$${money(order.priceUsd)}`,
     ...(method==='stars'?[`⭐ ${fa?'استارز تقریبی':'Approx. Stars'}: ${starsApprox(order.priceUsd)} ⭐`]:[]),
     `⭐ ${s.orderStatus}: ${order.status==='paid'?s.statusPaid:s.statusPending}`,'',extra].join('\n');
+  const dead=order.status!=='paid'&&(order.status==='cancelled'||order.status==='expired'||(order.expiresAt&&order.expiresAt<Date.now()));
   return {text,reply_markup:{inline_keyboard:[
+    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'purchases'),
   ]}};
@@ -593,6 +595,7 @@ const allowedPayUrl=(u)=>{try{const x=new URL(String(u));return x.protocol==='ht
 export function cardGozarOrderView(order, lang='fa', note=null){
   const fa=lang==='fa', s=t(lang);
   const paid=order?.status==='paid';
+  const dead=!paid&&(order?.status==='cancelled'||order?.status==='expired'||(order?.expiresAt&&order.expiresAt<Date.now()));
   const text=[fa?'💳 پرداخت کارت‌به‌کارت':'💳 Card-to-card payment','━━━━━━━━━━━━━━━','',
     `🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
@@ -606,9 +609,10 @@ export function cardGozarOrderView(order, lang='fa', note=null){
       ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
       : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
   return {text,reply_markup:{inline_keyboard:[
-    ...(!paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
-    ...(!paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
-    ...(!paid && !allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
+    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
+    ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
+    ...(!dead && !paid && !allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
     ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
     navRow(lang,'purchases'),
   ]}};
@@ -659,9 +663,12 @@ export function starsStatusView(order, lang='fa'){
     : order.status==='paid' ? s.statusPaid
     : order.status==='cancelled' ? s.statusCancelled : s.statusPending;
   const text=[fa?'⭐ وضعیت پرداخت استارز':'⭐ Stars payment status','',
-    ...(order?[`🧾 ${s.orderId}: ${order.id}`,`⭐ ${fa?order.nameFa:order.nameEn}`]:[]),
+    ...(order?[`🧾 ${s.orderId}: ${order.id}`,`⭐ ${fa?order.nameFa:order.nameEn}`,...(order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[])]:[]),
     `⭐ ${s.orderStatus}: ${status}`].join('\n');
+  const dead=order&&order.status!=='paid'&&(order.status==='cancelled'||order.status==='expired'||(order.expiresAt&&order.expiresAt<Date.now()));
   return {text,reply_markup:{inline_keyboard:[
+    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(order?.status==='paid'?supportRows(lang):[]),
     navRow(lang,'purchases'),
   ]}};
 }

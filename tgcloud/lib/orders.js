@@ -120,6 +120,22 @@ export async function getPromoAppliedRecord(uid,pid){try{const v=await kv.get(pr
 export async function getPromoApplied(uid,pid){return (await getPromoAppliedRecord(uid,pid)).percent;}
 export async function clearPromoApplied(uid,pid){try{await kv.set(promoAppliedKey(uid,pid),null);}catch{}}
 
+// Switching payment method for the same product/target must not leave
+// the old pending order payable too (double payment). Cancel superseded
+// pending orders; a late payment on one alerts admin as paid-after-expiry.
+export async function cancelSupersededPending(userId, productId, targetUsername, keepMethod) {
+  const target = normalizeTelegramUsername(targetUsername);
+  const orders = await listOrders(userId);
+  let cancelled = 0;
+  for (const o of orders) {
+    if (o.productId === productId && (o.targetUsername ?? null) === target
+        && o.status === 'pending_payment' && !isExpired(o) && o.paymentMethod !== keepMethod) {
+      const r = await updateOrder(userId, o.id, { status: 'cancelled', cancelledAt: Date.now(), cancelReason: 'superseded_by_new_payment_method' });
+      if (r?.status === 'cancelled') cancelled += 1;
+    }
+  }
+  return cancelled;
+}
 export async function getOrder(userId, orderId) {
   const orders = await listOrders(userId);
   return orders.find((o) => o.id === orderId) ?? null;
