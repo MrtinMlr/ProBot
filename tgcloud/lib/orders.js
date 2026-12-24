@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { finalPriceUsd, roundToman, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reservePersonalDiscount, releasePersonalDiscount } from './shop.js';
+import { finalPriceUsd, discountedToman, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reservePersonalDiscount, releasePersonalDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
 export { isExpired };
@@ -77,7 +77,7 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
     serviceMargin: SERVICE_MARGIN, durationMonths: product.durationMonths ?? null,
     usdTomanRate: usdTomanRate ?? null, priceLockedAt: now, rateLocked: usdTomanRate != null,
     priceUsd,
-    priceToman: usdTomanRate ? roundToman(priceUsd * usdTomanRate) : null,
+    priceToman: discountedToman(finalPriceUsd(product), usdTomanRate, discount),
     paymentMethod: opts.paymentMethod ?? null,
     discountCode: opts.discountCode ?? null,
     stars: opts.stars ?? null,

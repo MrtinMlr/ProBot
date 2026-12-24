@@ -11,7 +11,7 @@ import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, notifyPendingTopup } from '../lib/checkout.js';
-import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd } from '../lib/shop.js';
+import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { getCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
@@ -229,7 +229,7 @@ export default async function (payload) {
   // Direct order-id tracking: sending PB-... anytime shows the order.
   if (/^PB-[A-Za-z0-9-]+$/i.test(text))
     return send(trackOrderView(await getOrder(user.id, text.toUpperCase()), lang));
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex')) {
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
@@ -358,6 +358,17 @@ export default async function (payload) {
     if (command === '/giftcards') {
       const list = await listGiftCards();
       return send({ text: list.length ? list.slice(0,20).map(x=>`🎁 ${x.amountToman.toLocaleString('en-US')} تومان · ${x.status}${x.redeemedBy?` · کاربر ${x.redeemedBy}`:''} · انقضا ${new Date(x.expiresAt).toISOString().slice(0,10)}`).join('\n') : 'کارت هدیه‌ای ساخته نشده.' });
+    }
+    if (command === '/discountcode') {
+      const [code,percentRaw,daysRaw,maxUsesRaw]=arg.split(/\s+/);
+      const entry=await createAdminDiscountCode({code,percent:Number(percentRaw),days:Number(daysRaw)||30,maxUses:Number(maxUsesRaw)||0,perUserLimit:1,by:user.id});
+      if(!entry)return send({text:'استفاده: /discountcode CODE PERCENT [DAYS] [MAX_USES]  مثال: /discountcode FIRST10 10 30 1'});
+      await auditLog('admin.discount-code',user.id,{code:entry.code,percent:entry.percent});
+      return send({text:`🏷️ کد تخفیف ساخته شد\nکد: ${entry.code}\nتخفیف: ${entry.percent}٪\nانقضا: ${entry.expiresAt?new Date(entry.expiresAt).toISOString().slice(0,10):'بدون انقضا'}\nسقف استفاده: ${entry.maxUses??'نامحدود'} · هر کاربر ۱ بار`});
+    }
+    if (command === '/discountcodes') {
+      const list=await listAdminDiscountCodes();
+      return send({text:list.length?list.slice(0,30).map(x=>`🏷️ ${x.code} · ${x.percent}٪ · استفاده ${x.uses}${x.maxUses?'/'+x.maxUses:''}`).join('\n'):'کد تخفیفی ساخته نشده.'});
     }
     if (command === '/vipgrant') {
       const [uidRaw, daysRaw] = arg.split(/\s+/); const uid = Number(uidRaw);

@@ -81,6 +81,17 @@ export const SERVICE_MARGIN = 0.20;
 export const finalPriceUsd = (product) => Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
 // Toman prices always rounded to nearest 100,000 (e.g. 4,500,000).
 export const roundToman = (v) => v==null?null:Math.round(v/100000)*100000;
+// Discounted toman must be at least `discount`% below the DISPLAYED
+// (100k-rounded) base price, otherwise rounding silently eats the
+// discount (1,700,000 -10% must reach the gateway as 1,530,000, not
+// 1,600,000). Floor to 10,000 so the customer never pays more.
+export const discountedToman = (baseUsd, rate, discount=0) => {
+  if(!rate) return null;
+  const base = roundToman(baseUsd*rate);
+  const d = Math.min(90, Math.max(0, Number(discount)||0));
+  if(!d) return base;
+  return Math.floor(base*(1-d/100)/10000)*10000;
+};
 // Discount codes. Structure per code (all fields optional except percent):
 // { CODE: { percent, expiresAt: '2027-01-01' | epochMs, maxUses, perUserLimit, minUsd } }
 // A plain number is still accepted as percent for backward compatibility.
@@ -123,9 +134,25 @@ export async function createPersonalDiscountCode({ code, percent, ownerId, expir
   try { await kv.set(personalKey(c), entry); } catch { return null; }
   return entry;
 }
+const adminDiscountKey=(code)=>`admin-discount:${normalizeDiscountCode(code)}`;
+export async function adminDiscountEntry(code){const c=normalizeDiscountCode(code);if(!c||c.startsWith('REF-'))return null;try{const v=await kv.get(adminDiscountKey(c));return v&&typeof v==='object'?{...v,code:c}:null}catch{return null}}
+export async function createAdminDiscountCode({code,percent,days=30,maxUses=0,perUserLimit=1,by=null}={}){
+ const c=normalizeDiscountCode(code);const pct=Math.round(Number(percent)||0);
+ if(!/^[A-Z0-9][A-Z0-9-]{2,39}$/.test(c)||pct<1||pct>90)return null;
+ if(await adminDiscountEntry(c))return null;
+ const entry={code:c,percent:pct,createdAt:Date.now(),createdBy:by,expiresAt:days>0?Date.now()+Math.min(3650,days)*86400000:null,maxUses:Math.max(0,Math.floor(Number(maxUses)||0))||null,perUserLimit:Math.max(0,Math.floor(Number(perUserLimit)||0))||null,active:true};
+ try{await kv.set(adminDiscountKey(c),entry);const list=await kv.get('admin-discount-codes').catch(()=>null);const arr=Array.isArray(list)?list:[];if(!arr.includes(c)){arr.unshift(c);await kv.set('admin-discount-codes',arr.slice(0,500))}}catch{return null}
+ return entry}
+export async function listAdminDiscountCodes(){try{const list=await kv.get('admin-discount-codes');const codes=Array.isArray(list)?list:[];const out=[];for(const c of codes.slice(0,100)){const e=await adminDiscountEntry(c);if(e)out.push({...e,uses:Number(await kv.get(usesKey(c)).catch(()=>0)||0)})}return out}catch{return[]}}
 export async function validateDiscountForUser(code, userId, opts = {}) {
   const statik = validateDiscount(code, opts);
   if (statik.ok) return statik;
+  const admin=await adminDiscountEntry(code);
+  if(admin&&admin.active!==false&&Number(admin.percent)>0){
+    if(admin.expiresAt&&(opts.now??Date.now())>admin.expiresAt)return{ok:false,reason:'expired',percent:0};
+    const lim=await checkDiscountLimits(code,userId);if(!lim.ok)return{ok:false,reason:lim.reason,percent:0};
+    return{ok:true,percent:Math.min(90,Number(admin.percent)),entry:admin,admin:true};
+  }
   const e = await personalDiscountEntry(code);
   if (!e || !(Number(e.percent) > 0)) return { ok: false, reason: 'invalid', percent: 0 };
   if (e.ownerId !== userId) return { ok: false, reason: 'not_yours', percent: 0 };
@@ -157,7 +184,7 @@ export async function checkDiscountLimits(code, userId) {
     const v = await validateDiscountForUser(code, userId);
     return v.ok ? { ok: true } : { ok: false, reason: v.reason };
   }
-  const e = discountEntry(code); if (!e) return { ok: false, reason: 'invalid' };
+  const e = discountEntry(code) || await adminDiscountEntry(code); if (!e || e.active===false) return { ok: false, reason: 'invalid' };
   try {
     if (e.maxUses && Number(await kv.get(usesKey(code)) || 0) >= e.maxUses) return { ok: false, reason: 'exhausted' };
     if (e.perUserLimit && Number(await kv.get(userUsesKey(code, userId)) || 0) >= e.perUserLimit) return { ok: false, reason: 'perUser' };

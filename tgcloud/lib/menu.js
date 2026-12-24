@@ -1,5 +1,5 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL } from './config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts } from './orders.js';
 import { getUsdToman } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -254,7 +254,7 @@ export function purchasesView(allOrders = [], lang = 'fa', error = false, page =
   const lines = [s.purchasesTitle, ''];
   for (const o of orders) {
     lines.push(`🧾 ${o.id}`, `⭐ ${fa ? o.nameFa : o.nameEn}`,
-      `⭐ ${fa ? 'قیمت' : 'Price'}: $${money(o.priceUsd)}${o.priceToman ? ` · ${money(roundToman(o.priceToman), 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+      `⭐ ${fa ? 'قیمت' : 'Price'}: $${money(o.priceUsd)}${o.priceToman ? ` · ${money(o.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
       `⭐ ${s.orderStatus}: ${statusLabel(orderFulfillmentStatus(o), lang)}`, '');
   }
   const rows = orders.map((o) => [cb(`🔎 ${o.id}`, `track:${o.id}`, 'primary')]);
@@ -421,7 +421,7 @@ export function orderCreatedView(order, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang);
   const text = [s.orderCreatedTitle, '', `🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa ? order.nameFa : order.nameEn}`,
-    `⭐ ${fa ? 'قیمت نهایی' : 'Final price'}: $${money(order.priceUsd)}${order.priceToman ? ` · ${money(roundToman(order.priceToman), 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+    `⭐ ${fa ? 'قیمت نهایی' : 'Final price'}: $${money(order.priceUsd)}${order.priceToman ? ` · ${money(order.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
     `⭐ ${s.orderStatus}: ${s.statusPending}`, '', s.orderPayNote(order.id)].join('\n');
   return { text, reply_markup: { inline_keyboard: [
     [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
@@ -513,7 +513,7 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   if (!isProductAvailable(p)) return {text:fa?'❌ این محصول فعلاً ناموجود و قابل سفارش نیست.':'❌ This product is currently unavailable.',reply_markup:{inline_keyboard:[navRow(lang,`shop:product:${p.id}`)]}};
   const rate=await getUsdToman();
   const usd=Math.round(finalPriceUsd(p)*(1-discount/100)*100)/100;
-  const toman=rate?roundToman(usd*rate):null;
+  const toman=discountedToman(finalPriceUsd(p),rate,discount);
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن انتخابی':'Selected plan'}: ${fa?p.nameFa:p.nameEn}`,
     `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):durationOf(p,fa)}`,
@@ -550,7 +550,7 @@ export function paymentInstructionsView(order, method, lang='fa'){
          :`To complete payment via ${m?m.en:method}, send your order ID to support @${SUPPORT_USERNAME} for payment details.\nDo not send your account password or login details here.`);
   const text=[s.orderCreatedTitle,'',`🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
-    `⭐ ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${order.priceToman?`${money(roundToman(order.priceToman),0)} ${fa?'تومان':'Toman'} · `:''}$${money(order.priceUsd)}`,
+    `⭐ ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${order.priceToman?`${money(order.priceToman,0)} ${fa?'تومان':'Toman'} · `:''}$${money(order.priceUsd)}`,
     ...(method==='stars'?[`⭐ ${fa?'استارز تقریبی':'Approx. Stars'}: ${starsApprox(order.priceUsd)} ⭐`]:[]),
     `⭐ ${s.orderStatus}: ${order.status==='paid'?s.statusPaid:s.statusPending}`,'',extra].join('\n');
   return {text,reply_markup:{inline_keyboard:[
@@ -567,7 +567,7 @@ export function cardGozarOrderView(order, lang='fa', note=null){
   const text=[fa?'💳 پرداخت کارت‌به‌کارت':'💳 Card-to-card payment','━━━━━━━━━━━━━━━','',
     `🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
-    `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${money(roundToman(order.priceToman),0)} ${fa?'تومان':'Toman'}`,
+    `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${money(order.priceToman,0)} ${fa?'تومان':'Toman'}`,
     `⭐ ${s.orderStatus}: ${paid?s.statusPaid:s.statusPending}`,'',
     ...(note?[note,'']:[]),
     paid
@@ -681,7 +681,7 @@ export function trackOrderView(order, lang = 'fa') {
   const lines = [fa ? '🔎 پیگیری سفارش' : '🔎 Order tracking', '',
     `🧾 ${s.orderId}: ${order.id}`,
     `⭐ ${fa ? order.nameFa : order.nameEn}`,
-    `💵 ${fa ? 'مبلغ' : 'Amount'}: $${money(order.priceUsd)}${order.priceToman ? ` · ${money(roundToman(order.priceToman), 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+    `💵 ${fa ? 'مبلغ' : 'Amount'}: $${money(order.priceUsd)}${order.priceToman ? ` · ${money(order.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
     `⭐ ${s.orderStatus}: ${statusLabel(orderFulfillmentStatus(order), lang)}`,
     `🚀 ${fa ? 'وضعیت فعال‌سازی' : 'Activation'}: ${activationLabel(order.activationStatus, lang)}`,
     ...(order.paymentMethod ? [`💳 ${fa ? 'روش پرداخت' : 'Payment method'}: ${order.paymentMethod}`] : []),
@@ -734,7 +734,7 @@ export async function cartView(items, lang = 'fa', balance = 0, discounts = []) 
   // (promo/loyalty/spin/VIP) and per-item Toman rounding.
   const lineUsd = items.map((p, i) => Math.round(finalPriceUsd(p) * (1 - (discounts[i] ?? 0) / 100) * 100) / 100);
   const totalUsd = Math.round(lineUsd.reduce((a, v) => a + v, 0) * 100) / 100;
-  const totalToman = rate ? lineUsd.reduce((a, v) => a + roundToman(v * rate), 0) : null;
+  const totalToman = rate ? items.reduce((a, p, i) => a + discountedToman(finalPriceUsd(p), rate, discounts[i] ?? 0), 0) : null;
   const lines = [fa ? '🛒 سبد خرید' : '🛒 Cart', ''];
   items.forEach((p, i) => lines.push(`${i + 1}. ${fa ? p.nameFa : p.nameEn} — $${money(lineUsd[i])}${discounts[i] ? ` (${fa ? 'تخفیف' : 'discount'} ${discounts[i]}٪)` : ''}`));
   lines.push('', `💵 ${fa ? 'مجموع' : 'Total'}: $${money(totalUsd)}${totalToman ? ` · ${money(totalToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,

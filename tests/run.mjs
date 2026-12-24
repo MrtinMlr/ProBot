@@ -23,7 +23,7 @@ import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listA
 import { creditWallet } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
-import { validateDiscountForUser, searchProducts } from '../tgcloud/lib/shop.js';
+import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, discountedToman, finalPriceUsd, roundToman } from '../tgcloud/lib/shop.js';
 import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep, listNotificationQueue } from '../tgcloud/lib/reliability.js';
 
 let passed = 0;
@@ -473,6 +473,7 @@ await test('round7: duplicate guard only pending, paid never blocks rebuy', asyn
 
 await test('round7: discount quota consumed only on payment, once', async () => {
   __test.store.set('wallet:102', { balance: 10000000, topups: [], ledger: [], locked: false });
+  await createAdminDiscountCode({code:'TEST10',percent:10,days:30,maxUses:5,perUserLimit:5});
   await setPromoApplied(102, 'claude-pro', 10, 'TEST10');
   assert.equal(__test.store.get('discount-uses:TEST10') ?? 0, 0, 'apply must not consume quota');
   const r = await checkoutWallet({ id: 102 }, ['claude-pro'], 100000);
@@ -1097,6 +1098,28 @@ await test('deploy-audit: refund unknown vs failed, index rebuild', async () => 
   const rb = await rebuildOrderIndex([{id:1303},{id:1301}]);
   assert.equal(rb.ok,true); assert.ok(rb.orders>=2);
   assert.ok((await listAllOrders(50)).some(x=>x.id===o3.id),'rebuild restored missing index entry');
+});
+await test('admin discount code: 10% really reaches invoice, order and gateway amount', async () => {
+  const entry = await createAdminDiscountCode({code:'FIRST10', percent:10, days:30, maxUses:1, perUserLimit:1, by:1});
+  assert.equal(entry.percent,10);
+  assert.equal(await createAdminDiscountCode({code:'FIRST10', percent:50}), null, 'duplicate code rejected');
+  assert.equal((await listAdminDiscountCodes())[0].code,'FIRST10');
+  const check = await validateDiscountForUser('first10', 1401);
+  assert.equal(check.ok,true); assert.equal(check.percent,10);
+  const p = shopProduct('google-ai-plus'); const rate=289500;
+  const base = roundToman(finalPriceUsd(p)*rate);
+  assert.equal(base,1700000);
+  assert.equal(discountedToman(finalPriceUsd(p),rate,10),1530000,'exactly 10% below displayed base');
+  await setPromoApplied(1401,p.id,check.percent,'FIRST10');
+  assert.equal(await effectiveDiscount(1401,p.id),10);
+  const order = await createOrder({id:1401},p,rate,{paymentMethod:'card',discount:10,discountCode:'FIRST10'});
+  assert.equal(order.priceUsd,5.39);
+  assert.equal(order.priceToman,1530000,'gateway amount (order.priceToman) is discounted');
+  assert.equal(order.priceToman*10,15300000,'CardGozar rials amount');
+  // quota consumed only on payment, then exhausted for everyone
+  assert.equal((await validateDiscountForUser('FIRST10',1402)).ok,true,'not consumed before payment');
+  await updateOrder(1401,order.id,{status:'paid',paidAt:Date.now()});
+  assert.equal((await validateDiscountForUser('FIRST10',1402)).reason,'exhausted');
 });
 console.log(`TESTS PASS (${passed})`);
 

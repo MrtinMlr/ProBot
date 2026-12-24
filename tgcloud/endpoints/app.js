@@ -1,13 +1,13 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, isProductAvailable, TELEGRAM_SUBCATEGORIES } from '../lib/shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES } from '../lib/shop.js';
 import { getUsdToman, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired } from '../lib/wallet.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup } from '../lib/cardgozar.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
-import { validateDiscountForUser, checkDiscountLimits } from '../lib/shop.js';
+import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
 import { listJournal, listNotificationQueue, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
@@ -64,7 +64,7 @@ async function cartState(user, rate) {
     const discount = await effectiveDiscount(user.id, p.id);
     const priceUsd = Math.round(finalPriceUsd(p) * (1 - discount / 100) * 100) / 100;
     items.push({ index, ...pub(p, rate), discount, priceUsd,
-      priceToman: rate ? roundToman(priceUsd * rate) : null,
+      priceToman: discountedToman(finalPriceUsd(p), rate, discount),
       stars: starsForUsd(priceUsd) });
   }
   return {
@@ -189,7 +189,7 @@ export default async function (input, ctx) {
         throw new EndpointError('ثبت کد تخفیف انجام نشد. دوباره تلاش کن.', { code: 'PROMO_ERROR' });
       const discount = await effectiveDiscount(user.id, p.id);
       return { ok: true, percent: check.percent, discount,
-        priceUsd: Math.round(finalPriceUsd(p) * (1 - discount / 100) * 100) / 100 };
+        priceUsd: Math.round(finalPriceUsd(p) * (1 - discount / 100) * 100) / 100, priceToman: discountedToman(finalPriceUsd(p), rate, discount) };
     }
     case 'order:create': {
       const p = shopProduct(String(input.productId ?? ''));
@@ -354,7 +354,7 @@ export default async function (input, ctx) {
           revenueToman: paid.reduce((s, o) => s + (o.priceToman || 0), 0),
           revenueUsd: Math.round(paid.reduce((s, o) => s + (o.priceUsd || 0), 0) * 100) / 100,
         },
-        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30),
+        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
       };
     }
     case 'admin:activate':
@@ -425,6 +425,12 @@ export default async function (input, ctx) {
       const card = await createGiftCard(Number(input.amount), { expiresDays: Number(input.days) || 90, note: String(input.note ?? ''), by: user.id });
       if (!card) throw new EndpointError('مبلغ کارت هدیه معتبر نیست (حداقل ۱۰۰٬۰۰۰ تومان).');
       return { ok: true, code: card.code, amountToman: card.amountToman, expiresAt: card.expiresAt, giftCards: (await listGiftCards()).slice(0, 30) };
+    }
+    case 'admin:discount-code': {
+      const entry=await createAdminDiscountCode({code:input.code,percent:input.percent,days:Number(input.days)||30,maxUses:Number(input.maxUses)||0,perUserLimit:input.perUserLimit==null?1:Number(input.perUserLimit),by:user.id});
+      if(!entry)throw new EndpointError('کد تخفیف ساخته نشد؛ کد باید انگلیسی/عدد و یکتا و درصد بین ۱ تا ۹۰ باشد.');
+      await auditLog('admin.discount-code',user.id,{code:entry.code,percent:entry.percent});
+      return {ok:true,discountCode:entry,discountCodes:await listAdminDiscountCodes()};
     }
     case 'admin:vip': {
       const uid = Number(input.userId);

@@ -695,6 +695,12 @@ function viewAdmin(){
   <div class="row"><input id="admUid" inputmode="numeric" placeholder="شناسه کاربر"><input id="admNote" placeholder="یادداشت / دلیل"></div>
   <div class="row"><button class="ghost" onclick="adminNote()">ثبت یادداشت</button><button class="danger" onclick="adminBlacklist(true)">لیست سیاه</button><button class="ghost" onclick="adminBlacklist(false)">خروج از لیست</button></div>
   ${(adminData.blacklist||[]).map(x=>`<div class="kv"><span>${x.userId}</span><b>${esc(x.reason||'')}</b></div>`).join('')}</div>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🏷️ کد تخفیف</h3>
+  <div class="row"><input id="discCode" placeholder="کد (مثل FIRST10)" style="direction:ltr;text-align:left"><input id="discPercent" inputmode="numeric" placeholder="درصد (مثل 10)"></div>
+  <div class="row"><input id="discDays" inputmode="numeric" placeholder="اعتبار روز (۳۰)"><input id="discMax" inputmode="numeric" placeholder="سقف استفاده (۱)"><button class="act" onclick="adminDiscount()">ساخت کد تخفیف</button></div>
+  <p class="muted" id="discOut"></p>
+  ${(adminData.discountCodes||[]).slice(0,10).map(x=>`<div class="kv"><span>🏷️ ${esc(x.code)} · ${x.percent}٪</span><b>استفاده ${x.uses||0}${x.maxUses?'/'+x.maxUses:''}</b></div>`).join('')}
+  </div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎁 کارت هدیه / 💎 VIP / 📥 خروجی</h3>
   <div class="row"><input id="giftAmt" inputmode="numeric" placeholder="مبلغ کارت هدیه (تومان)"><button class="act" onclick="adminGift()">ساخت کارت</button></div>
   <p class="muted" id="giftOut"></p>
@@ -779,6 +785,7 @@ async function redeemGift(){ await guard(async()=>{
   const code=$('#giftCode').value.trim(); if(!code) return toast('کد کارت هدیه رو وارد کن.');
   const r=await call('gift:redeem',{code}); S.profile=r.profile;
   toast(`🎁 ${fmt(r.amountToman)} تومان به کیف پولت اضافه شد`); render(); }); }
+async function adminDiscount(){const code=document.getElementById('discCode').value.trim(),percent=+document.getElementById('discPercent').value,days=+document.getElementById('discDays').value||30,maxUses=+document.getElementById('discMax').value||1;const r=await call('admin:discount-code',{code,percent,days,maxUses,perUserLimit:1});adminData.discountCodes=r.discountCodes;render();toast('کد تخفیف '+r.discountCode.code+' با '+r.discountCode.percent+'٪ ساخته شد')}
 async function adminGift(){ await guard(async()=>{
   const amount=Number($('#giftAmt').value.replace(/[^0-9]/g,''));
   const r=await call('admin:giftcard',{amount});

@@ -1,7 +1,7 @@
 import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
-import { shopProduct, isProductAvailable, finalPriceUsd, roundToman, validateDiscountForUser } from './shop.js';
+import { shopProduct, isProductAvailable, finalPriceUsd, discountedToman, validateDiscountForUser } from './shop.js';
 import { loyaltyFor } from './extras.js';
 import { grantOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent } from './features.js';
 import { journal, enqueueNotification, withLock } from './reliability.js';
@@ -32,7 +32,7 @@ export async function effectiveDiscountInfo(userId, productId, { excludePromo = 
   // Re-validate an applied code at checkout: a personal referral code
   // that was used/reserved/expired since applying must not discount again.
   let promo = excludePromo ? { percent: 0, code: null } : promoRaw;
-  if (promo.code && promo.code.startsWith('REF-')) {
+  if (promo.code) {
     const check = await validateDiscountForUser(promo.code, userId).catch(() => ({ ok: false }));
     if (!check.ok) promo = { percent: 0, code: null };
     else promo = { percent: check.percent, code: promo.code };
@@ -114,7 +114,7 @@ async function checkoutWalletInner(user, productIds, rate) {
     if (code && usedCodes.has(code)) ({ percent: discount, code } = await effectiveDiscountInfo(user.id, p.id, { excludePromo: true }));
     if (code) usedCodes.add(code);
     const usd = priceWithDiscount(p, discount);
-    lines.push({ product: p, usd, toman: roundToman(usd * rate), discount, code });
+    lines.push({ product: p, usd, toman: discountedToman(finalPriceUsd(p), rate, discount), discount, code });
   }
   const discount = Math.max(...lines.map((l) => l.discount));
   const totalToman = lines.reduce((s, l) => s + l.toman, 0);
@@ -181,7 +181,7 @@ async function checkoutSupportInner(user, productIds, rate) {
   for (const prod of products){let {percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id);
    if(code&&usedCodes.has(code))({percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id,{excludePromo:true}));
    if(code)usedCodes.add(code); discount=Math.max(discount,lineDiscount);
-   lines.push({product:prod,discount:lineDiscount,code,toman:roundToman(priceWithDiscount(prod,lineDiscount)*rate)});}
+   lines.push({product:prod,discount:lineDiscount,code,toman:discountedToman(finalPriceUsd(prod),rate,lineDiscount)});}
   const totalToman=lines.reduce((s,l)=>s+l.toman,0);
   const signature=productIds.join(',');
   const recent=(await listOrders(user.id)).filter(o=>o.checkoutSignature===signature&&o.status==='pending_payment'&&Date.now()-o.createdAt<60000);
