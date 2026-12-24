@@ -80,8 +80,8 @@ export const groupProducts = (groupId) => {
 
 // 10% service margin on top of the official list price (Martin, 2026-12-24).
 export const SERVICE_MARGIN = 0.10;
-// Telegram Stars: fixed rounded price, 5,000 Toman each (Martin, 2026-12-24).
-export const STARS_TOMAN_EACH = 5000;
+// Telegram Stars: fixed rounded price, 5,400 Toman each (Martin, 2026-12-24).
+export const STARS_TOMAN_EACH = 5400;
 export const isStarsProduct = (product) => product?.subcategory === 'tg-stars' && Number(product?.starsAmount) > 0;
 export const isTelegramProduct = (product) => product?.category === 'telegram';
 // Telegram products are priced in TON: Premium/Stars have a USD list price
@@ -412,7 +412,7 @@ const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => {
   const months = durationMonthsOf(nameEn);
   const starsN = subcategory === 'tg-stars' ? Number((/(\d+) Stars/.exec(nameEn) ?? [])[1]) || null : null;
   const desc = subcategory === 'tg-stars'
-    ? [`${starsN} استارز تلگرام، دونه‌ای ۵٬۰۰۰ تومان. برای خرید داخل تلگرام و حمایت از کانال‌ها.`, `${starsN} Telegram Stars at a fixed 5,000 Toman each.`]
+    ? [`${starsN} استارز تلگرام، دونه‌ای ۵٬۴۰۰ تومان. برای خرید داخل تلگرام و حمایت از کانال‌ها.`, `${starsN} Telegram Stars at a fixed 5,400 Toman each.`]
     : subcategory === 'tg-premium'
       ? [`تلگرام پریمیوم ${durationFa(months)}، به‌صورت هدیه روی اکانت شما.`, `Telegram Premium for ${durationEn(months)}, gifted to your account.`]
       : subcategory === 'tg-ton'

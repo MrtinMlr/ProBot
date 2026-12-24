@@ -1362,15 +1362,15 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.doesNotMatch(view.text, /کارمزد/, 'no fee lecture on product page');
 });
 
-await test('Stars fixed 5,000 Toman each and clean product descriptions', async () => {
+await test('Stars fixed 5,400 Toman each and clean product descriptions', async () => {
   const rates = { usdToman: 289500, tonUsd: 0.73, tonToman: 211335 };
-  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates), 250000);
-  assert.equal(priceTomanFor(shopProduct('tg-stars-100'), rates), 500000);
-  assert.equal(priceTomanFor(starsCustomProduct(73), rates), 365000);
-  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates, 10), 225000, 'discount still applies');
+  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates), 270000);
+  assert.equal(priceTomanFor(shopProduct('tg-stars-100'), rates), 540000);
+  assert.equal(priceTomanFor(starsCustomProduct(73), rates), 394200);
+  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates, 10), 243000, 'discount still applies');
   assert.equal(finalPriceTon(shopProduct('tg-stars-50'), 0.73), null, 'Stars not TON-priced');
   const o = await createOrder({ id: 1804 }, shopProduct('tg-stars-50'), rates, { paymentMethod: 'card' });
-  assert.equal(o.priceToman, 250000); assert.equal(o.priceTon, null);
+  assert.equal(o.priceToman, 270000); assert.equal(o.priceTon, null);
   for (const prod of SHOP_PRODUCTS) {
     assert.ok(prod.descriptionFa.length < 190, prod.id + ' short description');
     assert.doesNotMatch(prod.descriptionFa, /کارمزد|قیمت نهایی شامل/, prod.id);
@@ -1380,7 +1380,7 @@ await test('Stars fixed 5,000 Toman each and clean product descriptions', async 
   assert.match(view.text, /🛡️ اگه فعال نشد/); assert.match(view.text, /⏱️ فعال‌سازی تا ۲۴ ساعت/);
   assert.ok((view.text.match(/⭐/g) ?? []).length <= 1, 'few stars on product page');
   const sv = await shopProductView(shopProduct('tg-stars-50'), 'fa', 'ProBotTest', false);
-  assert.match(sv.text, /250,000 تومان/);
+  assert.match(sv.text, /270,000 تومان/);
 });
 
 await test('security: group chat renders nothing, group callback blocked', async () => {
