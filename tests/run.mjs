@@ -1121,6 +1121,27 @@ await test('admin discount code: 10% really reaches invoice, order and gateway a
   await updateOrder(1401,order.id,{status:'paid',paidAt:Date.now()});
   assert.equal((await validateDiscountForUser('FIRST10',1402)).reason,'exhausted');
 });
+await test('discount code prompt beats stale search flag and default search', async () => {
+  const uid = 1501;
+  const msg = (text) => messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid, first_name: 'M' }, text });
+  const texts = () => __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).map((c) => c.payload.text ?? '');
+  await createAdminDiscountCode({code:'Golden', percent:10, days:30, maxUses:5, perUserLimit:1, by:1});
+  // Screenshot bug: promo prompt armed, code sent, treated as search.
+  // Even with a stale search flag also armed, promo must win.
+  __test.store.set(`promo-wait:${uid}`, 'google-ai-plus');
+  __test.store.set(`search-wait:${uid}`, 1);
+  await msg('Golden');
+  assert.ok(texts().some(t => /کد تخفیف ۱۰٪ اعمال شد|کد تخفیف 10٪ اعمال شد/.test(t)), 'code applied, not searched');
+  assert.ok(!texts().some(t => /نتایج جستجو|محصولی پیدا نشد/.test(t)), 'never treated as search');
+  assert.equal(await effectiveDiscount(uid, 'google-ai-plus'), 10);
+  assert.equal(__test.store.get(`promo-wait:${uid}`) ?? null, null, 'promo prompt consumed');
+  assert.equal(__test.store.get(`search-wait:${uid}`) ?? null, null, 'stale search flag cleared');
+  // Invalid code in promo prompt also stays a code attempt, not a search.
+  __test.store.set(`promo-wait:${uid}`, 'google-ai-plus');
+  await msg('NOPECODE');
+  assert.ok(texts().at(-2)?.includes('معتبر نیست') || texts().some(t => t.includes('معتبر نیست')), 'invalid code error shown');
+  assert.ok(!texts().slice(-2).some(t => /نتایج جستجو|محصولی پیدا نشد/.test(t)), 'invalid code not searched');
+});
 console.log(`TESTS PASS (${passed})`);
 
 

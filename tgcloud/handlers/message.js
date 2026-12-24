@@ -412,6 +412,42 @@ export default async function (payload) {
   }
   if (commands[command]) return send(await views[commands[command]]());
 
+  // An active discount-code prompt owns the next plain text, ahead of
+  // every other prompt and the default product search: a code like
+  // "Golden" must never be treated as a search query, even if a stale
+  // search flag is also armed.
+  if (!command.startsWith('/') && !action) {
+    const promoProductId = await getPromoWaiting(user.id);
+    if (promoProductId && shopProduct(promoProductId)) {
+      await clearAllWaiting(user.id);
+      const product = shopProduct(promoProductId);
+      const check = await validateDiscountForUser(text, user.id, { priceUsd: finalPriceUsd(product) });
+      const limits = check.ok ? await checkDiscountLimits(text, user.id) : check;
+      if (!check.ok || !limits.ok) {
+        const reason = !check.ok ? check.reason : limits.reason;
+        const msg = { expired: lang==='fa'?'❌ این کد تخفیف منقضی شده.':'❌ This code has expired.',
+          exhausted: lang==='fa'?'❌ ظرفیت استفاده از این کد تموم شده.':'❌ This code is fully used.',
+          perUser: lang==='fa'?'❌ قبلاً از این کد استفاده کردی.':'❌ You already used this code.',
+          min: lang==='fa'?`❌ این کد برای خریدهای بالای $${check.minUsd} است.`:`❌ This code needs a purchase over $${check.minUsd}.`,
+          not_yours: lang==='fa'?'❌ این کد تخفیف شخصی و مال کاربر دیگه‌ایه.':'❌ This is a personal code belonging to another user.',
+          reserved: lang==='fa'?'❌ این کد برای یه سفارش در انتظار رزرو شده.':'❌ This code is reserved by a pending order.',
+        }[reason] ?? (lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.');
+        await send({ text: msg });
+        return send(await invoiceView(product, lang, 0, await getBalance(user.id)));
+      }
+      const pct = check.percent;
+      // Quota is NOT consumed here; only when the order is actually paid.
+      await setPromoApplied(user.id, promoProductId, pct, text);
+      await send({ text: lang==='fa' ? `✅ کد تخفیف ${pct}٪ اعمال شد.` : `✅ ${pct}% discount applied.` });
+      return send(await invoiceView(shopProduct(promoProductId), lang, pct, await getBalance(user.id)));
+    }
+    if (promoProductId) {
+      // Prompt was armed but its product no longer resolves: consume the
+      // text as a discount-code attempt, never as a product search.
+      await clearAllWaiting(user.id);
+      return send({ text: lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.', reply_markup: mainMenu(lang) });
+    }
+  }
   // An active custom-Stars prompt owns numeric input, even if a stale
   // search flag is also present: "500" there means 500 Stars, not a search
   // for products containing 500. Non-numeric text only falls back to
@@ -480,32 +516,6 @@ export default async function (payload) {
     if (!(target > 0)) return send({ text: lang==='fa' ? '❌ قیمت هدف معتبر نیست.' : '❌ Invalid target price.' });
     await addWatch(user.id, asset, target);
     return send(watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang));
-  }
-  if (!command.startsWith('/') && !action) {
-    const promoProductId = await getPromoWaiting(user.id);
-    if (promoProductId && shopProduct(promoProductId)) {
-      await clearAllWaiting(user.id);
-      const product = shopProduct(promoProductId);
-      const check = await validateDiscountForUser(text, user.id, { priceUsd: finalPriceUsd(product) });
-      const limits = check.ok ? await checkDiscountLimits(text, user.id) : check;
-      if (!check.ok || !limits.ok) {
-        const reason = !check.ok ? check.reason : limits.reason;
-        const msg = { expired: lang==='fa'?'❌ این کد تخفیف منقضی شده.':'❌ This code has expired.',
-          exhausted: lang==='fa'?'❌ ظرفیت استفاده از این کد تموم شده.':'❌ This code is fully used.',
-          perUser: lang==='fa'?'❌ قبلاً از این کد استفاده کردی.':'❌ You already used this code.',
-          min: lang==='fa'?`❌ این کد برای خریدهای بالای $${check.minUsd} است.`:`❌ This code needs a purchase over $${check.minUsd}.`,
-          not_yours: lang==='fa'?'❌ این کد تخفیف شخصی و مال کاربر دیگه‌ایه.':'❌ This is a personal code belonging to another user.',
-          reserved: lang==='fa'?'❌ این کد برای یه سفارش در انتظار رزرو شده.':'❌ This code is reserved by a pending order.',
-        }[reason] ?? (lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.');
-        await send({ text: msg });
-        return send(await invoiceView(product, lang, 0, await getBalance(user.id)));
-      }
-      const pct = check.percent;
-      // Quota is NOT consumed here; only when the order is actually paid.
-      await setPromoApplied(user.id, promoProductId, pct, text);
-      await send({ text: lang==='fa' ? `✅ کد تخفیف ${pct}٪ اعمال شد.` : `✅ ${pct}% discount applied.` });
-      return send(await invoiceView(shopProduct(promoProductId), lang, pct, await getBalance(user.id)));
-    }
   }
   if (command === '/start' || command === '/menu') {
     if (command === '/start') {
