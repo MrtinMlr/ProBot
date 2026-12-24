@@ -30,6 +30,7 @@ import { recordInterest, registerKnownUser } from '../tgcloud/lib/extras.js';
 import { runAbandonedNudges, runPromoBroadcast, setMarketingOptOut, isMarketingOptedOut } from '../tgcloud/lib/marketing.js';
 import { infoView } from '../tgcloud/lib/menu.js';
 import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep, listNotificationQueue } from '../tgcloud/lib/reliability.js';
+import { saveConfigServer, saveConfigPlan, listConfigPlans, createConfigOrder, confirmConfigPayment, fulfillConfigOrder, listConfigServices, getConfigSecret, revokeConfigService } from '../tgcloud/lib/config_store.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -1302,6 +1303,28 @@ await test('audit: AI right in catalog, marketing opt-out + pending campaign, gi
   assert.equal(rec.cancelled, 1, 'unpaid pending card cancels');
   assert.equal((await kv.get('gift:stuckpaid')).status, 'active');
 });
+await test('config: capacity, structured duration, secret isolation and idempotent fulfillment', async () => {
+  const server = await saveConfigServer({ name: 'Frankfurt 1', country: 'Germany', countryCode: 'DE', city: 'Frankfurt', flag: '🇩🇪' });
+  const plan = await saveConfigPlan({ name: 'VPN Test', price: 120000, durationValue: 3, durationUnit: 'month', volume: '100 GB', serverId: server.id, protocol: 'vless', capacity: 1 }, 1);
+  assert.equal(plan.durationDays, 90);
+  const user = { id: 1801, username: 'config-user' };
+  const order = await createConfigOrder(user, plan.id, 'telegram-callback-1');
+  assert.ok(order);
+  assert.equal((await createConfigOrder(user, plan.id, 'telegram-callback-1')).id, order.id, 'same idempotency key returns same order');
+  assert.equal((await listConfigPlans()).some((p) => p.id === plan.id), false, 'reserved capacity removes plan from public availability');
+  assert.equal(await createConfigOrder({ id: 1802 }, plan.id, 'other-user'), null, 'capacity cannot be oversold');
+  const paid = await confirmConfigPayment(order.id, 1);
+  assert.equal(paid.status, 'paid');
+  const delivered = await fulfillConfigOrder(order.id, 'vless://example/config', 1);
+  assert.equal(delivered.order.status, 'active');
+  assert.equal(delivered.service.configSecret, undefined, 'fulfillment response never exposes secret');
+  const services = await listConfigServices(user.id);
+  assert.equal(services[0].configSecret, undefined, 'service list never exposes secret');
+  assert.equal(await getConfigSecret(services[0].id, 1802), null, 'another user cannot retrieve secret');
+  assert.equal(await getConfigSecret(services[0].id, user.id), 'vless://example/config');
+  const duplicate = await fulfillConfigOrder(order.id, 'vless://example/other', 1);
+  assert.equal(duplicate.error, 'ALREADY_FULFILLED');
+  assert.equal((await revokeConfigService(services[0].id, 1)).status, 'revoked');
+  assert.equal(await getConfigSecret(services[0].id, user.id), null, 'revoked service cannot reveal secret');
+});
 console.log(`TESTS PASS (${passed})`);
-
-

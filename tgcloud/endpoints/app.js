@@ -9,7 +9,7 @@ import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, co
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { starsForUsd } from '../lib/menu.js';
-import { listConfigPlans, listConfigServers, createConfigOrder, listConfigOrders, getConfigOrder, confirmConfigPayment, rejectConfigOrder, fulfillConfigOrder, listConfigServices, getConfigSecret, saveConfigPlan, disableConfigPlan, saveConfigServer } from '../lib/config_store.js';
+import { listConfigPlans, listConfigServers, createConfigOrder, listConfigOrders, getConfigOrder, confirmConfigPayment, rejectConfigOrder, fulfillConfigOrder, listConfigServices, getConfigSecret, saveConfigPlan, disableConfigPlan, saveConfigServer, revokeConfigService, restoreConfigService } from '../lib/config_store.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
 import { listJournal, listNotificationQueue, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
 import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listUserGiftCards, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
@@ -382,11 +382,13 @@ export default async function (input, ctx) {
     case 'admin:vpn:plans': return { ok: true, plans: await listConfigPlans({ includeInactive: true }), servers: await listConfigServers({ includeInactive: true }) };
     case 'admin:vpn:plan:save': { const plan = await saveConfigPlan(input.plan ?? input, user.id); if (!plan) throw new EndpointError('اطلاعات پلن معتبر نیست.'); return { ok: true, plan }; }
     case 'admin:vpn:plan:disable': { const plan = await disableConfigPlan(String(input.planId ?? '')); if (!plan) throw new EndpointError('پلن پیدا نشد.'); return { ok: true, plan }; }
-    case 'admin:vpn:server:save': { const server = await saveConfigServer(input.server ?? input); return { ok: true, server }; }
+    case 'admin:vpn:server:save': { const server = await saveConfigServer(input.server ?? input); if (!server) throw new EndpointError('اطلاعات سرور معتبر نیست.'); return { ok: true, server }; }
+    case 'admin:vpn:service:revoke': { const service = await revokeConfigService(String(input.serviceId ?? ''), user.id); if (!service) throw new EndpointError('سرویس پیدا نشد یا قبلاً غیرفعال شده است.'); return { ok: true, service }; }
+    case 'admin:vpn:service:restore': { const service = await restoreConfigService(String(input.serviceId ?? '')); if (!service) throw new EndpointError('بازیابی سرویس ممکن نیست.'); return { ok: true, service }; }
     case 'admin:vpn:orders': return { ok: true, orders: (await listConfigOrders()).map(o => ({ ...o, configSecret: undefined })) };
-    case 'admin:vpn:payment:confirm': { const order = await confirmConfigPayment(String(input.orderId ?? '')); if (!order) throw new EndpointError('سفارش در وضعیت قابل تأیید نیست.'); return { ok: true, order: { ...order, configSecret: undefined } }; }
-    case 'admin:vpn:order:reject': { const order = await rejectConfigOrder(String(input.orderId ?? '')); if (!order) throw new EndpointError('رد سفارش ممکن نیست.'); return { ok: true, order: { ...order, configSecret: undefined } }; }
-    case 'admin:vpn:order:fulfill': { const result = await fulfillConfigOrder(String(input.orderId ?? ''), input.config); if (result.error) throw new EndpointError(result.error === 'INVALID_CONFIG' ? 'لینک کانفیگ معتبر نیست.' : 'وضعیت سفارش برای تحویل مناسب نیست.'); return { ok: true, order: result.order, service: { ...result.service, configSecret: undefined } }; }
+    case 'admin:vpn:payment:confirm': { const order = await confirmConfigPayment(String(input.orderId ?? ''), user.id); if (!order) throw new EndpointError('سفارش در وضعیت قابل تأیید نیست.'); return { ok: true, order }; }
+    case 'admin:vpn:order:reject': { const order = await rejectConfigOrder(String(input.orderId ?? ''), user.id); if (!order) throw new EndpointError('رد سفارش ممکن نیست.'); return { ok: true, order }; }
+    case 'admin:vpn:order:fulfill': { const result = await fulfillConfigOrder(String(input.orderId ?? ''), input.config, user.id); if (result.error) throw new EndpointError(result.error === 'INVALID_CONFIG' ? 'لینک کانفیگ معتبر نیست.' : 'وضعیت سفارش برای تحویل مناسب نیست.'); return { ok: true, order: result.order, service: result.service }; }
         // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
       const [users, orders, journalRows, queue] = await Promise.all([listKnownUsers(), listAllOrders(2000), listJournal(50), listNotificationQueue(50)]);
@@ -400,7 +402,7 @@ export default async function (input, ctx) {
           revenueToman: paid.reduce((s, o) => s + (o.priceToman || 0), 0),
           revenueUsd: Math.round(paid.reduce((s, o) => s + (o.priceUsd || 0), 0) * 100) / 100,
         },
-        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
+        orders: orders.slice(0, 100).map(orderPub), configOrders: (await listConfigOrders()).slice(0, 100), configPlans: await listConfigPlans({ includeInactive: true }), configServers: await listConfigServers({ includeInactive: true }), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
       };
     }
     case 'admin:activate':

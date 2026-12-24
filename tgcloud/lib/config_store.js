@@ -5,57 +5,151 @@ const KEYS = { plans: 'vpn:plans:v1', servers: 'vpn:servers:v1', orders: 'vpn:or
 const userOrders = (id) => `vpn:user:${id}:orders:v1`;
 const userServices = (id) => `vpn:user:${id}:services:v1`;
 const now = () => Date.now();
-const id = (prefix) => `${prefix}_${now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-const read = async (key, fallback = []) => { const v = await kv.get(key); return Array.isArray(v) ? v : fallback; };
+const makeId = (prefix) => `${prefix}_${now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+const read = async (key, fallback = []) => { const value = await kv.get(key); return Array.isArray(value) ? value : fallback; };
 const write = (key, value) => kv.set(key, value);
-const publicPlan = (p) => ({ ...p, capacity: p.capacity == null ? null : p.capacity });
-const secretPattern = /^(vless|vmess|trojan|ss):\/\/.+|^https?:\/\/.+/i;
+const secretPattern = /^(vless|vmess|trojan|ss):\/\/.+|^https:\/\/.+/i;
+const DAY = 86400000;
+
+function durationParts(input = {}) {
+  const value = Number(input.durationValue ?? input.durationDays ?? 30);
+  const unit = String(input.durationUnit ?? '').toLowerCase();
+  if (!Number.isFinite(value) || value <= 0) return null;
+  if (unit === 'year' || unit === 'years' || unit === 'سال') return { durationValue: value, durationUnit: 'year', durationDays: Math.round(value * 365) };
+  if (unit === 'month' || unit === 'months' || unit === 'ماه') return { durationValue: value, durationUnit: 'month', durationDays: Math.round(value * 30) };
+  return { durationValue: value, durationUnit: 'day', durationDays: Math.round(value) };
+}
+function legacyDuration(input = {}) {
+  if (input.durationValue != null || input.durationDays != null) return durationParts(input);
+  const text = String(input.duration ?? '').trim();
+  const match = /([0-9]+(?:\.[0-9]+)?)\s*(روز|day|days|ماه|month|months|سال|year|years)?/i.exec(text);
+  if (!match) return durationParts({ durationDays: 30 });
+  const unit = /ماه|month/i.test(match[2] ?? '') ? 'month' : /سال|year/i.test(match[2] ?? '') ? 'year' : 'day';
+  return durationParts({ durationValue: Number(match[1]), durationUnit: unit });
+}
+function publicPlan(plan) {
+  if (!plan) return null;
+  const { configSecret, reservedCapacity, ...safe } = plan;
+  const available = safe.capacity == null ? null : Math.max(0, safe.capacity - (safe.soldCount ?? 0) - (reservedCapacity ?? 0));
+  return { ...safe, availableCapacity: available };
+}
+function publicService(service) {
+  if (!service) return null;
+  const { configSecret, ...safe } = service;
+  return safe;
+}
+function publicOrder(order) {
+  if (!order) return null;
+  const { configSecret, ...safe } = order;
+  return safe;
+}
+function appendHistory(order, previousStatus, newStatus, actorId = null, reason = null, metadata = null) {
+  return [...(order.history ?? []), { at: now(), previousStatus, newStatus, actorId, ...(reason ? { reason } : {}), ...(metadata ? { metadata } : {}) }].slice(-50);
+}
 
 export async function listConfigPlans({ includeInactive = false } = {}) {
-  const plans = await read(KEYS.plans);
-  return plans.filter(p => includeInactive || (p.status === 'active' && (p.capacity == null || p.capacity > 0)))
-    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)).map(publicPlan);
+  const plans = await read(KEYS.plans); const servers = await read(KEYS.servers);
+  const serverById = new Map(servers.map((server) => [server.id, server]));
+  return plans.filter((p) => includeInactive || (p.status === 'active' && (p.capacity == null || (p.capacity - (p.soldCount ?? 0) - (p.reservedCapacity ?? 0)) > 0)))
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)).map((plan) => {
+      const server = serverById.get(plan.serverId);
+      return publicPlan({ ...plan, server: server ? { id: server.id, name: server.name, country: server.country, countryCode: server.countryCode, city: server.city, flag: server.flag } : null });
+    });
 }
 export async function saveConfigPlan(input = {}, by = null) {
   const name = String(input.name ?? '').trim().slice(0, 120);
   const price = Number(input.price);
   if (!name || !Number.isFinite(price) || price < 0) return null;
+  const duration = legacyDuration(input);
+  if (!duration) return null;
+  const serverId = String(input.serverId ?? '').trim().slice(0, 80);
+  if (serverId && !(await read(KEYS.servers)).some((s) => s.id === serverId)) return null;
   const plans = await read(KEYS.plans);
-  const existing = input.id ? plans.find(p => p.id === input.id) : null;
-  const record = { id: existing?.id ?? id('PLN'), name, description: String(input.description ?? '').slice(0, 1000), price,
-    duration: String(input.duration ?? '30 روز').slice(0, 80), volume: String(input.volume ?? '').slice(0, 80), serverId: String(input.serverId ?? '').slice(0, 80),
-    protocol: String(input.protocol ?? '').slice(0, 40), status: input.status === 'inactive' ? 'inactive' : 'active', capacity: input.capacity == null || input.capacity === '' ? null : Math.max(0, Math.floor(Number(input.capacity))),
-    sortOrder: Number.isFinite(Number(input.sortOrder)) ? Number(input.sortOrder) : 0, createdAt: existing?.createdAt ?? now(), updatedAt: now(), createdBy: existing?.createdBy ?? by };
-  const next = existing ? plans.map(p => p.id === record.id ? record : p) : [record, ...plans];
+  const existing = input.id ? plans.find((p) => p.id === input.id) : null;
+  const rawCapacity = input.capacity == null || input.capacity === '' ? null : Number(input.capacity);
+  if (rawCapacity != null && (!Number.isFinite(rawCapacity) || rawCapacity < 0)) return null;
+  const record = { id: existing?.id ?? makeId('PLN'), name, description: String(input.description ?? '').slice(0, 1000), price,
+    duration: `${duration.durationValue} ${duration.durationUnit}`, ...duration, volume: String(input.volume ?? '').slice(0, 80), serverId,
+    protocol: String(input.protocol ?? '').slice(0, 40), status: input.status === 'inactive' ? 'inactive' : 'active', capacity: rawCapacity == null ? null : Math.floor(rawCapacity),
+    reservedCapacity: existing?.reservedCapacity ?? 0, soldCount: existing?.soldCount ?? 0, sortOrder: Number.isFinite(Number(input.sortOrder)) ? Number(input.sortOrder) : 0,
+    createdAt: existing?.createdAt ?? now(), updatedAt: now(), createdBy: existing?.createdBy ?? by };
+  const next = existing ? plans.map((p) => p.id === record.id ? record : p) : [record, ...plans];
   await write(KEYS.plans, next.slice(0, 500));
-  return publicPlan(record);
+  const server = serverId ? (await read(KEYS.servers)).find((item) => item.id === serverId) : null;
+  return publicPlan({ ...record, server: server ? { id: server.id, name: server.name, country: server.country, countryCode: server.countryCode, city: server.city, flag: server.flag } : null });
 }
-export async function disableConfigPlan(planId) { const plans = await read(KEYS.plans); const p = plans.find(x => x.id === planId); if (!p) return null; p.status = 'inactive'; p.updatedAt = now(); await write(KEYS.plans, plans); return publicPlan(p); }
-export async function saveConfigServer(input = {}) { const servers = await read(KEYS.servers); const existing = input.id && servers.find(s => s.id === input.id); const s = { id: existing?.id ?? id('SRV'), name: String(input.name ?? '').slice(0,100), country: String(input.country ?? '').slice(0,80), city: String(input.city ?? '').slice(0,80), flag: String(input.flag ?? '').slice(0,8), protocols: Array.isArray(input.protocols) ? input.protocols.slice(0,10) : [], description: String(input.description ?? '').slice(0,500), status: input.status === 'inactive' ? 'inactive' : 'active', capacity: input.capacity == null || input.capacity === '' ? null : Math.max(0, Math.floor(Number(input.capacity))), notes: String(input.notes ?? '').slice(0,500), createdAt: existing?.createdAt ?? now(), updatedAt: now() }; await write(KEYS.servers, existing ? servers.map(x => x.id === s.id ? s : x) : [s, ...servers]); return s; }
-export async function listConfigServers({ includeInactive = false } = {}) { const xs = await read(KEYS.servers); return xs.filter(x => includeInactive || x.status === 'active'); }
+export async function disableConfigPlan(planId) {
+  const plans = await read(KEYS.plans); const plan = plans.find((x) => x.id === planId); if (!plan) return null;
+  plan.status = 'inactive'; plan.updatedAt = now(); await write(KEYS.plans, plans); return publicPlan(plan);
+}
+export async function saveConfigServer(input = {}) {
+  const servers = await read(KEYS.servers); const existing = input.id && servers.find((s) => s.id === input.id);
+  const capacity = input.capacity == null || input.capacity === '' ? null : Number(input.capacity);
+  if (capacity != null && (!Number.isFinite(capacity) || capacity < 0)) return null;
+  const server = { id: existing?.id ?? makeId('SRV'), name: String(input.name ?? '').trim().slice(0, 100), country: String(input.country ?? '').slice(0, 80), countryCode: String(input.countryCode ?? '').slice(0, 8), city: String(input.city ?? '').slice(0, 80), flag: String(input.flag ?? '').slice(0, 8), protocols: Array.isArray(input.protocols) ? input.protocols.slice(0, 10) : [], description: String(input.description ?? '').slice(0, 500), status: input.status === 'inactive' ? 'inactive' : 'active', capacity: capacity == null ? null : Math.floor(capacity), notes: String(input.notes ?? '').slice(0, 500), createdAt: existing?.createdAt ?? now(), updatedAt: now() };
+  if (!server.name) return null;
+  await write(KEYS.servers, existing ? servers.map((x) => x.id === server.id ? server : x) : [server, ...servers]); return server;
+}
+export async function listConfigServers({ includeInactive = false } = {}) { const servers = await read(KEYS.servers); return servers.filter((x) => includeInactive || x.status === 'active'); }
 
 export async function createConfigOrder(user, planId, idempotencyKey = null) {
-  return (await withLock(`vpn:user:${user.id}:orders`, async () => {
-    const plans = await listConfigPlans(); const plan = plans.find(p => p.id === planId); if (!plan) return null;
+  const locked = await withLock('vpn-config-state', async () => {
     const existingOrders = await read(userOrders(user.id));
-    if (idempotencyKey) { const duplicate = existingOrders.find(o => o.idempotencyKey === idempotencyKey); if (duplicate) return duplicate; }
-    const timestamp = now(); const order = { id: id('VPN'), userId: user.id, username: user.username ?? null, planId: plan.id, planSnapshot: { ...plan }, amount: plan.price, status: 'pending_payment', paymentStatus: 'pending', idempotencyKey: idempotencyKey ?? null, history: [{ at: timestamp, status: 'pending_payment' }], createdAt: timestamp, updatedAt: timestamp };
+    if (idempotencyKey) { const duplicate = existingOrders.find((o) => o.idempotencyKey === idempotencyKey); if (duplicate) return publicOrder(duplicate); }
+    const plans = await read(KEYS.plans); const plan = plans.find((p) => p.id === planId && p.status === 'active');
+    if (!plan || (plan.capacity != null && plan.capacity - (plan.soldCount ?? 0) - (plan.reservedCapacity ?? 0) <= 0)) return null;
+    if (plan.serverId && !(await read(KEYS.servers)).some((s) => s.id === plan.serverId && s.status === 'active')) return null;
+    const timestamp = now(); const snapshot = { ...plan };
+    if (plan.capacity != null) plan.reservedCapacity = (plan.reservedCapacity ?? 0) + 1;
+    const order = { id: makeId('VPN'), userId: user.id, username: user.username ?? null, planId: plan.id, planSnapshot: snapshot, amount: plan.price, status: 'pending_payment', paymentStatus: 'pending', fulfillmentStatus: 'not_started', idempotencyKey: idempotencyKey ?? null, history: [{ at: timestamp, previousStatus: null, newStatus: 'pending_payment', actorId: user.id }], createdAt: timestamp, updatedAt: timestamp };
+    await write(KEYS.plans, plans.map((p) => p.id === plan.id ? plan : p));
     await write(userOrders(user.id), [order, ...existingOrders].slice(0, 200));
-    const all = await read(KEYS.orders); await write(KEYS.orders, [order, ...all.filter(x => x.id !== order.id)].slice(0, 5000)); return order;
-  }, { retries: 20 })).value;
+    const all = await read(KEYS.orders); await write(KEYS.orders, [order, ...all.filter((x) => x.id !== order.id)].slice(0, 5000)); return publicOrder(order);
+  }, { retries: 3 });
+  return locked.ok ? locked.value : null;
 }
-export async function listConfigOrders({ userId = null } = {}) { return userId ? read(userOrders(userId)) : read(KEYS.orders); }
-export async function getConfigOrder(orderId, userId = null) { return (await listConfigOrders({ userId })).find(o => o.id === orderId) ?? null; }
-async function replaceOrder(order) { const us = await read(userOrders(order.userId)); await write(userOrders(order.userId), us.map(x => x.id === order.id ? order : x)); const all = await read(KEYS.orders); await write(KEYS.orders, all.map(x => x.id === order.id ? order : x)); return order; }
-export async function confirmConfigPayment(orderId) { const order = await getConfigOrder(orderId); if (!order || order.status !== 'pending_payment') return null; order.status = 'pending_fulfillment'; order.paymentStatus = 'confirmed'; order.updatedAt = now(); order.history = [...(order.history ?? []), { at: order.updatedAt, status: order.status }].slice(-50); return replaceOrder(order); }
-export async function rejectConfigOrder(orderId) { const order = await getConfigOrder(orderId); if (!order || ['active','rejected','cancelled'].includes(order.status)) return null; order.status = 'rejected'; order.paymentStatus = 'rejected'; order.updatedAt = now(); order.history = [...(order.history ?? []), { at: order.updatedAt, status: order.status }].slice(-50); return replaceOrder(order); }
-export async function fulfillConfigOrder(orderId, secret) {
+export async function listConfigOrders({ userId = null } = {}) { return (userId ? await read(userOrders(userId)) : await read(KEYS.orders)).map(publicOrder); }
+async function rawOrder(orderId) { return (await read(KEYS.orders)).find((o) => o.id === orderId) ?? null; }
+export async function getConfigOrder(orderId, userId = null) { const order = userId ? (await read(userOrders(userId))).find((o) => o.id === orderId) : await rawOrder(orderId); return publicOrder(order); }
+async function replaceOrder(order) { const us = await read(userOrders(order.userId)); await write(userOrders(order.userId), us.map((x) => x.id === order.id ? order : x)); const all = await read(KEYS.orders); await write(KEYS.orders, all.map((x) => x.id === order.id ? order : x)); return order; }
+async function adjustPlan(planId, fn) { const plans = await read(KEYS.plans); const plan = plans.find((p) => p.id === planId); if (!plan) return null; fn(plan); plan.updatedAt = now(); await write(KEYS.plans, plans); return plan; }
+
+export async function confirmConfigPayment(orderId, actorId = null) {
+  const locked = await withLock('vpn-config-state', async () => { const order = await rawOrder(orderId); if (!order || order.status !== 'pending_payment') return null; const previous = order.status; order.status = 'paid'; order.paymentStatus = 'confirmed'; order.updatedAt = now(); order.history = appendHistory(order, previous, 'paid', actorId, 'payment_confirmed'); await replaceOrder(order); return publicOrder(order); }, { retries: 3 });
+  return locked.ok ? locked.value : null;
+}
+export async function rejectConfigOrder(orderId, actorId = null) {
+  const locked = await withLock('vpn-config-state', async () => { const order = await rawOrder(orderId); if (!order || ['active', 'rejected', 'cancelled', 'refunded'].includes(order.status)) return null; const previous = order.status; order.status = 'rejected'; order.paymentStatus = order.paymentStatus === 'confirmed' ? 'confirmed' : 'rejected'; order.updatedAt = now(); order.history = appendHistory(order, previous, 'rejected', actorId, 'admin_rejected'); await adjustPlan(order.planId, (p) => { p.reservedCapacity = Math.max(0, (p.reservedCapacity ?? 0) - 1); }); await replaceOrder(order); return publicOrder(order); }, { retries: 3 });
+  return locked.ok ? locked.value : null;
+}
+export async function fulfillConfigOrder(orderId, secret, actorId = null) {
   const value = String(secret ?? '').trim(); if (!secretPattern.test(value)) return { error: 'INVALID_CONFIG' };
-  const order = await getConfigOrder(orderId); if (!order || order.status !== 'pending_fulfillment') return { error: 'INVALID_STATUS' };
-  const activatedAt = now(); const durationDays = Math.max(1, Number.parseInt(order.planSnapshot.duration, 10) || 30); const service = { id: id('SVC'), userId: order.userId, orderId: order.id, planId: order.planId, serverId: order.planSnapshot.serverId ?? null, configSecret: value, activatedAt, expiresAt: activatedAt + durationDays * 86400000, volume: order.planSnapshot.volume ?? '', status: 'active', planSnapshot: { ...order.planSnapshot }, createdAt: activatedAt };
-  order.status = 'active'; order.updatedAt = activatedAt; order.history = [...(order.history ?? []), { at: activatedAt, status: order.status }].slice(-50); await replaceOrder(order);
-  const services = await read(userServices(order.userId)); await write(userServices(order.userId), [service, ...services].slice(0, 200)); const all = await read(KEYS.services); await write(KEYS.services, [service, ...all].slice(0, 5000)); return { service, order };
+  const locked = await withLock('vpn-config-state', async () => {
+    const order = await rawOrder(orderId); if (!order) return { error: 'NOT_FOUND' };
+    const existing = (await read(KEYS.services)).find((s) => s.orderId === order.id);
+    if (existing) return { error: 'ALREADY_FULFILLED', service: publicService(existing), order: publicOrder(order) };
+    if (!['paid', 'pending_fulfillment'].includes(order.status) || order.paymentStatus !== 'confirmed') return { error: 'INVALID_STATUS' };
+    const activatedAt = now(); const days = Math.max(1, Number(order.planSnapshot.durationDays) || 30);
+    const service = { id: makeId('SVC'), userId: order.userId, orderId: order.id, planId: order.planId, serverId: order.planSnapshot.serverId ?? null, configSecret: value, activatedAt, expiresAt: activatedAt + days * DAY, volume: order.planSnapshot.volume ?? '', status: 'active', planSnapshot: { ...order.planSnapshot }, createdAt: activatedAt, updatedAt: activatedAt };
+    const previous = order.status; order.status = 'active'; order.fulfillmentStatus = 'active'; order.updatedAt = activatedAt; order.history = appendHistory(order, previous, 'active', actorId, 'manual_fulfillment');
+    await adjustPlan(order.planId, (p) => { p.reservedCapacity = Math.max(0, (p.reservedCapacity ?? 0) - 1); p.soldCount = (p.soldCount ?? 0) + 1; });
+    await replaceOrder(order); const services = await read(userServices(order.userId)); await write(userServices(order.userId), [service, ...services].slice(0, 200)); const all = await read(KEYS.services); await write(KEYS.services, [service, ...all].slice(0, 5000)); return { service: publicService(service), order: publicOrder(order) };
+  }, { retries: 3 });
+  return locked.ok ? locked.value : { error: locked.code === 'LOCKED' ? 'BUSY' : 'STORE_ERROR' };
 }
-export async function listConfigServices(userId) { const services = await read(userServices(userId)); const timestamp = now(); return services.map(s => s.status === 'active' && s.expiresAt <= timestamp ? { ...s, status: 'expired' } : s); }
-export async function getConfigSecret(serviceId, userId) { const service = (await listConfigServices(userId)).find(s => s.id === serviceId); return service && service.userId === userId ? service.configSecret : null; }
+export async function listConfigServices(userId) {
+  const services = await read(userServices(userId)); const timestamp = now();
+  return services.map((service) => service.status === 'active' && service.expiresAt <= timestamp ? publicService({ ...service, status: 'expired' }) : publicService(service));
+}
+export async function getConfigSecret(serviceId, userId) {
+  const service = (await read(userServices(userId))).find((s) => s.id === serviceId);
+  if (!service || service.userId !== userId || service.status !== 'active' || !service.expiresAt || service.expiresAt <= now()) return null;
+  return service.configSecret;
+}
+export async function revokeConfigService(serviceId, actorId = null) {
+  const locked = await withLock('vpn-config-state', async () => { const services = await read(KEYS.services); const service = services.find((s) => s.id === serviceId); if (!service || service.status !== 'active') return null; service.status = 'revoked'; service.revokedAt = now(); service.revokedBy = actorId; service.updatedAt = now(); await write(KEYS.services, services.map((x) => x.id === service.id ? service : x)); const userList = await read(userServices(service.userId)); await write(userServices(service.userId), userList.map((x) => x.id === service.id ? service : x)); return publicService(service); }, { retries: 3 });
+  return locked.ok ? locked.value : null;
+}
+export async function restoreConfigService(serviceId) { const services = await read(KEYS.services); const service = services.find((s) => s.id === serviceId); if (!service || service.status !== 'revoked' || service.expiresAt <= now()) return null; service.status = 'active'; service.updatedAt = now(); await write(KEYS.services, services.map((x) => x.id === service.id ? service : x)); const userList = await read(userServices(service.userId)); await write(userServices(service.userId), userList.map((x) => x.id === service.id ? service : x)); return publicService(service); }
 export const configKeys = KEYS;
+export const configPublic = { plan: publicPlan, service: publicService, order: publicOrder };

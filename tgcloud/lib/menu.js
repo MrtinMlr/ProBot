@@ -438,7 +438,8 @@ export async function configPlansView(lang = 'fa') {
 export async function configPlanView(plan, lang = 'fa') {
   const fa = lang === 'fa';
   if (!plan) return { text: fa ? 'این پلن پیدا نشد یا دیگر قابل فروش نیست.' : 'This plan is unavailable.', reply_markup: { inline_keyboard: [navRow(lang, 'vpn:plans')] } };
-  const text = [`🛡 ${plan.name}`, '', `💵 قیمت: ${Number(plan.price).toLocaleString('en-US')} تومان`, `🌍 سرور: ${plan.serverId || '—'}`, `🔌 پروتکل: ${plan.protocol || '—'}`, `📦 حجم: ${plan.volume || '—'}`, `⏱ اعتبار: ${plan.duration || '—'}`, '', plan.description || ''].join('\n');
+  const location = plan.server ? `${plan.server.flag || '🌍'} ${plan.server.country || '—'}${plan.server.city ? ` · ${plan.server.city}` : ''}` : (plan.serverId || '—');
+  const text = [`🛡 ${plan.name}`, '', `💵 قیمت: ${Number(plan.price).toLocaleString('en-US')} تومان`, `🌍 سرور: ${location}`, `🔌 پروتکل: ${plan.protocol || '—'}`, `📦 حجم: ${plan.volume || '—'}`, `⏱ اعتبار: ${plan.duration || '—'}`, '', plan.description || ''].join('\n');
   return { text, reply_markup: { inline_keyboard: [[cb(fa ? '✅ ثبت سفارش' : '✅ Place order', `vpn:order:${plan.id}`, 'success')], navRow(lang, 'vpn:plans')] } };
 }
 export function configOrderCreatedView(order, lang = 'fa', support = '') {
@@ -451,7 +452,7 @@ export async function configServicesView(userId, lang = 'fa') {
   for (const service of services) rows.push([cb(`${service.status === 'active' ? '🟢' : service.status === 'expired' ? '⌛' : '🔴'} ${service.planSnapshot?.name || service.id}`, `vpn:get:${service.id}`, service.status === 'active' ? 'success' : 'primary')]);
   if (!rows.length) rows.push([cb(fa ? '🛡 خرید کانفیگ' : '🛡 Buy config', 'vpn:plans', 'success')]);
   rows.push(navRow(lang, 'shop'));
-  const pending = orders.filter((o) => ['pending_payment', 'pending_fulfillment'].includes(o.status));
+  const pending = orders.filter((o) => ['pending_payment', 'paid', 'pending_fulfillment'].includes(o.status));
   const pendingText = pending.length ? `\n\n⏳ سفارش‌های در انتظار:\n${pending.map((o) => `${o.id} · ${o.status === 'pending_payment' ? 'پرداخت' : 'تحویل'}`).join('\n')}` : '';
   return { text: fa ? `📡 سرویس‌های کانفیگ من\n\nبرای دریافت لینک روی سرویس بزن:${pendingText}` : `📡 My config services\n\nTap a service to receive its link:${pendingText}`, reply_markup: { inline_keyboard: rows } };
 }
