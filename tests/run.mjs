@@ -789,6 +789,23 @@ await test('input-state guard: any active prompt captures text, search only with
   assert.ok(!searched(), 'ticket text is not a search');
   assert.match(lastText(), /تیکتت ثبت شد/, 'ticket created from prompt text');
   assert.equal((await listUserTickets(uid)).length, 1);
+  // Confirmation carries back/home, not the full main menu; the admin
+  // notification is a separate message to the admin chat.
+  const confirm = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1);
+  assert.deepEqual(confirm.payload.reply_markup.inline_keyboard, [navRow('fa', 'support')], 'ticket confirmation has back/home buttons');
+  const adminNote = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === ADMIN_CHAT_ID && /تیکت جدید/.test(c.payload.text)).at(-1);
+  assert.ok(adminNote, 'admin notification sent separately');
+  assert.deepEqual(adminNote.payload.reply_markup.inline_keyboard, [navRow('fa', 'support')], 'admin ticket notification has back/home buttons');
+  // Screenshot bug (2026-12-25 08:50): admin opening a ticket got both
+  // messages in one chat. Only the first may arrive, with back/home.
+  const adminTap = (data) => callbackHandler({ id: 'cbA', data, from: { id: ADMIN_CHAT_ID, first_name: 'A' }, message: { chat: { id: ADMIN_CHAT_ID }, message_id: 1 } });
+  await adminTap('ticket:new');
+  const before = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === ADMIN_CHAT_ID).length;
+  await messageHandler({ chat: { id: ADMIN_CHAT_ID, type: 'private' }, from: { id: ADMIN_CHAT_ID, first_name: 'A' }, text: 'اوکی' });
+  const adminSends = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === ADMIN_CHAT_ID).slice(before);
+  assert.equal(adminSends.length, 1, 'admin ticket: no duplicate second message');
+  assert.match(adminSends[0].payload.text, /تیکت جدید/, 'admin ticket: first message kept');
+  assert.deepEqual(adminSends[0].payload.reply_markup.inline_keyboard, [navRow('fa', 'support')], 'admin ticket: back/home buttons on first message');
   // Lost legacy flag: input-state alone still captures the text.
   await tap('ticket:new');
   __test.store.delete(`ticket-wait:${uid}`);

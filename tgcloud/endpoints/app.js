@@ -8,7 +8,7 @@ import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWalle
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
-import { starsForUsd } from '../lib/menu.js';
+import { starsForUsd, navRow } from '../lib/menu.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
 import { isMarketingOptedOut } from '../lib/marketing.js';
 import { withLock } from '../lib/reliability.js';
@@ -361,7 +361,7 @@ export default async function (input, ctx) {
       if (!await featureOn('tickets')) throw new EndpointError('تیکت پشتیبانی موقتاً غیرفعاله.');
       const ticket = await createTicket(user, String(input.text ?? ''), input.orderId ? String(input.orderId) : null);
       if (!ticket) throw new EndpointError('متن تیکت خالیه یا ثبت نشد.');
-      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🎫 تیکت جدید ${ticket.id}\n👤 ${user.username ? '@'+user.username : user.id} (${user.id})\n${ticket.text}` }); } catch {}
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🎫 تیکت جدید ${ticket.id}\n👤 ${user.username ? '@'+user.username : user.id} (${user.id})\n${ticket.text}`, reply_markup: { inline_keyboard: [navRow('fa', 'support')] } }); } catch {}
       return { ok: true, ticket, tickets: await listUserTickets(user.id) };
     }
     case 'ticket:list':

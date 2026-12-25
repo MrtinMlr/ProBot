@@ -619,8 +619,15 @@ export default async function (payload) {
     if (!await featureOn('tickets')) return send(supportView(lang));
     const ticket = await createTicket(user, text, typeof waiting === 'string' ? waiting : null);
     if (!ticket) return send({ text: lang==='fa'?'❌ ثبت تیکت انجام نشد. دوباره تلاش کن.':'❌ Could not create the ticket. Try again.' });
-    try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🎫 تیکت جدید ${ticket.id}\n👤 ${user.username?'@'+user.username:user.id} (${user.id})${ticket.orderId?`\n🧾 سفارش: ${ticket.orderId}`:''}\n${ticket.text}` }); } catch {}
-    return send({ text: lang==='fa'?`✅ تیکتت ثبت شد: ${ticket.id}`:`✅ Ticket created: ${ticket.id}`, reply_markup: mainMenu(lang) });
+    // The first message is the admin notification; the second was the
+    // user confirmation. When the admin opens a ticket both land in the
+    // same chat, so keep only the first (with back/home buttons) and
+    // skip the duplicate confirmation. Other users still get their own
+    // confirmation with back/home instead of the full main menu.
+    let adminNotified = false;
+    try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🎫 تیکت جدید ${ticket.id}\n👤 ${user.username?'@'+user.username:user.id} (${user.id})${ticket.orderId?`\n🧾 سفارش: ${ticket.orderId}`:''}\n${ticket.text}`, reply_markup: { inline_keyboard: [navRow(lang, 'support')] } }); adminNotified = true; } catch {}
+    if (adminNotified && user.id === ADMIN_CHAT_ID) return;
+    return send({ text: lang==='fa'?`✅ تیکتت ثبت شد: ${ticket.id}`:`✅ Ticket created: ${ticket.id}`, reply_markup: { inline_keyboard: [navRow(lang, 'support')] } });
   }
   if (!command.startsWith('/') && !action && promptIs('topup') && await getTopupWaiting(user.id)) {
     const amount = parseAmount(text);
