@@ -1848,7 +1848,7 @@ await test('speed: slow CardGozar failure is not retried in same tap', async () 
 });
 
 await test('stars audit: every payment method tap, cart target, supersede, wallet reason', async () => {
-  const methods=['card','wallet','stars','usdt','ton','trx'];
+  const methods=['card','wallet','stars','usdt','ton'];
   const tap=async(id,data,username='buyer_'+id)=>{__test.apiCalls.length=0;
     await callbackHandler({id:'cb-audit',data,from:{id,username,first_name:'B'},message:{chat:{id,type:'private'},message_id:1}});
     return __test.apiCalls;};
@@ -2044,6 +2044,155 @@ await test('direct TON: amount lock, on-chain match, replay, bot + miniapp check
     { initData: { user: { id: 4404, username: 'buyer4404', first_name: 'B' } } });
   assert.equal(tu.ton, true); assert.equal(tu.tonAmount, '1');
   assert.equal(tu.tonComment, tu.topup.id);
+});
+
+
+
+await test('USDT on TON: micro lock, jetton match, replay, bot + miniapp, TRX removed', async () => {
+  const ton = await import('../tgcloud/lib/ton.js');
+  const { TON_PAYMENT_ADDRESS, USDT_JETTON_MASTER } = await import('../tgcloud/lib/config.js');
+  const { PAYMENT_METHODS, topupInvoiceView } = await import('../tgcloud/lib/menu.js');
+  assert.equal(USDT_JETTON_MASTER, 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs');
+  // TRX button gone from bot methods, invoice, top-up invoice and Mini App.
+  assert.ok(!PAYMENT_METHODS.some((m) => m.id === 'trx'), 'no trx in PAYMENT_METHODS');
+  assert.ok(PAYMENT_METHODS.some((m) => m.id === 'usdt' && /TON/.test(m.fa)), 'usdt labelled on TON');
+  const html = await (await import('node:fs/promises')).readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(!html.includes("'trx'") && !html.includes('ترون'), 'no trx in mini app');
+  assert.ok(html.includes('تتر روی TON (USDT)') && html.includes('openUsdtSheet') && html.includes('checkUsdtPayment'), 'mini app usdt sheet');
+  const tuInv = topupInvoiceView({ id: 'TU-X', amountToman: 500000, amountUsd: 1.67, stars: 100 }, 'fa', 0);
+  const tuBtns = tuInv.reply_markup.inline_keyboard.flat();
+  assert.ok(tuBtns.some((b) => b.callback_data === 'topup:pay:usdt:TU-X'), 'topup usdt button');
+  assert.ok(!tuBtns.some((b) => String(b.callback_data).includes('trx')), 'topup no trx button');
+
+  // Exact micro amounts: normal USD price, Stars fixed-Toman, top-ups.
+  const rates = { usdToman: 300000, tonUsd: 2, tonToman: 600000 };
+  assert.equal(ton.usdtMicroForUsd(5.99), '5990000');
+  assert.equal(ton.formatUsdtMicro('5990000'), '5.99');
+  assert.equal(ton.usdtMicroForOrder({ priceUsd: 12.34 }, rates), '12340000');
+  assert.equal(ton.usdtMicroForOrder(
+    { priceUsd: 0.65, priceToman: 250000, usdTomanRate: 300000, productSnapshot: { pricing: 'toman' } }, rates),
+    '833334', 'stars order converts fixed Toman, not list USD');
+  assert.equal(ton.usdtMicroForTopup({ amountToman: 500000, amountUsd: 1.67 }, rates), '1670000');
+  assert.equal(ton.usdtMicroForTopup({ amountToman: 500000, amountUsd: null }, rates), '1666667');
+  const url = ton.usdtPaymentUrl({ id: 'PB-U1', usdtAmountMicro: '833334', usdtComment: 'PB-U1' });
+  assert.ok(url.includes(`app.tonkeeper.com/transfer/${TON_PAYMENT_ADDRESS}`), 'same wallet address');
+  assert.ok(url.includes(`jetton=${USDT_JETTON_MASTER}`) && url.includes('amount=833334')
+    && url.includes('text=PB-U1'), 'tonkeeper jetton link');
+
+  for (const k of ['tgju', 'wallex']) __test.store.set(`rates:v3:${k}`, { at: Date.now(), data: { toman: { USD: 300000 }, changes: {} } });
+  __test.store.set('rates:v3:crypto', { at: Date.now(), data: { 'the-open-network': { usd: 2 } } });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rawBytes = Buffer.from(TON_PAYMENT_ADDRESS.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  const raw = `0:${rawBytes.subarray(2, 34).toString('hex')}`;
+  const jettonEvent = (comment, amount, extra = {}) => jsonResponse({ events: [{
+    event_id: extra.eventId ?? `ev-${comment}-${amount}`, lt: 42, timestamp: nowSec,
+    in_progress: extra.inProgress === true,
+    actions: [{ type: 'JettonTransfer', status: extra.failed ? 'failed' : 'ok',
+      JettonTransfer: { sender: { address: raw }, recipient: { address: extra.recipient ?? raw },
+        amount: String(amount), comment,
+        jetton: { address: extra.jetton ?? USDT_JETTON_MASTER } } }],
+  }] });
+  const order = { id: 'PB-U1', userId: 4501, status: 'pending_payment', priceToman: 250000,
+    usdtAmountMicro: '833334', usdtComment: 'PB-U1', createdAt: Date.now() - 60000 };
+  __test.store.set('orders:4501', [order]);
+  __test.fetchHandler = async () => jettonEvent('PB-OTHER', 833334);
+  assert.equal((await ton.verifyUsdtPayment(order)).paid, false, 'wrong comment rejected');
+  __test.fetchHandler = async () => jettonEvent('PB-U1', 833333);
+  assert.equal((await ton.verifyUsdtPayment(order)).paid, false, 'underpay rejected');
+  __test.fetchHandler = async () => jettonEvent('PB-U1', 833334, { jetton: TON_PAYMENT_ADDRESS });
+  assert.equal((await ton.verifyUsdtPayment(order)).paid, false, 'wrong jetton master rejected');
+  __test.fetchHandler = async () => jettonEvent('PB-U1', 833334, { failed: true });
+  assert.equal((await ton.verifyUsdtPayment(order)).paid, false, 'failed action rejected');
+  __test.fetchHandler = async () => jettonEvent('PB-U1', 833334, { inProgress: true });
+  assert.equal((await ton.verifyUsdtPayment(order)).paid, false, 'in-progress rejected');
+  __test.fetchHandler = async () => { throw new Error('down'); };
+  const netFail = await ton.verifyUsdtPayment(order);
+  assert.equal(netFail.ok, false, 'network failure distinguished from not paid');
+  // Exact match (recipient in raw form) confirms once; replay rejected.
+  __test.fetchHandler = async () => jettonEvent('PB-U1', 833334);
+  const v = await ton.verifyUsdtPayment(order);
+  assert.equal(v.paid, true, 'jetton match with raw recipient');
+  const c1 = await ton.confirmUsdtOrder(4501, order, v);
+  assert.equal(c1.newlyPaid, true); assert.equal(c1.order.status, 'paid');
+  assert.equal(c1.order.paymentMethod, 'usdt');
+  assert.equal((await ton.confirmUsdtOrder(4501, c1.order, v)).newlyPaid, false, 'idempotent');
+  const other = { ...order, id: 'PB-U2', usdtComment: 'PB-U1', status: 'pending_payment' };
+  __test.store.set('orders:4501', [c1.order, other]);
+  assert.equal((await ton.confirmUsdtOrder(4501, other, v)).ok, false, 'replay rejected');
+
+  // Bot flow: Stars 50 by USDT -> exact amount + comment + warning + buttons.
+  __test.store.set('wallet:4503', { balance: 0, topups: [], ledger: [], locked: false });
+  __test.fetchHandler = async () => { throw new Error('no network expected'); };
+  __test.apiCalls.length = 0;
+  await callbackHandler({ id: 'cb-usdt-pay', data: 'shop:tgconfirm:usdt:tg-stars-50:target_user',
+    from: { id: 4503, username: 'buyer4503', first_name: 'B' },
+    message: { chat: { id: 4503, type: 'private' }, message_id: 3 } });
+  let view = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
+  assert.match(view.payload.text, /0\.833334 USDT/);
+  assert.ok(view.payload.text.includes(TON_PAYMENT_ADDRESS), 'wallet address shown');
+  assert.match(view.payload.text, /TRC20/, 'network warning shown');
+  const stored = __test.store.get('orders:4503').find((o) => o.status === 'pending_payment');
+  assert.equal(stored.usdtAmountMicro, '833334');
+  assert.equal(stored.usdtComment, stored.id);
+  const btns = view.payload.reply_markup.inline_keyboard.flat();
+  assert.ok(btns.some((b) => b.url?.includes(`jetton=${USDT_JETTON_MASTER}`) && b.url.includes('amount=833334')), 'pay link');
+  assert.ok(btns.some((b) => b.callback_data === `usdt:check:order:${stored.id}`), 'check button');
+  __test.fetchHandler = async () => jettonEvent(stored.id, 833334, { eventId: 'ev-bot-order' });
+  __test.apiCalls.length = 0;
+  await callbackHandler({ id: 'cb-usdt-check', data: `usdt:check:order:${stored.id}`,
+    from: { id: 4503, username: 'buyer4503', first_name: 'B' },
+    message: { chat: { id: 4503, type: 'private' }, message_id: 3 } });
+  view = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
+  assert.match(view.payload.text, /پرداخت با موفقیت/);
+  assert.equal(__test.store.get('orders:4503').find((o) => o.id === stored.id).status, 'paid');
+
+  // Bot top-up 500,000 Toman by USDT (the reported screenshot flow).
+  __test.store.set('wallet:4504', { balance: 0, topups: [], ledger: [], locked: false });
+  __test.fetchHandler = async () => { throw new Error('no network expected'); };
+  await callbackHandler({ id: 'cb-tu-amt', data: 'topup:amount:500000',
+    from: { id: 4504, username: 'buyer4504', first_name: 'B' },
+    message: { chat: { id: 4504, type: 'private' }, message_id: 4 } });
+  const tuId = __test.store.get('wallet:4504').topups[0].id;
+  __test.apiCalls.length = 0;
+  await callbackHandler({ id: 'cb-tu-usdt', data: `topup:pay:usdt:${tuId}`,
+    from: { id: 4504, username: 'buyer4504', first_name: 'B' },
+    message: { chat: { id: 4504, type: 'private' }, message_id: 4 } });
+  view = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
+  assert.match(view.payload.text, /1\.67 USDT/);
+  assert.ok(!/پشتیبانی.*بفرست/.test(view.payload.text), 'no support fallback for usdt topup');
+  __test.fetchHandler = async () => jettonEvent(tuId, 1670000, { eventId: 'ev-bot-topup' });
+  await callbackHandler({ id: 'cb-tu-check', data: `usdt:check:topup:${tuId}`,
+    from: { id: 4504, username: 'buyer4504', first_name: 'B' },
+    message: { chat: { id: 4504, type: 'private' }, message_id: 4 } });
+  assert.equal(__test.store.get('wallet:4504').balance, 500000, 'wallet credited by usdt topup');
+
+  // Legacy TRX button explains removal instead of creating a flow.
+  __test.apiCalls.length = 0;
+  await callbackHandler({ id: 'cb-trx-legacy', data: 'topup:pay:trx:TU-OLD',
+    from: { id: 4504, username: 'buyer4504', first_name: 'B' },
+    message: { chat: { id: 4504, type: 'private' }, message_id: 4 } });
+  view = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
+  assert.match(view.payload.text, /ترون \(TRX\) فعلاً حذف شده/);
+
+  // Mini App: create + check USDT order, USDT top-up, TRX rejected.
+  __test.store.set('wallet:4505', { balance: 0, topups: [], ledger: [], locked: false });
+  const ctx = { initData: { user: { id: 4505, username: 'buyer4505', first_name: 'B' } } };
+  const created = await appEndpoint({ action: 'order:create', productId: 'tg-stars-50', method: 'usdt', targetUsername: 'target_user' }, ctx);
+  assert.equal(created.usdt, true);
+  assert.equal(created.order.usdtAmount, '0.833334');
+  assert.ok(created.usdtPaymentUrl.includes(`jetton=${USDT_JETTON_MASTER}`));
+  __test.fetchHandler = async () => jettonEvent(created.order.id, 833334, { eventId: 'ev-app-order' });
+  const checked = await appEndpoint({ action: 'usdt:check', kind: 'order', id: created.order.id }, ctx);
+  assert.equal(checked.paid, true, 'miniapp usdt check pays');
+  const tu = await appEndpoint({ action: 'wallet:topup', amount: 600000, method: 'usdt' }, ctx);
+  assert.equal(tu.usdt, true); assert.equal(tu.usdtAmount, '2');
+  assert.equal(tu.usdtComment, tu.topup.id);
+  await assert.rejects(
+    appEndpoint({ action: 'order:create', productId: 'tg-stars-50', method: 'trx', targetUsername: 'target_user' }, ctx),
+    /ترون/, 'miniapp trx order rejected');
+  await assert.rejects(
+    appEndpoint({ action: 'wallet:topup', amount: 600000, method: 'trx' }, ctx),
+    /ترون/, 'miniapp trx topup rejected');
 });
 
 

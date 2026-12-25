@@ -56,5 +56,8 @@ export const CARDGOZAR_RETURN_URL = MINI_APP_URL;
 // Buyer sends native TON with the order/top-up id as comment; the bot
 // verifies on-chain via Toncenter (no key, ~1 rps) with TonAPI fallback.
 export const TON_PAYMENT_ADDRESS = 'UQDOneSaPq_ncFkOIGL0aOXWS9RkjDQysIy61ct-NTiPmG2k';
+// USDT on TON goes to the SAME wallet address above; this is the official
+// Tether USD jetton master on TON (6 decimals). Only this jetton counts.
+export const USDT_JETTON_MASTER = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
 export const TONCENTER_API_BASE_URL = 'https://toncenter.com/api/v2';
 export const TONAPI_BASE_URL = 'https://tonapi.io/v2';

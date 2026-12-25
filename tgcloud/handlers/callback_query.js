@@ -2,7 +2,7 @@ import { api } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, profileView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
-  addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, tonOrderView, tonTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
+  addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, tonOrderView, tonTopupView, usdtOrderView, usdtTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
 } from '../lib/menu.js';
@@ -21,7 +21,7 @@ import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { withLock } from '../lib/reliability.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
-import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, verifyTonPayment, confirmTonOrder, confirmTonTopup } from '../lib/ton.js';
+import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, verifyTonPayment, confirmTonOrder, confirmTonTopup, usdtMicroForOrder, usdtMicroForTopup, usdtInvoicePatch, verifyUsdtPayment, confirmUsdtOrder, confirmUsdtTopup } from '../lib/ton.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
@@ -182,6 +182,35 @@ async function notifyTonPaid(kind, record, user){
   ].join('\n')}); }catch{}
 }
 
+// USDT on TON: same wallet as native TON; lock exact micro-USDT + comment
+// (= record id) on first display, verify JettonTransfer on-chain.
+async function attachUsdtOrder(order, rates=null){
+  if(!order || order.status!=='pending_payment') return order;
+  if(order.usdtAmountMicro) return order;
+  const r=rates ?? await getPricingRates().catch(()=>null);
+  const patch=usdtInvoicePatch(order, usdtMicroForOrder(order,r), r);
+  if(!patch) return order;
+  return await updateWithRetry(()=>updateOrder(order.userId,order.id,patch)) ?? {...order,...patch};
+}
+async function attachUsdtTopup(topup, rates=null){
+  if(!topup || topup.status!=='pending_payment') return topup;
+  if(topup.usdtAmountMicro) return topup;
+  const r=rates ?? await getPricingRates().catch(()=>null);
+  const patch=usdtInvoicePatch(topup, usdtMicroForTopup(topup,r), r);
+  if(!patch) return topup;
+  return await updateWithRetry(()=>updateTopup(topup.userId,topup.id,patch)) ?? {...topup,...patch};
+}
+async function notifyUsdtPaid(kind, record, user){
+  try{ await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
+    kind==='order'?'✅ پرداخت تتر (USDT روی TON) سفارش تأیید شد':'✅ پرداخت تتر (USDT روی TON) شارژ تأیید شد','',
+    `🧾 شماره: ${record.id}`,
+    ...(kind==='order'?[`🛍 محصول: ${record.nameFa}`,...(record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])]:[]),
+    `🟢 مبلغ: ${record.usdtAmount ?? ''} USDT`,
+    `👤 مشتری: ${user.username?'@'+user.username:(record.username?'@'+record.username:'—')}`,
+    `🆔 شناسه مشتری: ${record.userId}`,
+  ].join('\n')}); }catch{}
+}
+
 export default async function (payload) {
   const data = typeof payload?.data === 'string' && payload.data.length <= 64 ? payload.data : null;
   if (!data || !payload?.from?.id) { if (payload?.id) await api.answerCallbackQuery({ callback_query_id: payload.id }); return; }
@@ -232,7 +261,7 @@ export default async function (payload) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
-  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:tgself|shop:tgconfirm|shop:stars:|shop:order|cart:checkout|cart:self|topup:|card:check:|card:create:|ton:check:)/.test(data)) {
+  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:tgself|shop:tgconfirm|shop:stars:|shop:order|cart:checkout|cart:self|topup:|card:check:|card:create:|ton:check:|usdt:check:)/.test(data)) {
     const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
     if (!rl.ok) { try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
   }
@@ -492,6 +521,10 @@ export default async function (payload) {
     return;
   }
 
+  if(/^(shop:pay|shop:tgself|shop:tgconfirm|topup:pay):trx(:|$)/.test(data)){
+    view={text:lang==='fa'?'🔴 پرداخت با ترون (TRX) فعلاً حذف شده. یه روش دیگه انتخاب کن؛ تتر روی شبکه TON خودکار فعاله.':'🔴 Tron (TRX) payment is removed for now. Pick another method; USDT on TON is automatic.',reply_markup:{inline_keyboard:[navRow(lang,'menu')]}};
+    await show(view); return;
+  }
   const tonCheck=/^ton:check:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
   if(tonCheck){
     const fa=lang==='fa';
@@ -537,6 +570,51 @@ export default async function (payload) {
     await show(view);
     return;
   }
+  const usdtCheck=/^usdt:check:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
+  if(usdtCheck){
+    const fa=lang==='fa';
+    if(usdtCheck[1]==='order'){
+      let order=await getOrder(user.id,usdtCheck[2]);
+      if(!order) view=trackOrderView(null,lang);
+      else if(order.status==='paid') view=usdtOrderView(order,lang);
+      else {
+        order=await attachUsdtOrder(order);
+        if(!order.usdtAmountMicro) view=usdtOrderView(order,lang);
+        else {
+          const verification=await verifyUsdtPayment(order);
+          const confirmed=await confirmUsdtOrder(user.id,order,verification);
+          order=confirmed.order ?? order;
+          if(confirmed.code==='PAID_AFTER_EXPIRY'&&!order.usdtExpiredAlertAt){
+            await updateOrder(user.id,order.id,{usdtExpiredAlertAt:Date.now()});
+            try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت تتر سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
+          }
+          if(confirmed.newlyPaid) await notifyUsdtPaid('order',order,user);
+          view=usdtOrderView(order,lang,confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام آن‌چین انجام نشد؛ پرداختت ثبت نشده فرض نمی‌شه. چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ On-chain query failed; tap Check payment again shortly.'):(fa?'⏳ هنوز انتقال تتری با این مبلغ و کامنت روی شبکه TON پیدا نشد. اگه تازه پرداخت کردی، چند ثانیه بعد دوباره بررسی کن و مطمئن شو کامنت دقیقاً شماره سفارشه و شبکه TON بوده.':'⏳ No USDT transfer with this amount and comment found on TON yet. Check again shortly.')));
+        }
+      }
+    } else {
+      let topup=await getTopup(user.id,usdtCheck[2]);
+      if(!topup) view=topupStatusView(null,lang,await getBalance(user.id));
+      else if(topup.status==='paid') view=usdtTopupView(topup,lang,await getBalance(user.id));
+      else {
+        topup=await attachUsdtTopup(topup);
+        if(!topup.usdtAmountMicro) view=usdtTopupView(topup,lang,await getBalance(user.id));
+        else {
+          const verification=await verifyUsdtPayment(topup);
+          const confirmed=await confirmUsdtTopup(user.id,topup,verification);
+          topup=confirmed.topup ?? topup;
+          if(confirmed.code==='PAID_AFTER_EXPIRY'&&!topup.usdtExpiredAlertAt){
+            await updateTopup(user.id,topup.id,{usdtExpiredAlertAt:Date.now()});
+            try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت تتر شارژ منقضی/لغوشده دریافت شد\n🧾 ${topup.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
+          }
+          if(confirmed.newlyPaid) await notifyUsdtPaid('topup',topup,user);
+          view=usdtTopupView(topup,lang,confirmed.balance ?? await getBalance(user.id),confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام آن‌چین انجام نشد؛ چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ On-chain query failed; tap Check payment again shortly.'):(fa?'⏳ هنوز انتقال تتری با این مبلغ و کامنت روی شبکه TON پیدا نشد. کامنت باید دقیقاً شماره شارژ باشه و شبکه TON.':'⏳ No matching USDT transfer found yet.')));
+        }
+      }
+    }
+    await show(view);
+    return;
+  }
   const tuAmt=/^topup:amount:(\d+)$/.exec(data??'');
   if(tuAmt || data==='topup:custom'){
     if(data==='topup:custom'){ await setTopupWaiting(user.id); view=topupCustomView(lang); }
@@ -562,7 +640,7 @@ export default async function (payload) {
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
-  const tuPay=/^topup:pay:(card|stars|usdt|ton|trx):([A-Za-z0-9-]+)$/.exec(data??'');
+  const tuPay=/^topup:pay:(card|stars|usdt|ton):([A-Za-z0-9-]+)$/.exec(data??'');
   if(tuPay){
     let topup=await getTopup(user.id,tuPay[2]);
     if(!topup) return;
@@ -576,6 +654,9 @@ export default async function (payload) {
     } else if(tuPay[1]==='ton'){
       topup=await attachTonTopup(topup);
       view=tonTopupView(topup,lang,await getBalance(user.id));
+    } else if(tuPay[1]==='usdt'){
+      topup=await attachUsdtTopup(topup);
+      view=usdtTopupView(topup,lang,await getBalance(user.id));
     } else {
       if(tuPay[1]!=='stars' && firstManualChoice) await notifyPendingTopup(api, topup, user);
       view=tuPay[1]==='stars' ? topupStarsView(topup,lang) : topupInstructionsView(topup,tuPay[1],lang);
@@ -610,13 +691,13 @@ export default async function (payload) {
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
     return;
   }
-  const tgSelf=/^shop:tgself:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
+  const tgSelf=/^shop:tgself:(card|wallet|stars|usdt|ton):([a-z0-9_-]+)$/.exec(data??'');
   // Legacy confirm buttons on old messages still work, but no new
   // second-confirmation step is ever shown (Martin, 2026-12-24).
-  const tgConfirm=/^shop:tgconfirm:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+):([A-Za-z][A-Za-z0-9_]{4,31})$/.exec(data??'');
+  const tgConfirm=/^shop:tgconfirm:(card|wallet|stars|usdt|ton):([a-z0-9_-]+):([A-Za-z][A-Za-z0-9_]{4,31})$/.exec(data??'');
   const pay=tgConfirm ? [data,tgConfirm[1],tgConfirm[2]]
     : tgSelf && isProductAvailable(shopProduct(tgSelf[2])) && isTelegramProduct(shopProduct(tgSelf[2])) && normalizeTelegramUsername(user.username) ? [data,tgSelf[1],tgSelf[2]]
-    : /^shop:pay:(card|wallet|stars|usdt|ton|trx):([a-z0-9_-]+)$/.exec(data??'');
+    : /^shop:pay:(card|wallet|stars|usdt|ton):([a-z0-9_-]+)$/.exec(data??'');
   const targetUsername=tgConfirm ? normalizeTelegramUsername(tgConfirm[3])
     : pay && tgSelf ? normalizeTelegramUsername(user.username) : null;
   if(tgSelf && !pay){
@@ -639,7 +720,7 @@ export default async function (payload) {
     const stars=isStarsProduct(product);
     // Fixed-Toman Stars (incl. legacy tgconfirm buttons on old messages)
     // must never fetch or require a live rate.
-    const rate=stars && pay[1]!=='ton' ? null : await getPricingRates();
+    const rate=stars && pay[1]!=='ton' && pay[1]!=='usdt' ? null : await getPricingRates();
     await cancelSupersededPending(user.id, product.id, targetUsername, pay[1]);
     let order;
     if(pay[1]==='wallet'){
@@ -686,6 +767,12 @@ export default async function (payload) {
       if(pay[1]==='ton'){
         order=await attachTonOrder(order,rate);
         view=tonOrderView(order,lang);
+        await show(view);
+        return;
+      }
+      if(pay[1]==='usdt'){
+        order=await attachUsdtOrder(order,rate);
+        view=usdtOrderView(order,lang);
         await show(view);
         return;
       }

@@ -6,7 +6,7 @@ import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listA
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
-import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, tonPaymentUrl, verifyTonPayment, confirmTonOrder, confirmTonTopup } from '../lib/ton.js';
+import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, tonPaymentUrl, verifyTonPayment, confirmTonOrder, confirmTonTopup, usdtMicroForOrder, usdtMicroForTopup, usdtInvoicePatch, usdtPaymentUrl, verifyUsdtPayment, confirmUsdtOrder, confirmUsdtTopup } from '../lib/ton.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { starsForUsd, navRow } from '../lib/menu.js';
@@ -31,7 +31,7 @@ const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman, priceTon: o.priceTon ?? null,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
-  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
+  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
 });
 
 async function profile(user) {
@@ -51,7 +51,7 @@ async function profile(user) {
       ...orderPub(o),
       serviceStatus: o.status === 'refunded' ? 'refunded' : o.activationStatus === 'activated' ? 'active' : o.activationStatus === 'failed' ? 'failed' : 'pending_activation',
     })),
-    topups: (wallet.topups ?? []).slice(0, 20).map((x) => ({ ...x, tonPaymentUrl: tonPaymentUrl(x) })),
+    topups: (wallet.topups ?? []).slice(0, 20).map((x) => ({ ...x, tonPaymentUrl: tonPaymentUrl(x), usdtPaymentUrl: usdtPaymentUrl(x) })),
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets: await listUserTickets(user.id).catch(()=>[]),
     joinedAt: joined, referrals: refs, referralStats: refStats, referralList: await listReferrals(user.id).catch(() => []), referralEvents: await listReferralEvents(user.id).catch(() => []), referralCodes: await listReferralCodes(user.id).catch(() => []),
     loyalty: loyaltyFor(spent), support: SUPPORT_USERNAME,
@@ -90,7 +90,7 @@ export default async function (input, ctx) {
   registerKnownUser(user);
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','ton:check','promo:apply','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','ton:check','usdt:check','promo:apply','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
@@ -218,7 +218,8 @@ export default async function (input, ctx) {
     case 'order:create': {
       const p = shopProduct(String(input.productId ?? ''));
       if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
-      const method = ['wallet', 'stars', 'card', 'usdt', 'ton', 'trx'].includes(input.method) ? input.method : 'card';
+      if (input.method === 'trx') throw new EndpointError('پرداخت با ترون (TRX) فعلاً حذف شده؛ تتر روی شبکه TON خودکار فعاله.', { code: 'TRX_REMOVED' });
+      const method = ['wallet', 'stars', 'card', 'usdt', 'ton'].includes(input.method) ? input.method : 'card';
       const targetUsername=isTelegramProduct(p)?normalizeTelegramUsername(input.targetUsername):null;
       if(isTelegramProduct(p)&&!targetUsername)throw new EndpointError('آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
       await cancelSupersededPending(user.id, p.id, targetUsername, method);
@@ -262,6 +263,13 @@ export default async function (input, ctx) {
         }
         return { ok: true, order: orderPub(order), ton: true, tonPaymentUrl: tonPaymentUrl(order), tonAmount: order.tonAmount ?? null, tonComment: order.tonComment ?? order.id, tonPaymentAddress: order.tonPaymentAddress ?? null };
       }
+      if (method === 'usdt' && order.status === 'pending_payment') {
+        if (!order.usdtAmountMicro) {
+          const patch = usdtInvoicePatch(order, usdtMicroForOrder(order, rates), rates);
+          order = await updateOrder(user.id, order.id, patch ?? { paymentMethod: 'usdt' }) ?? { ...order, ...(patch ?? { paymentMethod: 'usdt' }) };
+        }
+        return { ok: true, order: orderPub(order), usdt: true, usdtPaymentUrl: usdtPaymentUrl(order), usdtAmount: order.usdtAmount ?? null, usdtComment: order.usdtComment ?? order.id, usdtPaymentAddress: order.usdtPaymentAddress ?? null };
+      }
       if (method !== 'stars') await notifyPendingOrder(api, order, user);
       if (method === 'stars' && order.status === 'pending_payment') {
         const stars = order.stars ?? starsForUsd(order.priceUsd);
@@ -280,6 +288,7 @@ export default async function (input, ctx) {
       const amount = Number(input.amount);
       if (!Number.isInteger(amount) || amount < TOPUP_MIN || amount > TOPUP_MAX)
         throw new EndpointError(`مبلغ شارژ باید بین ${TOPUP_MIN.toLocaleString('en-US')} و ${TOPUP_MAX.toLocaleString('en-US')} تومان باشه.`);
+      if (input.method === 'trx') throw new EndpointError('پرداخت با ترون (TRX) فعلاً حذف شده؛ تتر روی شبکه TON خودکار فعاله.', { code: 'TRX_REMOVED' });
       const stars = starsForTopupToman(amount);
       const topup = await createTopup(user, amount, rate, stars);
       if (!topup) throw new EndpointError('درخواست شارژ ثبت نشد. دوباره تلاش کن.');
@@ -317,6 +326,14 @@ export default async function (input, ctx) {
           if (patch) record = await updateTopup(user.id, record.id, patch) ?? { ...record, ...patch };
         }
         return { ok: true, topup: record, ton: true, tonPaymentUrl: tonPaymentUrl(record), tonAmount: record.tonAmount ?? null, tonComment: record.tonComment ?? record.id, tonPaymentAddress: record.tonPaymentAddress ?? null };
+      }
+      if (input.method === 'usdt' && topup.status === 'pending_payment') {
+        let record = topup;
+        if (!record.usdtAmountMicro) {
+          const patch = usdtInvoicePatch(record, usdtMicroForTopup(record, rates), rates);
+          record = await updateTopup(user.id, record.id, patch ?? { paymentMethod: 'usdt' }) ?? { ...record, ...(patch ?? { paymentMethod: 'usdt' }) };
+        }
+        return { ok: true, topup: record, usdt: true, usdtPaymentUrl: usdtPaymentUrl(record), usdtAmount: record.usdtAmount ?? null, usdtComment: record.usdtComment ?? record.id, usdtPaymentAddress: record.usdtPaymentAddress ?? null };
       }
       await notifyPendingTopup(api, topup, user);
       return { ok: true, topup, support: SUPPORT_USERNAME };
@@ -409,6 +426,44 @@ export default async function (input, ctx) {
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت TON شارژ منقضی/لغوشده دریافت شد\n🧾 ${topup.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.` }); } catch {}
       }
       return { ok: true, paid: confirmed.topup?.status === 'paid', code: confirmed.code ?? verification.code ?? null, verified: verification.ok, topup: confirmed.topup ?? topup, tonPaymentUrl: tonPaymentUrl(confirmed.topup ?? topup), profile: await profile(user) };
+    }
+
+    case 'usdt:check': {
+      const kind = input.kind === 'topup' ? 'topup' : 'order';
+      const id = String(input.id ?? '');
+      if (kind === 'order') {
+        let order = await getOrder(user.id, id);
+        if (!order) throw new EndpointError('سفارش پیدا نشد.');
+        if (order.status === 'paid') return { ok: true, paid: true, order: orderPub(order), profile: await profile(user) };
+        if (!order.usdtAmountMicro && order.status === 'pending_payment') {
+          const patch = usdtInvoicePatch(order, usdtMicroForOrder(order, rates), rates);
+          if (patch) order = await updateOrder(user.id, order.id, patch) ?? { ...order, ...patch };
+          return { ok: true, paid: false, code: patch ? 'INVOICE_CREATED' : 'NO_RATE', order: orderPub(order), usdtPaymentUrl: usdtPaymentUrl(order), profile: await profile(user) };
+        }
+        const verification = await verifyUsdtPayment(order);
+        const confirmed = await confirmUsdtOrder(user.id, order, verification);
+        if (confirmed.newlyPaid) await notifyPaidOrder(api, confirmed.order ?? order, user);
+        if (confirmed.code === 'PAID_AFTER_EXPIRY' && !order.usdtExpiredAlertAt) {
+          await updateOrder(user.id, order.id, { usdtExpiredAlertAt: Date.now() });
+          try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت تتر سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.` }); } catch {}
+        }
+        return { ok: true, paid: confirmed.order?.status === 'paid', code: confirmed.code ?? verification.code ?? null, verified: verification.ok, order: orderPub(confirmed.order ?? order), usdtPaymentUrl: usdtPaymentUrl(confirmed.order ?? order), profile: await profile(user) };
+      }
+      let topup = await getTopup(user.id, id);
+      if (!topup) throw new EndpointError('شارژ پیدا نشد.');
+      if (topup.status === 'paid') return { ok: true, paid: true, topup, profile: await profile(user) };
+      if (!topup.usdtAmountMicro && topup.status === 'pending_payment') {
+        const patch = usdtInvoicePatch(topup, usdtMicroForTopup(topup, rates), rates);
+        if (patch) topup = await updateTopup(user.id, topup.id, patch) ?? { ...topup, ...patch };
+        return { ok: true, paid: false, code: patch ? 'INVOICE_CREATED' : 'NO_RATE', topup, usdtPaymentUrl: usdtPaymentUrl(topup), profile: await profile(user) };
+      }
+      const verification = await verifyUsdtPayment(topup);
+      const confirmed = await confirmUsdtTopup(user.id, topup, verification);
+      if (confirmed.code === 'PAID_AFTER_EXPIRY' && !topup.usdtExpiredAlertAt) {
+        await updateTopup(user.id, topup.id, { usdtExpiredAlertAt: Date.now() });
+        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت تتر شارژ منقضی/لغوشده دریافت شد\n🧾 ${topup.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.` }); } catch {}
+      }
+      return { ok: true, paid: confirmed.topup?.status === 'paid', code: confirmed.code ?? verification.code ?? null, verified: verification.ok, topup: confirmed.topup ?? topup, usdtPaymentUrl: usdtPaymentUrl(confirmed.topup ?? topup), profile: await profile(user) };
     }
     case 'ticket:create': {
       if (!await featureOn('tickets')) throw new EndpointError('تیکت پشتیبانی موقتاً غیرفعاله.');

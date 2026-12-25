@@ -269,7 +269,6 @@ h3.sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(
 .method[data-m="card"] .ic{background:linear-gradient(135deg,#0ea5e9,#2563eb)}
 .method[data-m="usdt"] .ic{background:linear-gradient(135deg,#10b981,#059669)}
 .method[data-m="ton"] .ic{background:linear-gradient(135deg,#38bdf8,#0284c7)}
-.method[data-m="trx"] .ic{background:linear-gradient(135deg,#f43f5e,#dc2626)}
 .method b{display:block;font-size:14.5px;font-weight:800;line-height:1.6}
 .method small{color:var(--hint);font-size:11.5px}
 
@@ -482,9 +481,8 @@ const METHODS=[
   ['wallet','wallet','کیف پول','پرداخت فوری از موجودی'],
   ['stars','star','استارز تلگرام','پرداخت رسمی داخل تلگرام'],
   ['card','card','کارت‌به‌کارت','لینک پرداخت کارت‌گذر'],
-  ['usdt','coins','تتر USDT','از طریق پشتیبانی'],
+  ['usdt','coins','تتر روی TON (USDT)','پرداخت مستقیم و بررسی خودکار'],
   ['ton','gem','تون TON','پرداخت مستقیم و بررسی خودکار'],
-  ['trx','coins','ترون TRX','از طریق پشتیبانی'],
 ];
 function openBuy(id){
   const p=products.find(x=>x.id===id) || S.popular.find(x=>x.id===id);
@@ -525,6 +523,7 @@ async function buy(id,method){ await guard(async()=>{
   closeSheet();
   if(r.invoiceLink){ tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'پرداخت موفق ✅':'وضعیت پرداخت: '+st); refresh(); }); }
   else if(r.ton){ await refresh(); go('services'); openTonSheet('order',r.order); }
+  else if(r.usdt){ await refresh(); go('services'); openUsdtSheet('order',r.order); }
   else if(r.paymentUrl){tg.openLink(r.paymentUrl);toast('لینک پرداخت باز شد؛ بعد از پرداخت برگرد و بررسی پرداخت رو بزن.');await refresh();go('services');}
   else if(r.order.status==='paid'){ toast('سفارش پرداخت شد ✅'); await refresh(); go('services'); }
   else if(r.cardgozarError){ toast('لینک پرداخت ساخته نشد؛ از «سرویس‌های من» دوباره بررسی پرداخت رو بزن.'); await refresh(); go('services'); }
@@ -611,7 +610,7 @@ function topupSection(){
     <div class="kv"><span>شماره شارژ</span><b dir="ltr">${esc(x.id)}</b></div>
     <div class="kv"><span>مبلغ</span><b>${fmt(x.amountToman)} تومان${x.stars?' · '+fmt(x.stars)+' ⭐':''}</b></div>
     <div class="kv"><span>وضعیت</span><b>${st[x.status]||esc(x.status)}</b></div>
-    ${x.status==='pending_payment'?`<div class="row">${x.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('topup',S.profile.topups.find(y=>y.id==='${x.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('topup','${x.id}')">🔄 بررسی پرداخت</button>`:x.paymentMethod==='card'?`<button class="ghost" onclick="checkCardPayment('${x.id}','topup')">🔄 بررسی پرداخت</button>`:''}</div>`:''}
+    ${x.status==='pending_payment'?`<div class="row">${x.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('topup',S.profile.topups.find(y=>y.id==='${x.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('topup','${x.id}')">🔄 بررسی پرداخت</button>`:x.paymentMethod==='usdt'?`<button class="act" onclick="openUsdtSheet('topup',S.profile.topups.find(y=>y.id==='${x.id}'))">🟢 پرداخت تتر</button><button class="ghost" onclick="checkUsdtPayment('topup','${x.id}')">🔄 بررسی پرداخت</button>`:x.paymentMethod==='card'?`<button class="ghost" onclick="checkCardPayment('${x.id}','topup')">🔄 بررسی پرداخت</button>`:''}</div>`:''}
   </div>`).join('')}</div>`:'<div class="empty">هنوز شارژی ثبت نشده.</div>'}`;
 }
 function viewWallet(){
@@ -636,7 +635,7 @@ function openTopup(amount){
   <button class="method" data-m="stars" onclick="topup(${amount},'stars')"><span class="ic">${icon('star')}</span><span><b>استارز تلگرام</b><small>شارژ فوری و خودکار</small></span></button>
   <button class="method" data-m="card" onclick="topup(${amount},'card')"><span class="ic">${icon('card')}</span><span><b>کارت‌به‌کارت</b><small>لینک پرداخت کارت‌گذر</small></span></button>
   <button class="method" data-m="ton" onclick="topup(${amount},'ton')"><span class="ic">${icon('gem')}</span><span><b>تون TON</b><small>پرداخت مستقیم و بررسی خودکار</small></span></button>
-  <button class="method" data-m="usdt" onclick="topup(${amount},'usdt')"><span class="ic">${icon('coins')}</span><span><b>کریپتو</b><small>تتر / ترون از طریق پشتیبانی</small></span></button>
+  <button class="method" data-m="usdt" onclick="topup(${amount},'usdt')"><span class="ic">${icon('coins')}</span><span><b>تتر روی TON (USDT)</b><small>پرداخت مستقیم و بررسی خودکار</small></span></button>
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
 }
 async function topup(amount,method){ await guard(async()=>{
@@ -644,6 +643,7 @@ async function topup(amount,method){ await guard(async()=>{
   closeSheet();
   if(r.invoiceLink) tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'شارژ انجام شد ✅':'وضعیت: '+st); refresh(); });
   else if(r.ton){ await refresh(); openTonSheet('topup',{...r.topup,tonPaymentUrl:r.tonPaymentUrl}); }
+  else if(r.usdt){ await refresh(); openUsdtSheet('topup',{...r.topup,usdtPaymentUrl:r.usdtPaymentUrl}); }
   else if(r.paymentUrl){ tg.openLink(r.paymentUrl); toast('لینک پرداخت باز شد؛ بعد از پرداخت برگرد و بررسی پرداخت رو بزن.'); await refresh(); }
   else if(r.cardgozarError) toast('لینک پرداخت ساخته نشد؛ دوباره تلاش کن.');
   else toast(`درخواست شارژ ${r.topup.id} ثبت شد؛ به پشتیبانی @${r.support} پیام بده.`);
@@ -673,6 +673,27 @@ async function checkTonPayment(kind,id){ await guard(async()=>{
   else toast(r.verified===false?'استعلام آن‌چین انجام نشد؛ دوباره بررسی رو بزن.':'هنوز انتقالی با این مبلغ و کامنت پیدا نشد؛ اگه تازه پرداخت کردی کمی بعد دوباره بررسی کن.');
   await refresh();
 }); }
+
+function openUsdtSheet(kind,rec){
+  if(!rec) return;
+  const amount=rec.usdtAmount||'—', comment=rec.usdtComment||rec.id, addr=rec.usdtPaymentAddress||'';
+  openSheet(`<h3>🟢 پرداخت با تتر روی TON</h3>
+  <div class="kv"><span>${kind==='order'?'شماره سفارش':'شماره شارژ'}</span><b dir="ltr">${esc(rec.id)}</b></div>
+  <div class="kv"><span>مبلغ دقیق</span><b dir="ltr">${esc(amount)} USDT</b></div>
+  <div class="kv"><span>آدرس ولت (فقط شبکه TON)</span><b dir="ltr" style="word-break:break-all;font-size:11px">${esc(addr)}</b></div>
+  <div class="kv"><span>کامنت انتقال</span><b dir="ltr">${esc(comment)}</b></div>
+  <p class="muted">⚠️ فقط تتر روی شبکه TON بفرست؛ تتر روی TRC20 یا BEP20 قبول نیست و برنمی‌گرده. روی دکمه پرداخت بزن تا ولتت با مبلغ و کامنت آماده باز بشه، کامنت رو حذف یا عوض نکن و بعد از انتقال «بررسی پرداخت» رو بزن.</p>
+  ${rec.usdtPaymentUrl?`<div class="row"><button class="act" onclick="tg.openLink('${esc(rec.usdtPaymentUrl)}')">🟢 پرداخت با ولت TON</button></div>`:''}
+  <div class="row"><button class="ghost" onclick="checkUsdtPayment('${kind}','${rec.id}')">🔄 بررسی پرداخت</button>
+  <button class="ghost" onclick="closeSheet()">بستن</button></div>`);
+}
+async function checkUsdtPayment(kind,id){ await guard(async()=>{
+  const r=await call('usdt:check',{kind,id});
+  if(r.paid){ closeSheet(); toast(kind==='order'?'پرداخت تأیید شد ✅':'شارژ انجام شد ✅'); }
+  else if(r.code==='INVOICE_CREATED'){ toast('مبلغ دقیق ساخته شد؛ پرداخت کن و دوباره بررسی رو بزن.'); openUsdtSheet(kind,kind==='order'?r.order:{...r.topup,usdtPaymentUrl:r.usdtPaymentUrl}); }
+  else toast(r.verified===false?'استعلام آن‌چین انجام نشد؛ دوباره بررسی رو بزن.':'هنوز انتقال تتری با این مبلغ و کامنت پیدا نشد؛ اگه تازه پرداخت کردی کمی بعد دوباره بررسی کن.');
+  await refresh();
+}); }
 async function checkCardPayment(id,kind='order'){ await guard(async()=>{
   const r=await call('cardgozar:check',{kind,id});
   if(r.paymentUrl) tg.openLink(r.paymentUrl);
@@ -687,7 +708,7 @@ function orderCard(o,admin=false){
   ${o.discount?`<div class="kv"><span>تخفیف اعمال‌شده</span><b>${fmt(o.discount)}٪</b></div>`:''}
   <div class="kv"><span>وضعیت</span><span class="badge ${st[1]}">${st[0]}</span></div>
   ${o.refundStatus&&o.refundStatus!=='succeeded'?`<div class="kv"><span>بازپرداخت</span><span class="badge wait">${o.refundStatus==='failed'?'ناموفق — قابل تلاش دوباره':'در حال انجام'}</span></div>`:''}
-  ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" onclick="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" onclick="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button></div>`}
+  ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" onclick="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" onclick="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='usdt'?`<button class="act" onclick="openUsdtSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🟢 پرداخت تتر</button><button class="ghost" onclick="checkUsdtPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button></div>`}
   ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
   <div class="row"><button class="act" onclick="adminConfirm('activate','${o.id}')">فعال‌سازی</button>
   <button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>`:''}

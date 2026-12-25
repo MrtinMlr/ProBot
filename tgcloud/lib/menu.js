@@ -7,7 +7,7 @@ import { paginate, productReviews, renewalReminders } from './features.js';
 import { shopProduct } from './shop.js';
 import { normalizeCardGozarPaymentUrl, isAllowedCardGozarUrl } from './cardgozar.js';
 import { TON_PAYMENT_ADDRESS } from './config.js';
-import { tonPaymentUrl, formatTonNano } from './ton.js';
+import { tonPaymentUrl, formatTonNano, usdtPaymentUrl, formatUsdtMicro } from './ton.js';
 
 // Main menu + profile layout inspired by common shop bots: two-column
 // green (success) buttons, profile with balance/spent/orders and a green
@@ -204,7 +204,7 @@ export function topupInvoiceView(topup, lang = 'fa', balance = 0) {
   const rows = PAYMENT_METHODS.filter((m) => m.id !== 'wallet').map((m) => {
     let label = fa ? m.fa : m.en;
     if (m.id === 'stars' && topup.stars) label += ` (${topup.stars} ⭐)`;
-    if (m.id === 'usdt' && topup.amountUsd) label += `: ${money(topup.amountUsd)}`;
+    if (m.id === 'usdt' && topup.amountUsd) label += `: $${money(topup.amountUsd)}`;
     return [cb(label, `topup:pay:${m.id}:${topup.id}`, m.style)];
   });
   rows.push(navRow(lang, 'addfunds'));
@@ -272,7 +272,9 @@ export function topupsView(allTopups = [], lang = 'fa', balance = 0, page = 0) {
   if (!allTopups.length) lines.push(s.topupsEmpty);
   for (const x of topups) lines.push(`🧾 ${x.id}`, `💵 ${money(x.amountToman, 0)} ${fa ? 'تومان' : 'Toman'}${x.stars ? ` · ${x.stars} ⭐` : ''}`,
     `⭐ ${s.orderStatus}: ${x.status === 'paid' ? s.statusPaid : x.status === 'cancelled' ? s.statusCancelled : x.status === 'expired' ? s.statusExpired : s.statusPending}`, '');
-  const rows = [[cb(s.addFunds, 'addfunds', 'success')]];
+  const rows = topups.filter((x) => x.status === 'pending_payment' && ['card', 'ton', 'usdt'].includes(x.paymentMethod))
+    .map((x) => [cb(`${fa ? '🔄 بررسی پرداخت' : '🔄 Check payment'} ${x.id}`, `${x.paymentMethod}:check:topup:${x.id}`, 'primary')]);
+  rows.push([cb(s.addFunds, 'addfunds', 'success')]);
   if (pg.totalPages > 1) rows.push([...(pg.hasPrev ? [cb(fa?'⬅️ قبلی':'⬅️ Prev', `topups:${pg.page-1}`)] : []), cb(`${pg.page+1}/${pg.totalPages}`, 'noop'), ...(pg.hasNext ? [cb(fa?'بعدی ➡️':'Next ➡️', `topups:${pg.page+1}`)] : [])]);
   rows.push(navRow(lang, 'addfunds'));
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
@@ -507,9 +509,8 @@ export const PAYMENT_METHODS = [
   { id:'card', fa:'💳 کارت‌به‌کارت', en:'💳 Card to card', style:'primary' },
   { id:'wallet', fa:'👛 خرید با کیف پول', en:'👛 Pay with wallet', style:'success' },
   { id:'stars', fa:'⭐ استارز تلگرام', en:'⭐ Telegram Stars', style:'primary' },
-  { id:'usdt', fa:'🟢 تتر (USDT)', en:'🟢 Tether (USDT)', style:'primary' },
+  { id:'usdt', fa:'🟢 تتر روی TON (USDT)', en:'🟢 Tether on TON (USDT)', style:'primary' },
   { id:'ton', fa:'🔵 تون (TON)', en:'🔵 Toncoin (TON)', style:'primary' },
-  { id:'trx', fa:'🔴 ترون (TRX)', en:'🔴 Tron (TRX)', style:'primary' },
 ];
 // Telegram Stars: approx 1 star = $0.013.
 export const STAR_USD = 0.013;
@@ -535,7 +536,7 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const rows=PAYMENT_METHODS.map(m=>{
     let label=fa?m.fa:m.en;
     if(m.id==='stars'&&usd) label+=` (${starsApprox(usd)} ⭐)`;
-    if(m.id==='usdt'&&usd) label+=`: $${money(usd)}`; if(m.id==='ton'&&(ton||(toman&&rates?.tonToman))) label+=`: ${tonText(ton??toman/rates.tonToman)}`;
+    if(m.id==='usdt'&&(p.subcategory==='tg-stars'?(toman&&rates?.usdToman):usd)) label+=`: $${money(p.subcategory==='tg-stars'?toman/rates.usdToman:usd)}`; if(m.id==='ton'&&(ton||(toman&&rates?.tonToman))) label+=`: ${tonText(ton??toman/rates.tonToman)}`;
     const enough = m.id==='wallet' && toman && walletBalance != null && walletBalance >= toman;
     if(m.id==='wallet' && !enough) label=walletBalance==null?(fa?'👛 موجودی کیف پول قابل خواندن نیست':'👛 Wallet balance unreadable'):(fa?`👛 موجودی کیف پول ناکافی است (${money(walletBalance,0)} تومان)`:`👛 Wallet balance insufficient (${money(walletBalance,0)})`);
     return [cb(label,`shop:pay:${m.id}:${p.id}`,m.id==='wallet'?(enough?'success':'danger'):m.style)];
@@ -618,6 +619,7 @@ export function cardGozarOrderView(order, lang='fa', note=null){
     ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
     ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
     ...(!dead && !paid && order.paymentMethod==='ton'?[[cb(fa?'🔵 پرداخت و بررسی TON':'🔵 Pay & check TON',`ton:check:order:${order.id}`,'primary')]]:[]),
+    ...(!dead && !paid && order.paymentMethod==='usdt'?[[cb(fa?'🟢 پرداخت و بررسی تتر':'🟢 Pay & check USDT',`usdt:check:order:${order.id}`,'primary')]]:[]),
     ...(!dead && !paid && !allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
     ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
     navRow(lang,'purchases'),
@@ -642,6 +644,7 @@ export function cardGozarTopupView(topup, lang='fa', balance=null, note=null){
     ...(!paid && allowedPayUrl(topup.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:topup.cardgozarPaymentUrl,style:'success'}]]:[]),
     ...(!paid && allowedPayUrl(topup.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:topup:${topup.id}`,'primary')]]:[]),
     ...(!paid && topup.paymentMethod==='ton'?[[cb(fa?'🔵 پرداخت و بررسی TON':'🔵 Pay & check TON',`ton:check:topup:${topup.id}`,'primary')]]:[]),
+    ...(!paid && topup.paymentMethod==='usdt'?[[cb(fa?'🟢 پرداخت و بررسی تتر':'🟢 Pay & check USDT',`usdt:check:topup:${topup.id}`,'primary')]]:[]),
     ...(!paid && !allowedPayUrl(topup.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:topup:${topup.id}`,'success')]]:[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'topups'),
@@ -700,6 +703,63 @@ export function tonTopupView(topup, lang='fa', balance=null, note=null){
   return {text,reply_markup:{inline_keyboard:[
     ...(!paid&&url?[[{text:fa?'🔵 پرداخت با ولت TON':'🔵 Pay with TON wallet',url,style:'success'}]]:[]),
     ...(!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`ton:check:topup:${topup.id}`,'primary')]]:[]),
+    [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
+    navRow(lang,'topups'),
+  ]}};
+}
+
+// ---- USDT on TON payment (same wallet, jetton, comment = record id) ----
+const usdtLines=(record,fa)=>[
+  `🟢 ${fa?'مبلغ دقیق':'Exact amount'}: ${formatUsdtMicro(record.usdtAmountMicro) ?? record.usdtAmount ?? '—'} USDT`,
+  `👛 ${fa?'آدرس ولت (فقط شبکه TON)':'Wallet address (TON network only)'}:`,
+  record.usdtPaymentAddress ?? TON_PAYMENT_ADDRESS,
+  `💬 ${fa?'کامنت انتقال (حتماً همین)':'Transfer comment (exactly this)'}: ${record.usdtComment ?? record.id}`,
+  fa?'⚠️ فقط تتر روی شبکه TON بفرست؛ تتر روی TRC20 یا BEP20 قبول نیست و برنمی‌گرده.':'⚠️ Send USDT on the TON network only; USDT on TRC20/BEP20 is not accepted and cannot be returned.',
+];
+export function usdtOrderView(order, lang='fa', note=null){
+  const fa=lang==='fa', s=t(lang);
+  const paid=order?.status==='paid';
+  const dead=!paid&&(order?.status==='cancelled'||order?.status==='expired'||(order?.expiresAt&&order.expiresAt<Date.now()));
+  const url=usdtPaymentUrl(order);
+  const text=[fa?'🟢 پرداخت با تتر روی TON':'🟢 Pay with USDT on TON','━━━━━━━━━━━━━━━','',
+    `🧾 ${s.orderId}: ${order.id}`,
+    `⭐ ${fa?order.nameFa:order.nameEn}`,
+    ...(order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[]),
+    ...usdtLines(order,fa),
+    `⭐ ${s.orderStatus}: ${paid?s.statusPaid:s.statusPending}`,'',
+    ...(note?[note,'']:[]),
+    paid
+      ? (fa?'✅ پرداخت با موفقیت انجام شد! سفارشت ثبت شد و فعال‌سازی شروع می‌شود. برای پیگیری از پشتیبانی زیر پیام بده:':'✅ Payment successful! Your order is confirmed and activation will start. Contact support below:')
+      : url
+      ? (fa?'👇 روی دکمه پرداخت بزن تا ولتت با مبلغ و کامنت آماده باز بشه، انتقال رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن. کامنت رو حذف یا عوض نکن؛ بدون کامنت پرداختت خودکار پیدا نمی‌شه.':'👇 Tap pay to open your wallet with amount and comment prefilled, complete the transfer, then return here and tap Check payment. Do not change the comment.')
+      : (fa?'⚠️ نرخ دلار الان در دسترس نیست؛ چند ثانیه بعد «بررسی پرداخت» رو بزن تا مبلغ دقیق ساخته بشه.':'⚠️ USD rate unavailable right now; tap Check payment shortly to build the exact amount.')].join('\n');
+  return {text,reply_markup:{inline_keyboard:[
+    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(!dead&&!paid&&url?[[{text:fa?'🟢 پرداخت با ولت TON':'🟢 Pay with TON wallet',url,style:'success'}]]:[]),
+    ...(!dead&&!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`usdt:check:order:${order.id}`,'primary')]]:[]),
+    ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
+    navRow(lang,'purchases'),
+  ]}};
+}
+export function usdtTopupView(topup, lang='fa', balance=null, note=null){
+  const fa=lang==='fa', s=t(lang);
+  const paid=topup?.status==='paid';
+  const url=usdtPaymentUrl(topup);
+  const text=[fa?'🟢 شارژ با تتر روی TON':'🟢 Top up with USDT on TON','━━━━━━━━━━━━━━━','',
+    `🧾 ${fa?'شماره شارژ':'Top-up ID'}: ${topup.id}`,
+    `💵 ${fa?'مبلغ شارژ':'Top-up amount'}: ${money(topup.amountToman,0)} ${fa?'تومان':'Toman'}`,
+    ...usdtLines(topup,fa),
+    `⭐ ${s.orderStatus}: ${paid?s.statusPaid:s.statusPending}`,
+    ...(balance!==null?[`👛 ${fa?'موجودی کیف پول':'Wallet balance'}: ${balText(balance,lang)}`]:[]),'',
+    ...(note?[note,'']:[]),
+    paid
+      ? (fa?'✅ پرداخت تأیید و کیف پول شارژ شد.':'✅ Payment verified and wallet credited.')
+      : url
+      ? (fa?'👇 روی دکمه پرداخت بزن تا ولتت با مبلغ و کامنت آماده باز بشه، انتقال رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن. کامنت رو حذف یا عوض نکن.':'👇 Tap pay to open your wallet prefilled, complete the transfer, then return and tap Check payment. Do not change the comment.')
+      : (fa?'⚠️ نرخ دلار الان در دسترس نیست؛ چند ثانیه بعد «بررسی پرداخت» رو بزن.':'⚠️ USD rate unavailable; tap Check payment shortly.')].join('\n');
+  return {text,reply_markup:{inline_keyboard:[
+    ...(!paid&&url?[[{text:fa?'🟢 پرداخت با ولت TON':'🟢 Pay with TON wallet',url,style:'success'}]]:[]),
+    ...(!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`usdt:check:topup:${topup.id}`,'primary')]]:[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'topups'),
   ]}};
@@ -798,7 +858,10 @@ export function trackOrderView(order, lang = 'fa') {
     '', order.status === 'paid' && order.activationStatus !== 'activated'
       ? (fa ? `فعال‌سازی در حال انجامه؛ اگه طول کشید با پشتیبانی @${SUPPORT_USERNAME} در تماس باش و شماره سفارش رو بفرست.` : `Activation is in progress; if it takes long, contact support @${SUPPORT_USERNAME} with your order ID.`)
       : order.status === 'pending_payment' ? (fa ? 'برای تکمیل پرداخت از «خریدهای من» یا پشتیبانی اقدام کن.' : 'Complete payment from My purchases or via support.') : ''];
+  const pendingCheck = order.status === 'pending_payment' && ['card', 'ton', 'usdt'].includes(order.paymentMethod)
+    ? [[cb(fa ? '🔄 بررسی پرداخت' : '🔄 Check payment', `${order.paymentMethod}:check:order:${order.id}`, 'primary')]] : [];
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: [
+    ...pendingCheck,
     [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
     navRow(lang, 'purchases')] } };
 }
@@ -809,7 +872,7 @@ export function trackPromptView(lang = 'fa') {
 }
 const FAQ = {
   fa: [
-    ['چطور خرید کنم؟', 'از کاتالوگ محصول رو انتخاب کن، ثبت سفارش رو بزن و روش پرداخت رو انتخاب کن. پرداخت با استارز و کیف پول خودکاره؛ بقیه روش‌ها از طریق پشتیبانی انجام می‌شن.'],
+    ['چطور خرید کنم؟', 'از کاتالوگ محصول رو انتخاب کن، ثبت سفارش رو بزن و روش پرداخت رو انتخاب کن. پرداخت با کیف پول، استارز، کارت‌به‌کارت، تتر روی TON و تون خودکاره؛ بعد از پرداخت «بررسی پرداخت» رو بزن.'],
     ['فعال‌سازی چطور انجام می‌شه؟', 'ما اشتراک رو با پرداخت دلاری روی اکانت خودت فعال می‌کنیم. رمز عبورت رو هیچ‌وقت اینجا نفرست؛ اگه لازم شد پشتیبانی راهنماییت می‌کنه.'],
     ['قیمت تومانی چطور حساب می‌شه؟', 'قیمت رسمی دلاری + ۱۰٪ سود، با نرخ زنده دلار بازار آزاد و بدون رند کردن. محصولات تلگرام با نرخ زنده تون قیمت‌گذاری می‌شن.'],
     ['کیف پول چیه؟', 'از «افزایش اعتبار» شارژش می‌کنی و بعد می‌تونی باهاش مستقیم خرید کنی.'],
