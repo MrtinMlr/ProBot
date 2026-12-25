@@ -184,7 +184,7 @@ export function addFundsView(lang = 'fa', balance = 0) {
     rows.push(presets.slice(i, i + 2).map((a) => cb(`💳 ${money(a, 0)} ${fa ? 'تومان' : 'Toman'}`, `topup:amount:${a}`, 'success')));
   rows.push([cb(fa ? '✏️ مبلغ دلخواه' : '✏️ Custom amount', 'topup:custom', 'primary')]);
   rows.push([cb(s.pTopups, 'topups')]);
-  rows.push(navRow(lang, 'profile'));
+  rows.push([cb(s.menuBtn, 'menu', 'success')]);
   return { photo: TOPUP_BANNER_URL, caption: [s.addFundsTitle, '', `👛 ${fa ? 'موجودی کیف پول شما' : 'Your wallet balance'}: ${balText(balance, lang)}`, '', s.addFundsBody].join('\n').slice(0,1024), reply_markup: { inline_keyboard: rows } };
 }
 export function topupCustomView(lang = 'fa') {

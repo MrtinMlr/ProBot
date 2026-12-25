@@ -1924,6 +1924,15 @@ await test('topup presets and Stars conversion at fixed 5,400 toman', async () =
     assert.ok(labels.some(x=>x.includes(label)),label);
   assert.equal(starsForTopupToman(500000),93,'500k / 5,400 rounded up');
   assert.equal(starsForTopupToman(270000),50);
+  // Top-up lives on home now: bot back goes home, profile keeps its link.
+  const af=addFundsView('fa',0).reply_markup.inline_keyboard.flat();
+  assert.ok(!af.some(b=>b.callback_data==='profile'),'addfunds back is not profile');
+  assert.ok(af.some(b=>b.callback_data==='menu'),'addfunds goes home');
+  assert.ok(profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'profile keeps topup link');
+  assert.ok(mainMenu('fa').inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'home has topup');
+  const html=await (await import('node:fs/promises')).readFile(new URL('../dist/index.html',import.meta.url),'utf8');
+  assert.ok(html.includes('${topupSection()}'),'mini app home has topup section');
+  assert.ok(html.includes(`onclick="go('home')">\${icon('plus')} افزایش اعتبار`),'mini app profile links to home topup');
 });
 
 console.log(`TESTS PASS (${passed})`);

@@ -537,7 +537,8 @@ function viewHome(){
   <p>موجودی کیف پول: <b>${p.balance==null?'نامشخص':fmt(p.balance)+' تومان'}</b> · سرویس فعال: ${fmt(active)}${pending?` · در انتظار فعال‌سازی: ${fmt(pending)}`:''}</p>
   <div class="row"><button class="ghost" onclick="go('shop')">${icon('bag')} فروشگاه</button>
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button>
-  <button class="ghost" onclick="go('profile')">${icon('wallet')} افزایش اعتبار</button></div></div>
+</div></div>
+  ${topupSection()}
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎡 گردونه روزانه</h3>
   <p class="muted">${p.spin?.spunToday?(p.spin.percent?`امروز ${fmt(p.spin.percent)}٪ تخفیف گرفتی؛ روی خرید بعدی خودکار اعمال می‌شه.`:'امروز چرخوندی؛ فردا دوباره شانس داری.'):'هر روز یه چرخش رایگان، تا ۱۵٪ تخفیف روی خرید بعدی.'}</p>
   ${p.spin?.spunToday?'':'<div class="row"><button class="act" onclick="spinGo()">🎡 بچرخون</button></div>'}</div>
@@ -597,16 +598,19 @@ async function checkout(){ await guard(async()=>{
   }
   await call('cart:checkout',{targetUsername}); toast('خرید انجام شد ✅'); await refresh(); go('services'); }); }
 
+function topupSection(){
+  return `<h3 class="sec"><span class="sec-ic">${icon('plus')}</span>افزایش اعتبار</h3>
+  <div class="grid">${S.topupPresets.map(a=>`<button class="act" onclick="openTopup(${a})">${fmt(a)} تومان</button>`).join('')}</div>
+  <div class="row"><input id="customAmt" inputmode="numeric" placeholder="مبلغ دلخواه (تومان) — حداقل ۱۰۰٬۰۰۰">
+  <button class="act" onclick="openTopup(Number(document.getElementById('customAmt').value.replace(/[^0-9]/g,'')))">شارژ</button></div>`;
+}
 function viewWallet(){
   const p=S.profile;
   return `<div class="hero"><div style="opacity:.9;font-size:13px">موجودی کیف پول</div>
   <div class="balance">${p.balance==null?'نامشخص':fmt(p.balance)+' <span class="cur">تومان</span>'}</div>
   ${p.walletError?'<p>موجودی موقتاً قابل خواندن نیست؛ کمی بعد دوباره تلاش کن.</p>':'<p>با موجودی کیف پول می‌تونی فوری و بدون معطلی خرید کنی.</p>'}
   ${p.walletLocked?'<p>کیف پولت قفله؛ با پشتیبانی در تماس باش.</p>':''}</div>
-  <h3 class="sec"><span class="sec-ic">${icon('plus')}</span>افزایش اعتبار</h3>
-  <div class="grid">${S.topupPresets.map(a=>`<button class="act" onclick="openTopup(${a})">${fmt(a)} تومان</button>`).join('')}</div>
-  <div class="row"><input id="customAmt" inputmode="numeric" placeholder="مبلغ دلخواه (تومان) — حداقل ۱۰۰٬۰۰۰">
-  <button class="act" onclick="openTopup(Number(document.getElementById('customAmt').value.replace(/[^0-9]/g,'')))">شارژ</button></div>
+  <div class="row"><button class="act" onclick="go('home')">${icon('plus')} افزایش اعتبار</button></div>
   <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>گردش حساب</h3>
   <div class="list">${p.ledger.map(l=>`<div class="card">
     <div class="kv"><span style="display:inline-flex;align-items:center;gap:7px;color:var(--text);font-weight:700">${icon({topup:'plus',purchase:'bag',refund:'repeat'}[l.type]||'receipt')} ${{topup:'شارژ',purchase:'خرید',refund:'بازپرداخت'}[l.type]||esc(l.type)}${l.ref?' · '+esc(l.ref):''}</span>
