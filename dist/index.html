@@ -600,10 +600,19 @@ async function checkout(){ await guard(async()=>{
   await call('cart:checkout',{targetUsername}); toast('خرید انجام شد ✅'); await refresh(); go('services'); }); }
 
 function topupSection(){
+  const st={paid:'پرداخت‌شده',pending_payment:'در انتظار پرداخت',cancelled:'لغوشده',expired:'منقضی‌شده',refunded:'بازپرداخت‌شده'};
+  const hist=(S.profile.topups||[]).slice(0,5);
   return `<h3 class="sec"><span class="sec-ic">${icon('plus')}</span>افزایش اعتبار</h3>
   <div class="grid">${S.topupPresets.map(a=>`<button class="act" onclick="openTopup(${a})">${fmt(a)} تومان</button>`).join('')}</div>
   <div class="row"><input id="customAmt" inputmode="numeric" placeholder="مبلغ دلخواه (تومان) — حداقل ۱۰۰٬۰۰۰">
-  <button class="act" onclick="openTopup(Number(document.getElementById('customAmt').value.replace(/[^0-9]/g,'')))">شارژ</button></div>`;
+  <button class="act" onclick="openTopup(Number(document.getElementById('customAmt').value.replace(/[^0-9]/g,'')))">شارژ</button></div>
+  <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>شارژها</h3>
+  ${hist.length?`<div class="list">${hist.map(x=>`<div class="card">
+    <div class="kv"><span>شماره شارژ</span><b dir="ltr">${esc(x.id)}</b></div>
+    <div class="kv"><span>مبلغ</span><b>${fmt(x.amountToman)} تومان${x.stars?' · '+fmt(x.stars)+' ⭐':''}</b></div>
+    <div class="kv"><span>وضعیت</span><b>${st[x.status]||esc(x.status)}</b></div>
+    ${x.status==='pending_payment'?`<div class="row">${x.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('topup',S.profile.topups.find(y=>y.id==='${x.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('topup','${x.id}')">🔄 بررسی پرداخت</button>`:x.paymentMethod==='card'?`<button class="ghost" onclick="checkCardPayment('${x.id}','topup')">🔄 بررسی پرداخت</button>`:''}</div>`:''}
+  </div>`).join('')}</div>`:'<div class="empty">هنوز شارژی ثبت نشده.</div>'}`;
 }
 function viewWallet(){
   const p=S.profile;
@@ -664,8 +673,8 @@ async function checkTonPayment(kind,id){ await guard(async()=>{
   else toast(r.verified===false?'استعلام آن‌چین انجام نشد؛ دوباره بررسی رو بزن.':'هنوز انتقالی با این مبلغ و کامنت پیدا نشد؛ اگه تازه پرداخت کردی کمی بعد دوباره بررسی کن.');
   await refresh();
 }); }
-async function checkCardPayment(id){ await guard(async()=>{
-  const r=await call('cardgozar:check',{kind:'order',id});
+async function checkCardPayment(id,kind='order'){ await guard(async()=>{
+  const r=await call('cardgozar:check',{kind,id});
   if(r.paymentUrl) tg.openLink(r.paymentUrl);
   toast(r.paid?'پرداخت تأیید شد ✅':r.code==='INVOICE_CREATED'?'لینک پرداخت ساخته شد؛ پرداخت کن و دوباره بررسی رو بزن.':r.verified===false?'استعلام از کارت‌گذر انجام نشد؛ دوباره بررسی رو بزن.':'کارت‌گذر هنوز پرداختی ثبت نکرده؛ اگه تازه پرداخت کردی کمی بعد دوباره بررسی کن.');
   await refresh();
@@ -905,7 +914,7 @@ setInterval(async()=>{
     if((r.usdToman&&r.usdToman!==S.usdToman)||(r.tonUsd&&r.tonUsd!==S.tonUsd)){
       S.usdToman=r.usdToman||S.usdToman; S.tonUsd=r.tonUsd||S.tonUsd; S.tonToman=r.tonToman||S.tonToman;
       $('#ratePill').textContent=fmt(S.usdToman)+' تومان';
-      const reprice=(p)=>{ if(!p||p.pricing==='toman') return; // Stars: fixed 5,400 Toman each
+      const reprice=(p)=>{ if(!p||p.pricing==='toman') return; // Stars: fixed 5,000 Toman each
         if(p.pricing==='ton'){ // Premium/Stars: USD list fixed, TON amount moves; TON packages: amount fixed, USD moves
           if(p.tonAmount){ p.priceTon=Math.round(p.tonAmount*1.1*(1-(p.discount||0)/100)*10000)/10000; p.priceUsd=S.tonUsd?Math.round(p.priceTon*S.tonUsd*100)/100:p.priceUsd; }
           else if(S.tonUsd&&p.priceUsd!=null) p.priceTon=Math.round(p.priceUsd/S.tonUsd*10000)/10000;

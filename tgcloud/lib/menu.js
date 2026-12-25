@@ -160,7 +160,7 @@ export function profileView(user, lang = 'fa', stats = {}) {
     reply_markup: {
       inline_keyboard: [
         [cb(s.addFunds, 'addfunds'), cb(s.pPurchases, 'purchases')],
-        [cb(s.pLanguage, 'settings'), cb(s.pTopups, 'topups')],
+        [cb(s.pLanguage, 'settings')],
         [cb(s.pPromo, 'promo'), cb(s.pInvite, 'invite')],
         [cb(s.pApiKey, 'apikey'), cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger')],
         [cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites:profile')],
@@ -274,7 +274,7 @@ export function topupsView(allTopups = [], lang = 'fa', balance = 0, page = 0) {
     `⭐ ${s.orderStatus}: ${x.status === 'paid' ? s.statusPaid : x.status === 'cancelled' ? s.statusCancelled : x.status === 'expired' ? s.statusExpired : s.statusPending}`, '');
   const rows = [[cb(s.addFunds, 'addfunds', 'success')]];
   if (pg.totalPages > 1) rows.push([...(pg.hasPrev ? [cb(fa?'⬅️ قبلی':'⬅️ Prev', `topups:${pg.page-1}`)] : []), cb(`${pg.page+1}/${pg.totalPages}`, 'noop'), ...(pg.hasNext ? [cb(fa?'بعدی ➡️':'Next ➡️', `topups:${pg.page+1}`)] : [])]);
-  rows.push(navRow(lang, 'profile'));
+  rows.push(navRow(lang, 'addfunds'));
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
 }
 export function promoView(lang = 'fa', codes = []) {

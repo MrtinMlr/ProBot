@@ -1527,15 +1527,15 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.doesNotMatch(view.text, /کارمزد/, 'no fee lecture on product page');
 });
 
-await test('Stars fixed 5,400 Toman each and clean product descriptions', async () => {
+await test('Stars fixed 5,000 Toman each and clean product descriptions', async () => {
   const rates = { usdToman: 289500, tonUsd: 0.73, tonToman: 211335 };
-  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates), 270000);
-  assert.equal(priceTomanFor(shopProduct('tg-stars-100'), rates), 540000);
-  assert.equal(priceTomanFor(starsCustomProduct(73), rates), 394200);
-  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates, 10), 243000, 'discount still applies');
+  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates), 250000);
+  assert.equal(priceTomanFor(shopProduct('tg-stars-100'), rates), 500000);
+  assert.equal(priceTomanFor(starsCustomProduct(73), rates), 365000);
+  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates, 10), 225000, 'discount still applies');
   assert.equal(finalPriceTon(shopProduct('tg-stars-50'), 0.73), null, 'Stars not TON-priced');
   const o = await createOrder({ id: 1804 }, shopProduct('tg-stars-50'), rates, { paymentMethod: 'card' });
-  assert.equal(o.priceToman, 270000); assert.equal(o.priceTon, null);
+  assert.equal(o.priceToman, 250000); assert.equal(o.priceTon, null);
   for (const prod of SHOP_PRODUCTS) {
     assert.ok(prod.descriptionFa.length < 190, prod.id + ' short description');
     assert.doesNotMatch(prod.descriptionFa, /کارمزد|قیمت نهایی شامل/, prod.id);
@@ -1545,22 +1545,22 @@ await test('Stars fixed 5,400 Toman each and clean product descriptions', async 
   assert.match(view.text, /🛡️ اگه فعال نشد/); assert.match(view.text, /⏱️ فعال‌سازی تا ۲۴ ساعت/);
   assert.ok((view.text.match(/⭐/g) ?? []).length <= 1, 'few stars on product page');
   const sv = await shopProductView(shopProduct('tg-stars-50'), 'fa', 'ProBotTest', false);
-  assert.match(sv.text, /270,000 تومان/);
+  assert.match(sv.text, /250,000 تومان/);
 });
 
 await test('fixed-price Stars order needs no live rate anywhere', async () => {
   const direct = await createOrder({ id: 1805, username: 'buyer' }, shopProduct('tg-stars-50'), null, { paymentMethod: 'card', targetUsername: 'buyer' });
   assert.ok(direct, 'card order created with null rate');
-  assert.equal(direct.priceToman, 270000); assert.equal(direct.priceTon, null);
+  assert.equal(direct.priceToman, 250000); assert.equal(direct.priceTon, null);
   assert.equal(direct.productSnapshot.pricing, 'toman'); assert.equal(direct.rateLocked, true);
   __test.store.set('wallet:1806', { balance: 1000000, topups: [], ledger: [], locked: false });
   const wallet = await checkoutWallet({ id: 1806 }, ['tg-stars-50'], null, { targetUsername: 'buyer' });
   assert.equal(wallet.ok, true, 'wallet checkout with null rate: ' + wallet.code);
-  assert.equal(wallet.totalToman, 270000);
-  assert.equal((await getWallet(1806)).balance, 730000);
+  assert.equal(wallet.totalToman, 250000);
+  assert.equal((await getWallet(1806)).balance, 750000);
   const support = await checkoutSupport({ id: 1807 }, ['tg-stars-50'], null, { targetUsername: 'buyer' });
   assert.equal(support.ok, true, 'support checkout with null rate: ' + support.code);
-  assert.equal(support.orders[0].priceToman, 270000);
+  assert.equal(support.orders[0].priceToman, 250000);
   // Rate-priced items still fail closed without a rate, incl. mixed carts.
   assert.equal(await createOrder({ id: 1808 }, shopProduct('claude-pro'), null, { paymentMethod: 'card' }), null);
   assert.equal((await checkoutWallet({ id: 1806 }, ['tg-stars-50', 'claude-pro'], null, { targetUsername: 'buyer' })).code, 'NO_RATE');
@@ -1577,11 +1577,11 @@ await test('legacy tgconfirm button: Stars order needs no live rate', async () =
   assert.equal(__test.fetchCalls.length, 0, 'no rate fetch on legacy Stars confirm');
   const texts = __test.apiCalls.map((c) => c.payload?.text ?? '').join('\n');
   assert.ok(!texts.includes('نرخ لحظه‌ای'), 'no rate error on legacy Stars confirm');
-  assert.match(texts, /270,000/);
+  assert.match(texts, /250,000/);
   assert.match(texts, /@xctea/);
   const orders = __test.store.get('orders:3002') ?? [];
   assert.equal(orders.length, 1);
-  assert.equal(orders[0].priceToman, 270000);
+  assert.equal(orders[0].priceToman, 250000);
   assert.equal(orders[0].targetUsername, 'xctea');
   assert.equal(orders[0].rateLocked, true);
 });
@@ -1597,7 +1597,7 @@ await test('legacy tgconfirm repeatedly: fat order history cannot break payment'
     id: `PB-OLD${i}`, userId: 3003, username: 'xctea', targetUsername: 'xctea',
     productId: 'tg-stars-50', nameFa: 'استارز تلگرام', nameEn: 'Telegram Stars',
     productSnapshot: { id: 'tg-stars-50', category: 'telegram', subcategory: 'tg-stars', nameFa: 'استارز تلگرام', nameEn: 'Telegram Stars', listPriceUsd: 0.75, tonAmount: null, pricing: 'toman', available: true, durationMonths: null, slaHours: null, badges: [] },
-    priceUsd: 0.75, priceTon: null, priceToman: 270000, paymentMethod: 'card',
+    priceUsd: 0.75, priceTon: null, priceToman: 250000, paymentMethod: 'card',
     discountCode: null, discount: 0, status: 'cancelled',
     activationStatus: 'not_started', timeline: [{ at: Date.now() - i * 1000, event: 'created', status: 'pending_payment' }],
     createdAt: Date.now() - (i + 2) * 3600000, expiresAt: Date.now() - i * 3600000,
@@ -1612,10 +1612,10 @@ await test('legacy tgconfirm repeatedly: fat order history cannot break payment'
       message: { chat: { id: 3003, type: 'private' }, message_id: 9 } });
     const texts = __test.apiCalls.map((c) => c.payload?.text ?? '').join('\n');
     assert.ok(!texts.includes('سفارش ساخته نشد'), `tap ${tap} must reach payment, got: ${texts.slice(0, 200)}`);
-    assert.match(texts, /270,000/);
+    assert.match(texts, /250,000/);
     const stored = __test.store.get('orders:3003');
     assert.ok(Buffer.byteLength(JSON.stringify(stored)) <= 65536, 'stored orders fit KV cap');
-    assert.ok(stored.some((o) => o.status === 'pending_payment' && o.priceToman === 270000), 'pending order persisted');
+    assert.ok(stored.some((o) => o.status === 'pending_payment' && o.priceToman === 250000), 'pending order persisted');
   }
   __test.kvMaxBytes = 0;
 });
@@ -1862,7 +1862,7 @@ await test('stars audit: every payment method tap, cart target, supersede, walle
     const orders=__test.store.get('orders:'+id)??[];
     assert.equal(orders.length,1,m+' one order');
     assert.equal(orders[0].targetUsername,'buyer_'+id,m+' target saved');
-    assert.equal(orders[0].priceToman,270000,m+' fixed price');
+    assert.equal(orders[0].priceToman,250000,m+' fixed price');
     assert.equal(orders[0].status,m==='wallet'?'paid':'pending_payment',m+' status');
     assert.ok(calls.some(c=>c.name==='editMessageText'||c.name==='sendMessage'),m+' visible result');
   }
@@ -1904,7 +1904,7 @@ await test('stars audit: every payment method tap, cart target, supersede, walle
     const r=await appEndpoint({action:'order:create',productId:'tg-stars-50',method:m,targetUsername:'target_user'},
       {initData:{user:{id,username:'buyer_'+id,first_name:'B'}}});
     assert.equal(r.order.targetUsername,'target_user','mini '+m+' target');
-    assert.equal(r.order.priceToman,270000,'mini '+m+' price');
+    assert.equal(r.order.priceToman,250000,'mini '+m+' price');
     assert.equal(r.order.status,m==='wallet'?'paid':'pending_payment','mini '+m+' status');
     if(m==='stars') assert.ok(r.invoiceLink&&r.stars>0,'mini stars invoice link');
   }
@@ -1917,22 +1917,26 @@ await test('stars audit: every payment method tap, cart target, supersede, walle
   assert.equal(miniCart.orders[0].status,'paid');
 });
 
-await test('topup presets and Stars conversion at fixed 5,400 toman', async () => {
+await test('topup presets and Stars conversion at fixed 5,000 toman', async () => {
   assert.deepEqual(TOPUP_PRESETS,[200000,500000,1000000,2000000,5000000,10000000]);
   const labels=addFundsView('fa',0).reply_markup.inline_keyboard.flat().map(b=>b.text);
   for(const label of ['200,000 تومان','500,000 تومان','1,000,000 تومان','2,000,000 تومان','5,000,000 تومان','10,000,000 تومان'])
     assert.ok(labels.some(x=>x.includes(label)),label);
-  assert.equal(starsForTopupToman(500000),93,'500k / 5,400 rounded up');
-  assert.equal(starsForTopupToman(270000),50);
+  assert.equal(starsForTopupToman(500000),100,'500k / 5,000 = 100 Stars');
+  assert.equal(starsForTopupToman(250000),50);
   // Top-up lives on home now: bot back goes home, profile keeps its link.
   const af=addFundsView('fa',0).reply_markup.inline_keyboard.flat();
   assert.ok(!af.some(b=>b.callback_data==='profile'),'addfunds back is not profile');
   assert.ok(af.some(b=>b.callback_data==='menu'),'addfunds goes home');
   assert.ok(profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'profile keeps topup link');
+  assert.ok(!profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='topups'),'profile has no separate topups entry');
+  assert.ok(af.some(b=>b.callback_data==='topups'),'topups list lives inside add-funds page');
+  assert.ok(topupsView([],'fa',0).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'topups back goes to add-funds');
   assert.ok(mainMenu('fa').inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'home has topup');
   const html=await (await import('node:fs/promises')).readFile(new URL('../dist/index.html',import.meta.url),'utf8');
   assert.ok(html.includes('${topupSection()}'),'mini app home has topup section');
   assert.ok(html.includes(`onclick="go('home')">\${icon('plus')} افزایش اعتبار`),'mini app profile links to home topup');
+  assert.ok(html.includes('شارژها')&&html.includes('S.profile.topups'),'mini app topup history inside topup section');
 });
 
 await test('direct TON: amount lock, on-chain match, replay, bot + miniapp check', async () => {
@@ -2002,17 +2006,17 @@ await test('direct TON: amount lock, on-chain match, replay, bot + miniapp check
     from: { id: 4403, username: 'buyer4403', first_name: 'B' },
     message: { chat: { id: 4403, type: 'private' }, message_id: 3 } });
   let view = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
-  assert.match(view.payload.text, /0\.45 TON/);
+  assert.match(view.payload.text, /0\.416666667 TON/);
   assert.ok(view.payload.text.includes(TON_PAYMENT_ADDRESS), 'wallet address shown');
   const storedOrder = __test.store.get('orders:4403').find((o) => o.status === 'pending_payment');
-  assert.equal(storedOrder.tonAmountNano, '450000000');
+  assert.equal(storedOrder.tonAmountNano, '416666667');
   assert.equal(storedOrder.tonComment, storedOrder.id);
   const btns = view.payload.reply_markup.inline_keyboard.flat();
-  assert.ok(btns.some((b) => b.url?.includes('app.tonkeeper.com/transfer/') && b.url.includes('amount=450000000') && b.url.includes(encodeURIComponent(storedOrder.id))), 'tonkeeper pay link');
+  assert.ok(btns.some((b) => b.url?.includes('app.tonkeeper.com/transfer/') && b.url.includes('amount=416666667') && b.url.includes(encodeURIComponent(storedOrder.id))), 'tonkeeper pay link');
   assert.ok(btns.some((b) => b.callback_data === `ton:check:order:${storedOrder.id}`), 'check button');
   // Bot check: on-chain transfer with comment = order id pays it.
   __test.fetchHandler = async (url) => String(url).includes('toncenter')
-    ? txFor(storedOrder.id, 450000000) : (() => { throw new Error('fallback not needed'); })();
+    ? txFor(storedOrder.id, 416666667) : (() => { throw new Error('fallback not needed'); })();
   __test.apiCalls.length = 0;
   await callbackHandler({ id: 'cb-ton-check', data: `ton:check:order:${storedOrder.id}`,
     from: { id: 4403, username: 'buyer4403', first_name: 'B' },
@@ -2026,11 +2030,11 @@ await test('direct TON: amount lock, on-chain match, replay, bot + miniapp check
   const created = await appEndpoint({ action: 'order:create', productId: 'tg-stars-50', method: 'ton', targetUsername: 'target_user' },
     { initData: { user: { id: 4404, username: 'buyer4404', first_name: 'B' } } });
   assert.equal(created.ton, true);
-  assert.equal(created.order.tonAmount, '0.45');
-  assert.ok(created.tonPaymentUrl.includes('amount=450000000'));
+  assert.equal(created.order.tonAmount, '0.416666667');
+  assert.ok(created.tonPaymentUrl.includes('amount=416666667'));
   __test.fetchHandler = async (url) => String(url).includes('toncenter')
     ? jsonResponse({ ok: true, result: [{ transaction_id: { lt: '9', hash: 'aGFzaDI=' }, utime: nowSec,
-        in_msg: { source: 'UQSender', destination: TON_PAYMENT_ADDRESS, value: '450000000', message: created.order.id } }] })
+        in_msg: { source: 'UQSender', destination: TON_PAYMENT_ADDRESS, value: '416666667', message: created.order.id } }] })
     : (() => { throw new Error('fallback not needed'); })();
   const checked = await appEndpoint({ action: 'ton:check', kind: 'order', id: created.order.id },
     { initData: { user: { id: 4404, username: 'buyer4404', first_name: 'B' } } });
