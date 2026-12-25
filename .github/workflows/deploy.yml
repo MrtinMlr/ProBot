@@ -58,8 +58,8 @@ jobs:
             echo "::error::TGCLOUD_TOKEN must be the Telegram Serverless token in app<id>:<secret> format (not the bot token)."
             exit 1
           fi
-          if [[ -z "$CARDGOZAR_API_KEY" ]]; then
-            echo "::error::CARDGOZAR_API_KEY is missing from GitHub Actions secrets. Refusing to deploy, because it would overwrite the live card-to-card key with an empty one."
+          if [[ "$CARDGOZAR_API_KEY" != cg_live_* ]]; then
+            echo "::error::CARDGOZAR_API_KEY must be the live key starting with cg_live_ (not the API secret). Refusing to deploy, because it would overwrite the working card-to-card key with a wrong one and payment links would fail with 401."
             exit 1
           fi
       - name: Check banner images are in the repo
