@@ -1,7 +1,7 @@
-import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord } from './orders.js';
+import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord, normalizeTonWallet } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
-import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, validateDiscountForUser } from './shop.js';
+import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, validateDiscountForUser } from './shop.js';
 import { loyaltyFor } from './extras.js';
 import { grantOrderRewards, revokeOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent, featureOn } from './features.js';
 import { journal, enqueueNotification, withLock } from './reliability.js';
@@ -54,7 +54,7 @@ export async function notifyPendingOrder(api, order, user = {}) {
       '🧾 سفارش جدید در انتظار پرداخت دستی', '',
       `🧾 شماره سفارش: ${order.id}`,
       `🛍 محصول: ${order.nameFa}`,
-      ...(order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
+      ...(order.targetWallet?[`👛 کیف پول مقصد: ${order.targetWallet}`]:order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
       `💵 مبلغ: ${order.priceTon ? `${order.priceTon} TON · ` : ''}$${order.priceUsd}${order.priceToman ? ` · ${order.priceToman.toLocaleString('en-US')} تومان` : ''}`,
       `💳 روش پرداخت: ${order.paymentMethod ?? '—'}`,
       `👤 مشتری: ${user.username ? '@' + user.username : (order.username ? '@' + order.username : (user.first_name ?? '—'))}`,
@@ -108,10 +108,12 @@ async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
   if (!Array.isArray(productIds) || !productIds.length) return { ok: false, code: 'EMPTY', orders: [] };
   const products = productIds.map((id) => shopProduct(id));
   if (products.some((p) => !isProductAvailable(p))) return { ok: false, code: 'UNAVAILABLE', orders: [] };
-  if (products.some((p) => isTelegramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')))
+  if (products.some((p) => isTelegramProduct(p) && !isGramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')))
+    return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
+  if (products.some((p) => isGramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')) && !normalizeTonWallet(opts.targetWallet))
     return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
   // Fixed-Toman Stars never need a live rate; only rate-priced items do.
-  if (!rate.usdToman && products.some((p) => !isStarsProduct(p))) return { ok: false, code: 'NO_RATE', orders: [] };
+  if (!rate.usdToman && products.some((p) => !isFixedTomanProduct(p))) return { ok: false, code: 'NO_RATE', orders: [] };
 
   // Promo + loyalty per product (better wins, no stacking) — wallet
   // checkout must honour an applied discount code exactly like Stars/card.
@@ -123,7 +125,7 @@ async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
     if (code) usedCodes.add(code);
     const usd = priceWithDiscount(p, discount, rate.tonUsd);
     const toman = priceTomanFor(p, rate, discount);
-    if (usd == null || toman == null) return { ok: false, code: 'NO_RATE', orders: [] };
+    if ((usd == null && !isGramProduct(p)) || toman == null) return { ok: false, code: 'NO_RATE', orders: [] };
     lines.push({ product: p, usd, toman, discount, code });
   }
   const discount = Math.max(...lines.map((l) => l.discount));
@@ -144,7 +146,7 @@ async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
       paymentMethod: 'wallet', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true,
-      checkoutId, checkoutIndex: i, targetUsername: opts.targetUsername ?? null,
+      checkoutId, checkoutIndex: i, targetUsername: opts.targetUsername ?? null, targetWallet: opts.targetWallet ?? null,
     });
     if (!order || order.status !== 'pending_payment' || order.priceToman !== lines[i].toman) {
       await cancelOrders(user.id, created);
@@ -188,17 +190,19 @@ async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
   const products = (productIds ?? []).map((id) => shopProduct(id));
   if (!products.length || products.some((p) => !isProductAvailable(p)))
     return { ok: false, code: 'UNAVAILABLE', orders: [] };
-  if (products.some((p) => isTelegramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')))
+  if (products.some((p) => isTelegramProduct(p) && !isGramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')))
     return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
-  if ((!Number.isFinite(rate.usdToman) || rate.usdToman <= 0) && products.some((p) => !isStarsProduct(p)))
+  if (products.some((p) => isGramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')) && !normalizeTonWallet(opts.targetWallet))
+    return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
+  if ((!Number.isFinite(rate.usdToman) || rate.usdToman <= 0) && products.some((p) => !isFixedTomanProduct(p)))
     return { ok: false, code: 'NO_RATE', orders: [] };
   const lines=[]; const usedCodes=new Set(); let discount=0;
   for (const prod of products){let {percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id);
    if(code&&usedCodes.has(code))({percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id,{excludePromo:true}));
    if(code)usedCodes.add(code); discount=Math.max(discount,lineDiscount);
-   const toman=priceTomanFor(prod,rate,lineDiscount); if(toman==null||finalPriceUsd(prod,rate.tonUsd)==null) return {ok:false,code:'NO_RATE',orders:[]}; lines.push({product:prod,discount:lineDiscount,code,toman});}
+   const toman=priceTomanFor(prod,rate,lineDiscount); if(toman==null||(finalPriceUsd(prod,rate.tonUsd)==null&&!isGramProduct(prod))) return {ok:false,code:'NO_RATE',orders:[]}; lines.push({product:prod,discount:lineDiscount,code,toman});}
   const totalToman=lines.reduce((s,l)=>s+l.toman,0);
-  const signature=productIds.join(',')+'|'+String(opts.targetUsername??'');
+  const signature=productIds.join(',')+'|'+String(opts.targetUsername??'')+'|'+String(opts.targetWallet??'');
   const recent=(await listOrders(user.id)).filter(o=>o.checkoutSignature===signature&&o.status==='pending_payment'&&Date.now()-o.createdAt<60000);
   if(recent.length===lines.length&&recent.every(o=>o.checkoutId===recent[0].checkoutId))
     return{ok:true,orders:recent.slice().reverse(),checkoutId:recent[0].checkoutId,discount,totalToman,duplicate:true};
@@ -208,7 +212,7 @@ async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
   const created = [];
   for (let i = 0; i < lines.length; i++) {
     const order = await createOrder(user, lines[i].product, rate, {
-      paymentMethod: 'card', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true, checkoutId, checkoutIndex: i, checkoutSignature: signature, targetUsername: opts.targetUsername ?? null,
+      paymentMethod: 'card', discount: lines[i].discount, discountCode: lines[i].code, allowDuplicate: true, checkoutId, checkoutIndex: i, checkoutSignature: signature, targetUsername: opts.targetUsername ?? null, targetWallet: opts.targetWallet ?? null,
     });
     if (!order) { await cancelOrders(user.id, created); return { ok: false, code: lines[i].code ? 'PROMO_RESERVED' : 'ORDER_FAILED', orders: [] }; }
     created.push(order);
@@ -322,7 +326,7 @@ async function refundOrderInner(api, userId, order) {
 
 export async function notifyPaidOrder(api,order,user={}){if(!order||order.status!=='paid')return;try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
  '✅ پرداخت موفق سفارش','',`🧾 شماره سفارش: ${order.id}`,`🛍 محصول: ${order.nameFa}`,
- ...(order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
+ ...(order.targetWallet?[`👛 کیف پول مقصد: ${order.targetWallet}`]:order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
  `💵 مبلغ: ${order.priceToman?order.priceToman.toLocaleString('en-US')+' تومان':''}${order.priceUsd?' · $'+order.priceUsd:''}`,
  `💳 روش پرداخت: ${order.paymentMethod??'—'}`,
  `👤 مشتری: ${user.username?'@'+user.username:(order.username?'@'+order.username:'—')}`,

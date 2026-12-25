@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -1159,10 +1159,20 @@ await test('main menu layout + support three options', async () => {
   const profRows = profileView({id:1},'fa',{}).reply_markup.inline_keyboard;
   assert.ok(profRows.length <= 4, 'compact profile fits phone screen');
   assert.deepEqual(profRows.at(-1).map(b=>b.callback_data), ['menu','menu'], 'profile back/home row');
-  const grouped = ['wallet','rewards','shopping','more'].flatMap(x=>profileGroupView(x,'fa').reply_markup.inline_keyboard.flat().map(b=>b.callback_data));
-  for (const cbName of ['addfunds','ledger','topups','apikey','promo','invite','spin','gift','purchases','cart','favorites:profile','renewals','ticket','support','settings','info'])
+  const grouped = ['rewards','shopping','more'].flatMap(x=>profileGroupView(x,'fa').reply_markup.inline_keyboard.flat().map(b=>b.callback_data));
+  for (const cbName of ['invite','gift','purchases','cart','favorites:profile','renewals','settings','info'])
     assert.ok(grouped.includes(cbName), cbName+' reachable from compact profile');
-  for (const x of ['wallet','rewards','shopping','more'])
+  for (const cbName of ['promo','spin','ticket','support'])
+    assert.ok(!grouped.includes(cbName), cbName+' removed from profile groups');
+  assert.ok(prof.includes('apikey'), 'API key on profile');
+  assert.ok(addFundsView('fa',0).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='ledger'), 'ledger inside add funds');
+  assert.ok(!addFundsView('fa',0).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='topups'), 'topups button removed');
+  const supRows2 = supportView('fa').reply_markup.inline_keyboard;
+  assert.equal(supRows2.at(-2)[0].callback_data, 'ticket:new', 'ticket at bottom of support');
+  const profCap = profileView({id:7404680630,username:'xctea'},'fa',{balance:0,spent:0,successfulOrders:0,joinDate:Date.parse('2026-12-23')}).caption;
+  assert.ok(profCap.indexOf('نام کاربری') < profCap.indexOf('شناسه تلگرام'), 'username before id');
+  assert.match(profCap, /سفارش‌های موفق: 0/); assert.doesNotMatch(profCap, /🧾 سفارش‌ها:/);
+  for (const x of ['rewards','shopping','more'])
     assert.deepEqual(profileGroupView(x,'fa').reply_markup.inline_keyboard.at(-1).map(b=>b.callback_data), ['profile','menu'], x+' back/home');
   // Profile sits on the right (second in the row renders right).
   assert.equal(rows[2][1].callback_data, 'profile');
@@ -1192,9 +1202,9 @@ await test('main menu layout + support three options', async () => {
   const media = __test.apiCalls.filter((c) => c.name === 'editMessageMedia').at(-1);
   assert.match(media.payload.media.media, /menu-banner\.jpg$/);
   const sup = supportView('fa').reply_markup.inline_keyboard;
-  assert.equal(sup[0][0].callback_data,'ticket:new');
-  assert.equal(sup[1][0].url,'https://t.me/prmpli');
-  assert.equal(sup[2][0].url,'https://t.me/pgapy');
+  assert.equal(sup[0][0].url,'https://t.me/prmpli');
+  assert.equal(sup[1][0].url,'https://t.me/pgapy');
+  assert.equal(sup[2][0].callback_data,'ticket:new');
 });
 
 
@@ -1429,7 +1439,7 @@ await test('martin list: default fa, exact live price, popular 10, catalog/profi
   const prof = profileView({ id: 1601, first_name: 'M' }, 'fa', { balance: 0, spent: 0, orders: 0, paidCount: 0 });
   const cbs = prof.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
   for (const gone of ['vip', 'status', 'terms', 'preorder']) assert.ok(!cbs.includes(gone), gone + ' removed from profile');
-  assert.ok(profileGroupView('wallet','fa').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='ledger'), 'ledger kept in wallet group');
+  assert.ok(addFundsView('fa',0).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='ledger'), 'ledger kept inside add funds');
   const infoCbs = infoView('fa').reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
   assert.ok(infoCbs.includes('terms'), 'terms kept inside Information');
 });
@@ -1522,14 +1532,29 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.equal(o1.priceTon, 43.6836); assert.equal(o1.tonUsdRate, 0.73);
   assert.equal(o1.priceUsd, 31.89);
   assert.equal(o1.priceToman, priceTomanFor(prem, rates));
-  // TON package: pay 1.1 TON worth for 1 TON (+10%), USD equiv at live rate
+  // Gram (TON): fixed 250,000 Toman each, no live rate needed
   const ton1 = shopProduct('tg-ton-1');
-  assert.equal(finalPriceTon(ton1, 0.73), 1.1);
-  assert.equal(finalPriceUsd(ton1, 0.73), 0.8);
-  assert.equal(finalPriceUsd(ton1), null, 'fail closed without live TON rate');
-  const o2 = await createOrder({ id: 1802 }, ton1, rates, { paymentMethod: 'card' });
-  assert.equal(o2.priceTon, 1.1); assert.equal(o2.priceToman, 232469);
-  assert.equal(await createOrder({ id: 1803 }, ton1, 289500, { paymentMethod: 'card' }), null, 'no TON rate, no order');
+  assert.equal(ton1.nameFa, '1 عدد گرام(تون)');
+  assert.equal(finalPriceTon(ton1, 0.73), null, 'Gram not TON-priced');
+  assert.equal(priceTomanFor(ton1, null), 250000);
+  assert.equal(priceTomanFor(shopProduct('tg-ton-5'), null), 1250000);
+  assert.equal(priceTomanFor(shopProduct('tg-ton-custom-3'), null), 750000);
+  assert.equal(shopProduct('tg-ton-custom-0'), null, 'gram custom min 1');
+  const o2 = await createOrder({ id: 1802 }, ton1, null, { paymentMethod: 'card', targetWallet: 'UQDOneSaPq_ncFkOIGL0aOXWS9RkjDQysIy61ct-NTiPmG2k' });
+  assert.equal(o2.priceTon, null); assert.equal(o2.priceToman, 250000);
+  assert.equal(o2.targetWallet, 'UQDOneSaPq_ncFkOIGL0aOXWS9RkjDQysIy61ct-NTiPmG2k');
+  const gramList = await shopTelegramGramView('fa');
+  assert.match(gramList.photo, /gram-banner\.jpg$/);
+  assert.equal(gramList.reply_markup.inline_keyboard[0][0].callback_data, 'shop:gram-custom', 'gram custom first');
+  assert.ok(gramList.reply_markup.inline_keyboard.flat().some(b=>b.text==='1 عدد گرام(تون): 250,000 تومان'), 'clean gram button');
+  const gramView = await shopProductView(ton1, 'fa', 'ProBotTest', false);
+  assert.match(gramView.photo, /gram-banner\.jpg$/);
+  assert.match(gramView.caption, /گرام\(تون\)/);
+  const gramInvoice = await invoiceView(ton1, 'fa', 0, 0);
+  const gramMethods = gramInvoice.reply_markup.inline_keyboard.flat().map(b=>b.callback_data);
+  assert.ok(!gramMethods.some(c=>c==='shop:pay:ton:tg-ton-1'||c==='shop:pay:stars:tg-ton-1'), 'gram cannot pay TON/Stars');
+  assert.match(telegramTargetPromptView(ton1,'fa','card','buyer').text, /آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید/);
+  assert.ok(telegramTargetPromptView(ton1,'fa','card','buyer').reply_markup.inline_keyboard.flat().some(b=>/برای همین اکانت ارسال کن/.test(b.text)));
   const view = await shopProductView(prem, 'fa', 'ProBotTest', false);
   assert.match(view.text, /43\.6836 TON/, 'product page shows TON price');
   assert.doesNotMatch(view.text, /کارمزد/, 'no fee lecture on product page');
@@ -1938,7 +1963,8 @@ await test('topup presets and Stars conversion at fixed 5,000 toman', async () =
   assert.ok(af.some(b=>b.callback_data==='menu'),'addfunds goes home');
   assert.ok(profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'profile keeps topup link');
   assert.ok(!profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='topups'),'profile has no separate topups entry');
-  assert.ok(af.some(b=>b.callback_data==='topups'),'topups list lives inside add-funds page');
+  assert.ok(!af.some(b=>b.callback_data==='topups'),'topups button removed from add-funds');
+  assert.ok(af.some(b=>b.callback_data==='ledger'),'ledger inside add-funds');
   assert.ok(topupsView([],'fa',0).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'topups back goes to add-funds');
   assert.ok(mainMenu('fa').inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'home has topup');
   const html=await (await import('node:fs/promises')).readFile(new URL('../dist/index.html',import.meta.url),'utf8');

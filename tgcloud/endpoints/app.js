@@ -1,8 +1,8 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
@@ -21,14 +21,14 @@ import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setB
 const pub = (p, rates, sold = {}, favorites = []) => ({
   id: p.id, category: p.category, subcategory: p.subcategory ?? null,
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
-  pricing: p.subcategory === 'tg-stars' ? 'toman' : isTelegramProduct(p) ? 'ton' : 'usd', tonAmount: p.tonAmount ?? null, starsAmount: p.starsAmount ?? null,
+  pricing: isFixedTomanProduct(p) ? 'toman' : isTelegramProduct(p) ? 'ton' : 'usd', tonAmount: p.tonAmount ?? null, starsAmount: p.starsAmount ?? null,
   priceTon: finalPriceTon(p, rates?.tonUsd),
   priceUsd: finalPriceUsd(p, rates?.tonUsd), listUsd: p.priceUsd ?? null,
   priceToman: priceTomanFor(p, rates),
   stars: finalPriceUsd(p, rates?.tonUsd) ? starsForUsd(finalPriceUsd(p, rates?.tonUsd)) : null, apiCompany: p.apiCompany ?? null, apiInputPer1M: p.apiInputPer1M ?? null, apiOutputPer1M: p.apiOutputPer1M ?? null, sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
 });
 const orderPub = (o) => o && ({
-  id: o.id, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, productId: o.productId ?? null,
+  id: o.id, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, targetWallet: o.targetWallet ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman, priceTon: o.priceTon ?? null,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
   paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
@@ -176,11 +176,14 @@ export default async function (input, ctx) {
       const { items: ids, error: cartErr } = await getCartResult(user.id);
       if (cartErr) throw new EndpointError('سبد خرید موقتاً قابل خواندن نیست؛ چیزی کم نشد.', { code: 'CART_ERROR' });
       if (!ids.length) throw new EndpointError('سبد خرید خالیه.');
-      const targetUsername=ids.some((id)=>isTelegramProduct(shopProduct(id)))?normalizeTelegramUsername(input.targetUsername):null;
-      if (ids.some((id)=>isTelegramProduct(shopProduct(id)))&&!targetUsername)
+      const targetWallet=ids.some((id)=>isGramProduct(shopProduct(id)))?normalizeTonWallet(input.targetWallet??input.targetUsername):null;
+      const targetUsername=targetWallet?null:normalizeTelegramUsername(input.targetUsername);
+      if (ids.some((id)=>isTelegramProduct(shopProduct(id))&&!isGramProduct(shopProduct(id)))&&!targetUsername)
         throw new EndpointError('آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
-      if (!rate && ids.some((id) => !isStarsProduct(shopProduct(id)))) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
-      const r = await checkoutWallet(user, ids, rates, {targetUsername});
+      if (ids.some((id)=>isGramProduct(shopProduct(id)))&&!targetUsername&&!targetWallet)
+        throw new EndpointError('آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید.',{code:'TARGET_USERNAME_REQUIRED'});
+      if (!rate && ids.some((id) => !isFixedTomanProduct(shopProduct(id)))) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
+      const r = await checkoutWallet(user, ids, rates, {targetUsername,targetWallet});
       if (!r.ok) {
         const msg = { INSUFFICIENT: 'موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.',
           PROMO_RESERVED: 'کد تخفیف برای سفارش دیگه‌ای رزرو شده؛ چیزی کم نشد.',
@@ -220,20 +223,22 @@ export default async function (input, ctx) {
       if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
       if (input.method === 'trx') throw new EndpointError('پرداخت با ترون (TRX) فعلاً حذف شده؛ تتر روی شبکه TON خودکار فعاله.', { code: 'TRX_REMOVED' });
       const method = ['wallet', 'stars', 'card', 'usdt', 'ton'].includes(input.method) ? input.method : 'card';
-      const targetUsername=isTelegramProduct(p)?normalizeTelegramUsername(input.targetUsername):null;
-      if(isTelegramProduct(p)&&!targetUsername)throw new EndpointError('آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
-      await cancelSupersededPending(user.id, p.id, targetUsername, method);
+      if(isGramProduct(p)&&['ton','stars'].includes(method))throw new EndpointError('گرام(تون) با تون یا استارز قابل پرداخت نیست؛ کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.',{code:'METHOD_NOT_ALLOWED'});
+      const targetWallet=isGramProduct(p)?normalizeTonWallet(input.targetWallet??input.targetUsername):null;
+      const targetUsername=targetWallet?null:isTelegramProduct(p)?normalizeTelegramUsername(input.targetUsername):null;
+      if(isTelegramProduct(p)&&!targetUsername&&!targetWallet)throw new EndpointError(isGramProduct(p)?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید.':'آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
+      await cancelSupersededPending(user.id, p.id, targetUsername, method, targetWallet);
       if (method === 'wallet') {
-        if (!rate && !isStarsProduct(p)) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
-        const r = await checkoutWallet(user, [p.id], rates, {targetUsername});
+        if (!rate && !isFixedTomanProduct(p)) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
+        const r = await checkoutWallet(user, [p.id], rates, {targetUsername,targetWallet});
         if (!r.ok) throw new EndpointError(r.code === 'INSUFFICIENT' ? 'موجودی کیف پول کافی نیست. اول افزایش اعتبار بده.' : r.code === 'PROMO_RESERVED' ? 'کد تخفیف برای سفارش دیگه‌ای رزرو شده؛ چیزی کم نشد.' : 'خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.', { code: r.code });
         await notifyPaidOrder(api,r.orders[0],user); return { ok: true, order: orderPub(r.orders[0]), profile: await profile(user) };
       }
       let info = await effectiveDiscountInfo(user.id, p.id);
-      let order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: info.code, targetUsername });
+      let order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: info.code, targetUsername, targetWallet });
       if (!order && info.code) {
         info = await effectiveDiscountInfo(user.id, p.id, { excludePromo: true });
-        order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: null, targetUsername });
+        order = await createOrder(user, p, rates, { paymentMethod: method, discount: info.percent, discountCode: null, targetUsername, targetWallet });
       }
       if (!order) throw new EndpointError('ثبت سفارش انجام نشد. دوباره تلاش کن.');
       if (method === 'card' && order.priceToman && order.status === 'pending_payment') {

@@ -386,7 +386,7 @@ async function guard(fn){
   if(busy) return; busy = true;
   // Restore each button to ITS prior state: unavailable products etc.
   // must stay disabled after the operation finishes.
-  const btns=[...document.querySelectorAll('button')];
+  const btns=[...document.querySelectorAll('button')].filter(b=>!b.closest('#nav'));
   const prior=btns.map(b=>b.disabled);
   btns.forEach(b=>b.disabled=true);
   try{ await fn(); }catch(e){ toast(e.message); }
@@ -399,15 +399,27 @@ function renderNav(){
 }
 function go(id){ tab=id; renderNav(); render(); window.scrollTo({top:0}); }
 function skeletons(n=6){ return `<div class="grid">${'<div class="skel"></div>'.repeat(n)}</div>`; }
+let refreshSeq=0;
 async function refresh(){
+  const seq=++refreshSeq;
   if(!S) $('#app').innerHTML = skeletons();
-  S = await call('bootstrap');
+  const fresh = await call('bootstrap');
+  if(seq!==refreshSeq) return;
+  S = fresh;
   $('#ratePill').textContent = S.usdToman ? fmt(S.usdToman)+' تومان' : '—';
   if(cat==='popular') products = S.popular;
   renderNav(); render();
 }
 
+const isGram=p=>p.subcategory==='tg-ton';
 function productCard(p){
+  if(isGram(p)) return `<div class="card pcard">
+  <img src="gram-banner.jpg" alt="Gram" style="width:100%;border-radius:12px;display:block">
+  <h3>${fmt(p.tonAmount)} عدد گرام(تون)</h3>
+  <div class="muted">${esc(p.descriptionFa||'')}</div>
+  <div class="price">${fmt(p.priceToman)} <span class="cur">تومان</span></div>
+  <div class="row"><button class="act" ${p.available?'':'disabled'} onclick="openBuy('${p.id}')">خرید</button>
+  <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div></div>`;
   return `<div class="card pcard">
   <div class="ptop">${plogo(p)}<button class="fav ${p.favorite?'on':''}" aria-label="علاقه‌مندی" onclick="toggleFav('${p.id}',this)">${icon('heart')}</button></div>
   <h3>${esc(p.nameFa)}</h3>
@@ -441,6 +453,7 @@ function viewShop(){
       <option value="">هر قیمتی</option><option value="10" ${filter.maxUsd==='10'?'selected':''}>تا $۱۰</option><option value="30" ${filter.maxUsd==='30'?'selected':''}>تا $۳۰</option><option value="100" ${filter.maxUsd==='100'?'selected':''}>تا $۱۰۰</option></select>
   </div>
   ${S.maintenance?'<div class="card">فروشگاه موقتاً در حال تعمیره.</div>':''}
+  ${cat==='telegram'?`<div class="card"><img src="gram-banner.jpg" alt="Gram" style="width:100%;border-radius:12px;display:block"><h3>💎 گرام(تون) دلخواه</h3><p class="muted">دونه‌ای ۲۵۰ هزار تومان، حداقل ۱ عدد.</p><div class="row"><input id="gramCustomAmt" inputmode="numeric" placeholder="تعداد گرام(تون) — حداقل ۱"><button class="act" onclick="openGramCustom()">خرید</button></div></div>`:''}
   <div class="grid">${products.map(productCard).join('')||'<div class="empty"><span class="big">'+icon('search')+'</span>محصولی با این فیلتر پیدا نشد.</div>'}</div>
   <p class="muted">خدمت فعال‌سازی اشتراک: قیمت رسمی + ۱۰٪ سود، با نرخ زنده دلار بازار آزاد و بدون رند؛ محصولات تلگرام با نرخ زنده تون.</p>`;
 }
@@ -484,19 +497,25 @@ const METHODS=[
   ['usdt','coins','تتر روی TON (USDT)','پرداخت مستقیم و بررسی خودکار'],
   ['ton','gem','تون TON','پرداخت مستقیم و بررسی خودکار'],
 ];
+function openGramCustom(){
+  const n=Math.floor(Number((document.getElementById('gramCustomAmt')?.value||'').replace(/[^0-9]/g,'')));
+  if(!n||n<1) return toast('حداقل ۱ عدد گرام(تون) وارد کن.');
+  const prod={id:'tg-ton-custom-'+n,category:'telegram',subcategory:'tg-ton',tonAmount:n,nameFa:n+' عدد گرام(تون) (دلخواه)',priceToman:n*250000,priceUsd:null,priceTon:null,stars:null,available:true,durationMonths:0,descriptionFa:'گرام(تون) دونه‌ای ۲۵۰ هزار تومان.'};
+  products=[prod,...products.filter(x=>x.id!==prod.id)]; openBuy(prod.id);
+}
 function openBuy(id){
   const p=products.find(x=>x.id===id) || S.popular.find(x=>x.id===id);
   if(!p) return;
   openSheet(`<div class="card-head">${plogo(p,'lg')}<div><h3>${esc(p.nameFa)}</h3><div class="muted">${p.duration==='year'?'اشتراک یک‌ساله':'اشتراک یک‌ماهه'} · فعال‌سازی روی اکانت شما</div></div></div>
   <div class="kv"><span>مبلغ قابل پرداخت</span><b>${p.priceTon!=null?fmtTon(p.priceTon)+' TON · ':''}${fmt(p.priceToman)} تومان</b></div>
-  <div class="kv"><span>دلاری / استارز</span><b>$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)}</b></div>
+  ${isGram(p)?'':`<div class="kv"><span>دلاری / استارز</span><b>$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)}</b></div>`}
   <div class="kv"><span>موجودی کیف پول</span><b>${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</b></div>
   <div class="row"><input id="promoCode" placeholder="کد تخفیف (اگه داری)" autocomplete="off">
   <button class="ghost" onclick="applyPromo('${p.id}')">اعمال کد</button></div>
   <p class="muted" id="promoMsg"></p>
-  ${p.category==='telegram'?`<div class="row"><input id="targetUsername" placeholder="آیدی اکانت مقصد، مثال @username" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnUsername()">✅ برای همین اکانت فعال کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و آیدی اشتباه یا تغییرش بعد از خرید ممکنه قابل برگشت نباشه.</p>`:''}
+  ${p.category==='telegram'?`<div class="row"><input id="targetUsername" placeholder="${isGram(p)?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر':'آیدی اکانت مقصد، مثال @username'}" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnUsername()">✅ برای همین اکانت ارسال کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و آیدی اشتباه یا تغییرش بعد از خرید ممکنه قابل برگشت نباشه.</p>`:''}
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
-  ${METHODS.map(([m,ic,t,d])=>`<button class="method" data-m="${m}" onclick="buy('${p.id}','${m}')"><span class="ic">${icon(ic)}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
+  ${METHODS.filter(([m])=>!isGram(p)||!['ton','stars'].includes(m)).map(([m,ic,t,d])=>`<button class="method" data-m="${m}" onclick="buy('${p.id}','${m}')"><span class="ic">${icon(ic)}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
 }
 function useOwnUsername(){
@@ -516,10 +535,13 @@ async function applyPromo(id){ await guard(async()=>{
 async function buy(id,method){ await guard(async()=>{
   const p=products.find(x=>x.id===id)||S.popular.find(x=>x.id===id);
   let targetUsername=null;
-  if(p?.category==='telegram'){targetUsername=(document.getElementById('targetUsername')?.value||'').trim().replace(/^@/,'');
-    if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(targetUsername))return toast('آیدی اکانت مقصد معتبر نیست.');
+  let targetWallet=null;
+  if(p?.category==='telegram'){const raw=(document.getElementById('targetUsername')?.value||'').trim();
+    if(isGram(p)&&/^(?:[EU]Q[A-Za-z0-9_-]{46}|-?\d+:[0-9a-fA-F]{64})$/.test(raw)) targetWallet=raw;
+    else { targetUsername=raw.replace(/^@/,'');
+      if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(targetUsername))return toast(isGram(p)?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید.':'آیدی اکانت مقصد معتبر نیست.'); }
 }
-  const r=await call('order:create',{productId:id,method,targetUsername});
+  const r=await call('order:create',{productId:id,method,targetUsername,targetWallet});
   closeSheet();
   if(r.invoiceLink){ tg.openInvoice(r.invoiceLink,(st)=>{ toast(st==='paid'?'پرداخت موفق ✅':'وضعیت پرداخت: '+st); refresh(); }); }
   else if(r.ton){ await refresh(); go('services'); openTonSheet('order',r.order); }
@@ -539,9 +561,6 @@ function viewHome(){
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button>
 </div></div>
   ${topupSection()}
-  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎡 گردونه روزانه</h3>
-  <p class="muted">${p.spin?.spunToday?(p.spin.percent?`امروز ${fmt(p.spin.percent)}٪ تخفیف گرفتی؛ روی خرید بعدی خودکار اعمال می‌شه.`:'امروز چرخوندی؛ فردا دوباره شانس داری.'):'هر روز یه چرخش رایگان، تا ۱۵٪ تخفیف روی خرید بعدی.'}</p>
-  ${p.spin?.spunToday?'':'<div class="row"><button class="act" onclick="spinGo()">🎡 بچرخون</button></div>'}</div>
   <h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
   <h3 class="sec"><span class="sec-ic">${icon('flame')}</span>محبوب‌ها</h3>
   <div class="grid">${S.popular.slice(0,10).map(productCard).join('')}</div>
@@ -578,7 +597,7 @@ function viewCart(){
   <div class="kv"><span>مجموع سبد</span><b>${fmt(c.totalToman)} تومان</b></div>
   <div class="kv"><span>موجودی کیف پول</span><b>${c.balance==null?'نامشخص':fmt(c.balance)+' تومان'}</b></div>
   ${c.balance!=null&&c.totalToman!=null&&c.balance<c.totalToman?'<p class="muted">موجودی برای همه سبد کافی نیست؛ اول افزایش اعتبار بده.</p>':''}
-  ${c.items.some(i=>i.category==='telegram')?`<div class="row"><input id="cartTargetUsername" placeholder="آیدی اکانت مقصد، مثال @username" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnCartUsername()">✅ برای همین اکانت فعال کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی محصولات تلگرام برای همین اکانت انجام می‌شه.</p>`:''}
+  ${c.items.some(i=>i.category==='telegram')?`<div class="row"><input id="cartTargetUsername" placeholder="${c.items.some(i=>isGram(i))?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر':'آیدی اکانت مقصد، مثال @username'}" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnCartUsername()">✅ برای همین اکانت ارسال کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی محصولات تلگرام برای همین اکانت انجام می‌شه.</p>`:''}
   <div class="row"><button class="act" onclick="checkout()">پرداخت همه با کیف پول</button>
   <button class="ghost" onclick="clearCart()">خالی کردن</button></div></div>`;
 }
@@ -591,12 +610,14 @@ function useOwnCartUsername(){
   toast('یوزرنیم خودت گذاشته شد ✅');
 }
 async function checkout(){ await guard(async()=>{
-  let targetUsername=null;
+  let targetUsername=null,targetWallet=null;
   if(S.cart.items.some(i=>i.category==='telegram')){
-    targetUsername=(document.getElementById('cartTargetUsername')?.value||'').trim().replace(/^@/,'');
-    if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(targetUsername))return toast('آیدی اکانت مقصد معتبر نیست.');
+    const raw=(document.getElementById('cartTargetUsername')?.value||'').trim();
+    if(S.cart.items.some(i=>isGram(i))&&/^(?:[EU]Q[A-Za-z0-9_-]{46}|-?\d+:[0-9a-fA-F]{64})$/.test(raw)) targetWallet=raw;
+    else { targetUsername=raw.replace(/^@/,'');
+      if(!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(targetUsername))return toast('آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید.'); }
   }
-  await call('cart:checkout',{targetUsername}); toast('خرید انجام شد ✅'); await refresh(); go('services'); }); }
+  await call('cart:checkout',{targetUsername,targetWallet}); toast('خرید انجام شد ✅'); await refresh(); go('services'); }); }
 
 function topupSection(){
   const st={paid:'پرداخت‌شده',pending_payment:'در انتظار پرداخت',cancelled:'لغوشده',expired:'منقضی‌شده',refunded:'بازپرداخت‌شده'};
@@ -937,7 +958,7 @@ setInterval(async()=>{
       $('#ratePill').textContent=fmt(S.usdToman)+' تومان';
       const reprice=(p)=>{ if(!p||p.pricing==='toman') return; // Stars: fixed 5,000 Toman each
         if(p.pricing==='ton'){ // Premium/Stars: USD list fixed, TON amount moves; TON packages: amount fixed, USD moves
-          if(p.tonAmount){ p.priceTon=Math.round(p.tonAmount*1.1*(1-(p.discount||0)/100)*10000)/10000; p.priceUsd=S.tonUsd?Math.round(p.priceTon*S.tonUsd*100)/100:p.priceUsd; }
+          if(p.tonAmount&&p.subcategory!=='tg-ton'){ p.priceTon=Math.round(p.tonAmount*1.1*(1-(p.discount||0)/100)*10000)/10000; p.priceUsd=S.tonUsd?Math.round(p.priceTon*S.tonUsd*100)/100:p.priceUsd; }
           else if(S.tonUsd&&p.priceUsd!=null) p.priceTon=Math.round(p.priceUsd/S.tonUsd*10000)/10000;
           if(p.priceTon!=null&&S.tonToman) p.priceToman=Math.round(p.priceTon*S.tonToman);
         } else if(p.priceUsd!=null&&S.usdToman) p.priceToman=Math.round(p.priceUsd*S.usdToman); };

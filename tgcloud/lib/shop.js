@@ -82,7 +82,11 @@ export const groupProducts = (groupId) => {
 export const SERVICE_MARGIN = 0.10;
 // Telegram Stars: fixed price, 5,000 Toman each (Martin, 2026-12-25).
 export const STARS_TOMAN_EACH = 5000;
+// Gram (TON): fixed price, 250,000 Toman each (Martin, 2026-12-25).
+export const GRAM_TOMAN_EACH = 250000;
 export const isStarsProduct = (product) => product?.subcategory === 'tg-stars' && Number(product?.starsAmount) > 0;
+export const isGramProduct = (product) => product?.subcategory === 'tg-ton' && Number(product?.tonAmount) > 0;
+export const isFixedTomanProduct = (product) => isStarsProduct(product) || isGramProduct(product);
 export const isTelegramProduct = (product) => product?.category === 'telegram';
 // Telegram products are priced in TON: Premium/Stars have a USD list price
 // (Fragment) converted at the LIVE TON/USD rate; TON packages carry a fixed
@@ -94,13 +98,14 @@ export const basePriceTon = (product, tonUsd) => {
   return Number(tonUsd) > 0 && Number(product.priceUsd) > 0 ? product.priceUsd / tonUsd : null;
 };
 export const finalPriceTon = (product, tonUsd, discount = 0) => {
-  if (isStarsProduct(product)) return null; // Stars are fixed-Toman, not TON-priced
+  if (isFixedTomanProduct(product)) return null; // Stars/Gram are fixed-Toman, not TON-priced
   const base = basePriceTon(product, tonUsd);
   if (base == null) return null;
   const d = Math.min(90, Math.max(0, Number(discount) || 0));
   return Math.round(base * (1 + SERVICE_MARGIN) * (1 - d / 100) * 10000) / 10000;
 };
 export const finalPriceUsd = (product, tonUsd = null) => {
+  if (isGramProduct(product)) return null; // fixed Toman; USD shown only via live rate where needed
   if (Number(product?.tonAmount) > 0)
     return Number(tonUsd) > 0 ? Math.round(product.tonAmount * tonUsd * (1 + SERVICE_MARGIN) * 100) / 100 : null;
   return Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
@@ -111,9 +116,11 @@ export const normalizeRates = (rates) => typeof rates === 'number'
   : { usdToman: rates?.usdToman ?? null, tonUsd: rates?.tonUsd ?? null,
       tonToman: rates?.tonToman ?? (rates?.tonUsd && rates?.usdToman ? rates.tonUsd * rates.usdToman : null) };
 export const priceTomanFor = (product, rates, discount = 0) => {
-  if (isStarsProduct(product)) {
+  if (isFixedTomanProduct(product)) {
     const d = Math.min(90, Math.max(0, Number(discount) || 0));
-    return Math.round(product.starsAmount * STARS_TOMAN_EACH * (1 - d / 100));
+    const each = isGramProduct(product) ? GRAM_TOMAN_EACH : STARS_TOMAN_EACH;
+    const amount = isGramProduct(product) ? product.tonAmount : product.starsAmount;
+    return Math.round(amount * each * (1 - d / 100));
   }
   const r = normalizeRates(rates);
   if (isTelegramProduct(product)) {
@@ -416,7 +423,7 @@ const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => {
     : subcategory === 'tg-premium'
       ? [`تلگرام پریمیوم ${durationFa(months)}، به‌صورت هدیه روی اکانت شما.`, `Telegram Premium for ${durationEn(months)}, gifted to your account.`]
       : subcategory === 'tg-ton'
-        ? ['خرید تون‌کوین با قیمت زنده تون.', 'Toncoin at the live TON rate.']
+        ? [`گرام(تون) برای پرداخت‌های داخل تلگرام و ولت تون؛ دونه‌ای ۲۵۰ هزار تومان، بدون نیاز به رمز عبور. آیدی اکانت یا آدرس کیف پول مقصد رو بده تا همون‌جا ارسال بشه.`, `Gram (TON) at a fixed 250,000 Toman each. Give your account username or wallet address and it is sent there.`]
         : CATEGORY_DESC[category] ?? ['اشتراک رسمی، فعال‌سازی توسط ما.', 'Official subscription, activated by us.'];
   return {
   id, category, ...(subcategory ? { subcategory } : {}), ...(starsN ? { starsAmount: starsN } : {}), nameEn, nameFa, priceUsd, sold: 0, available: true,
@@ -424,8 +431,8 @@ const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => {
   badges: [...(POPULAR_SET.has(id) ? ['popular'] : []), ...(NEW_SET.has(id) ? ['new'] : [])],
   descriptionFa: desc[0], descriptionEn: desc[1],
   warrantyFa: 'اگه فعال نشد، مبلغ کامل برمی‌گرده.', warrantyEn: 'Full refund if activation fails.',
-  formatFa: subcategory === 'tg-stars' ? 'ارسال به اکانت تلگرام شما' : 'فعال‌سازی روی اکانت شما',
-  formatEn: subcategory === 'tg-stars' ? 'Sent to your Telegram account' : 'Activation on your account',
+  formatFa: subcategory === 'tg-stars' ? 'ارسال به اکانت تلگرام شما' : subcategory === 'tg-ton' ? 'ارسال به آیدی اکانت یا آدرس کیف پول شما' : 'فعال‌سازی روی اکانت شما',
+  formatEn: subcategory === 'tg-stars' ? 'Sent to your Telegram account' : subcategory === 'tg-ton' ? 'Sent to your account username or wallet address' : 'Activation on your account',
   details: [],
   };
 };
@@ -589,7 +596,7 @@ export const SHOP_PRODUCTS = [
   officialPlan("soundcloud-goplus", "soundcloud", null, "SoundCloud Go+ — 1 month", "ساوندکلاد گو پلاس — یک ماه", 11.99),
   // Telegram subcategories: Stars (Fragment $0.015/Star list), Premium, TON packages priced in TON at the live rate.
   ...[50,75,100,150,250,350,500,750,1000,1500,2500].map((n)=>officialPlan(`tg-stars-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars`,`استارز تلگرام — ${n} استارز`,Math.round(n*1.5)/100)),
-  ...[1,5,10].map((n)=>({ ...officialPlan(`tg-ton-${n}`,"telegram","tg-ton",`Toncoin (TON) — ${n} TON`,`تون‌کوین — ${n} تون`,null), tonAmount:n, durationMonths:0 })),
+  ...[1,5,10].map((n)=>({ ...officialPlan(`tg-ton-${n}`,"telegram","tg-ton",`Gram (TON) — ${n}`,`${n} عدد گرام(تون)`,null), tonAmount:n, durationMonths:0 })),
   officialPlan("youtube-family", "youtube", null, "YouTube Premium Family — 1 month", "یوتیوب پریمیوم خانوادگی — یک ماه", 26.99),
   officialPlan("lovable-pro", "lovable", null, "Lovable Pro (100 credits) — 1 month", "لاوابل پرو (۱۰۰ اعتبار) — یک ماه", 25),
   officialPlan("lovable-pro-year", "lovable", null, "Lovable Pro (100 credits) — 1 year", "لاوابل پرو (۱۰۰ اعتبار) — یک سال", 250),
@@ -610,7 +617,7 @@ export const shopProducts = (category, subcategory=null) => SHOP_PRODUCTS.filter
 export const TELEGRAM_SUBCATEGORIES = [
   { id:'tg-stars', icon:'⭐', name:'Telegram Stars', nameFa:'خرید استارز' },
   { id:'tg-premium', icon:'✈️', name:'Telegram Premium', nameFa:'خرید پریمیوم' },
-  { id:'tg-ton', icon:'🔵', name:'Toncoin (TON)', nameFa:'خرید تون' },
+  { id:'tg-ton', icon:'💎', name:'Gram (TON)', nameFa:'خرید گرام(تون)' },
 ];
 export const telegramSubcategory = (id) => TELEGRAM_SUBCATEGORIES.find(c=>c.id===id) ?? null;
 export const STARS_CUSTOM_MIN = 50;
@@ -619,9 +626,17 @@ export const starsCustomProduct = (amount) => {
   if (!Number.isFinite(n) || n < STARS_CUSTOM_MIN || n > 10000000) return null;
   return officialPlan(`tg-stars-custom-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars (custom)`,`استارز تلگرام — ${n} استارز (دلخواه)`,Math.round(n*1.5)/100);
 };
+export const GRAM_CUSTOM_MIN = 1;
+export const gramCustomProduct = (amount) => {
+  const n = Math.floor(Number(amount));
+  if (!Number.isFinite(n) || n < GRAM_CUSTOM_MIN || n > 100000) return null;
+  return { ...officialPlan(`tg-ton-custom-${n}`,"telegram","tg-ton",`Gram (TON) — ${n} (custom)`,`${n} عدد گرام(تون) (دلخواه)`,null), tonAmount:n, durationMonths:0 };
+};
 export const shopProduct = (id) => {
   const m = /^tg-stars-custom-(\d+)$/.exec(String(id ?? ''));
   if (m) return starsCustomProduct(Number(m[1]));
+  const g = /^tg-ton-custom-(\d+)$/.exec(String(id ?? ''));
+  if (g) return gramCustomProduct(Number(g[1]));
   return SHOP_PRODUCTS.find(p=>p.id===id) ?? null;
 };
 
@@ -632,7 +647,7 @@ export function searchProducts(query, limit = 20) {
   const q = normText(query); if (!q) return [];
   const tokens = q.split(' ').filter(Boolean);
   return SHOP_PRODUCTS.filter((p) => {
-    const hay = normText(`${p.nameFa} ${p.nameEn} ${p.category} ${p.subcategory ?? ''} ${p.id}`);
+    const hay = normText(`${p.nameFa} ${p.nameEn} ${p.category} ${p.subcategory ?? ''} ${p.id} ${p.subcategory==='tg-ton'?'گرام تون gram ton':''}`);
     return tokens.every((tok) => hay.includes(tok));
   }).slice(0, limit);
 }

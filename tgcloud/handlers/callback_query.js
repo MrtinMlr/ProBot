@@ -1,7 +1,7 @@
 import { api } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, profileView, profileGroupView, inviteView, channelsView, supportView,
-  helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
+  helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, starsCustomPromptView, gramCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, tonOrderView, tonTopupView, usdtOrderView, usdtTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
@@ -9,8 +9,8 @@ import {
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct } from '../lib/shop.js';
-import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
+import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct } from '../lib/shop.js';
+import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, setGramWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
@@ -145,7 +145,7 @@ async function notifyCardGozarPaid(kind, record, user) {
     await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
       kind === 'order' ? '✅ پرداخت کارت‌به‌کارت سفارش تأیید شد' : '✅ پرداخت کارت‌به‌کارت شارژ تأیید شد', '',
       `🧾 شماره: ${record.id}`,
-      ...(kind === 'order' ? [`🛍 محصول: ${record.nameFa}`, ...(record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])] : []),
+      ...(kind === 'order' ? [`🛍 محصول: ${record.nameFa}`, ...(record.targetWallet?[`👛 کیف پول مقصد: ${record.targetWallet}`]:record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])] : []),
       `💵 مبلغ: ${(kind === 'order' ? record.priceToman : record.amountToman).toLocaleString('en-US')} تومان`,
       `👤 مشتری: ${user.username ? '@' + user.username : (record.username ? '@' + record.username : '—')}`,
       `🆔 شناسه مشتری: ${record.userId}`,
@@ -175,7 +175,7 @@ async function notifyTonPaid(kind, record, user){
   try{ await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
     kind==='order'?'✅ پرداخت TON سفارش تأیید شد':'✅ پرداخت TON شارژ تأیید شد','',
     `🧾 شماره: ${record.id}`,
-    ...(kind==='order'?[`🛍 محصول: ${record.nameFa}`,...(record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])]:[]),
+    ...(kind==='order'?[`🛍 محصول: ${record.nameFa}`,...(record.targetWallet?[`👛 کیف پول مقصد: ${record.targetWallet}`]:record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])]:[]),
     `💎 مبلغ: ${record.tonAmount ?? ''} TON`,
     `👤 مشتری: ${user.username?'@'+user.username:(record.username?'@'+record.username:'—')}`,
     `🆔 شناسه مشتری: ${record.userId}`,
@@ -204,7 +204,7 @@ async function notifyUsdtPaid(kind, record, user){
   try{ await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
     kind==='order'?'✅ پرداخت تتر (USDT روی TON) سفارش تأیید شد':'✅ پرداخت تتر (USDT روی TON) شارژ تأیید شد','',
     `🧾 شماره: ${record.id}`,
-    ...(kind==='order'?[`🛍 محصول: ${record.nameFa}`,...(record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])]:[]),
+    ...(kind==='order'?[`🛍 محصول: ${record.nameFa}`,...(record.targetWallet?[`👛 کیف پول مقصد: ${record.targetWallet}`]:record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])]:[]),
     `🟢 مبلغ: ${record.usdtAmount ?? ''} USDT`,
     `👤 مشتری: ${user.username?'@'+user.username:(record.username?'@'+record.username:'—')}`,
     `🆔 شناسه مشتری: ${record.userId}`,
@@ -284,7 +284,6 @@ export default async function (payload) {
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
     profile: async () => profileView(user, lang, await profileStats(user)),
-    'profile:wallet': () => profileGroupView('wallet', lang),
     'profile:rewards': () => profileGroupView('rewards', lang),
     'profile:shopping': () => profileGroupView('shopping', lang),
     'profile:more': () => profileGroupView('more', lang),
@@ -421,7 +420,7 @@ export default async function (payload) {
       if (data.startsWith('cart:self:'))
         view={...view,text:(lang==='fa'?'❌ اکانتت یوزرنیم نداره؛ آیدی مقصد رو دستی وارد کن.':'❌ Your account has no username; enter the target username manually.')+'\n\n'+view.text};
     } else {
-      const rate=items.every(x=>isStarsProduct(x)) ? null : await getPricingRates();
+      const rate=items.every(x=>isFixedTomanProduct(x)) ? null : await getPricingRates();
       const r = method==='wallet'
         ? await checkoutWallet(user, ids, rate, {targetUsername:ownTarget})
         : await checkoutSupport(user, ids, rate, {targetUsername:ownTarget});
@@ -713,6 +712,10 @@ export default async function (payload) {
   if(pay && user.id!==ADMIN_CHAT_ID && !await featureOn('shop')){
     try{await editMessageText({chat_id:chatId,message_id:messageId,text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});}catch{} return;
   }
+  if(pay && isGramProduct(shopProduct(pay[2])) && ['ton','stars'].includes(pay[1])){
+    view={text:lang==='fa'?'💎 گرام(تون) با تون یا استارز قابل پرداخت نیست؛ کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.':'💎 Gram (TON) cannot be paid with TON or Stars; choose card, wallet or USDT.',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};
+    await show(view); return;
+  }
   if(pay && isProductAvailable(shopProduct(pay[2])) && isTelegramProduct(shopProduct(pay[2])) && !targetUsername){
     await setTgTargetWaiting(user.id,{method:pay[1],productId:pay[2]});
     view=telegramTargetPromptView(shopProduct(pay[2]),lang,pay[1],user.username);
@@ -721,10 +724,10 @@ export default async function (payload) {
   }
   if(pay && isProductAvailable(shopProduct(pay[2]))){
     const product=shopProduct(pay[2]);
-    const stars=isStarsProduct(product);
+    const stars=isFixedTomanProduct(product);
     // Fixed-Toman Stars (incl. legacy tgconfirm buttons on old messages)
     // must never fetch or require a live rate.
-    const rate=stars && pay[1]!=='ton' && pay[1]!=='usdt' ? null : await getPricingRates();
+    const rate=stars && pay[1]!=='usdt' ? null : await getPricingRates();
     await cancelSupersededPending(user.id, product.id, targetUsername, pay[1]);
     let order;
     if(pay[1]==='wallet'){
@@ -802,9 +805,11 @@ export default async function (payload) {
   }
   const tgsub=/^shop:tgsub:([a-z-]+)$/.exec(data??'');
   if(data==='shop:stars-custom'){ await setStarsWaiting(user.id); view=starsCustomPromptView(lang); }
+  else if(data==='shop:gram-custom'){ await setGramWaiting(user.id); view=gramCustomPromptView(lang); }
   else if(tgsub && telegramSubcategory(tgsub[1])){
     const sc=telegramSubcategory(tgsub[1]);
     view = sc.id==='tg-stars' ? await shopTelegramStarsView(lang)
+      : sc.id==='tg-ton' ? await shopTelegramGramView(lang)
       : await shopProductListView(`${sc.icon} ${lang==='fa'?sc.nameFa:sc.name}`,shopProducts('telegram',sc.id),lang,'shop:cat:telegram');
   }
   const sub=/^shop:(?:refresh:)?sub:([a-z0-9]+)$/.exec(data??'');

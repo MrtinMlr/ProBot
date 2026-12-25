@@ -165,6 +165,10 @@ const starsWaitKey=(uid)=>`stars-wait:${uid}`;
 export const setStarsWaiting=async(uid)=>{await setInputState(uid,{kind:'stars'});return setVal(starsWaitKey(uid),1);};
 export async function getStarsWaiting(uid){try{return await kv.get(starsWaitKey(uid));}catch{return null;}}
 export const clearStarsWaiting=(uid)=>setVal(starsWaitKey(uid),null);
+const gramWaitKey=(uid)=>`gram-wait:${uid}`;
+export const setGramWaiting=async(uid)=>{await setInputState(uid,{kind:'gram'});return setVal(gramWaitKey(uid),1);};
+export async function getGramWaiting(uid){try{return await kv.get(gramWaitKey(uid));}catch{return null;}}
+export const clearGramWaiting=(uid)=>setVal(gramWaitKey(uid),null);
 
 // ---- Product interest (abandoned view/cart/favorite -> discount nudge) ----
 // interest:<uid> = { [productId]: { firstAt, lastAt, sources:[], notifiedAt } }

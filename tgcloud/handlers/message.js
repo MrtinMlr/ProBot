@@ -9,12 +9,12 @@ import {
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
+import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonInvoicePatch, usdtMicroForOrder, usdtInvoicePatch } from '../lib/ton.js';
-import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct } from '../lib/shop.js';
-import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, setWatchWaiting, getStarsWaiting, setStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
+import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isFixedTomanProduct } from '../lib/shop.js';
+import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, setWatchWaiting, getStarsWaiting, setStarsWaiting, getGramWaiting, setGramWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
@@ -147,7 +147,7 @@ export default async function (payload) {
             '',
             `🧾 شماره سفارش: ${order.id}`,
             `🛍 محصول: ${order.nameFa}`,
-            ...(order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
+            ...(order.targetWallet?[`👛 کیف پول مقصد: ${order.targetWallet}`]:order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
             `⭐ مبلغ: ${payment.total_amount} Stars`,
             `👤 مشتری: ${user.username ? '@' + user.username : (user.first_name ?? '—')}`,
             `🆔 شناسه مشتری: ${user.id}`,
@@ -462,6 +462,7 @@ export default async function (payload) {
         promo: () => setPromoWaiting(user.id, inputState.productId),
         tgTarget: () => setTgTargetWaiting(user.id, inputState.value),
         stars: () => setStarsWaiting(user.id),
+        gram: () => setGramWaiting(user.id),
       }[inputState.kind];
       if (rearm) await rearm();
     }
@@ -479,24 +480,28 @@ export default async function (payload) {
   if (!command.startsWith('/') && !action) {
     const tgWaiting=promptIs('tgTarget') ? await getTgTargetWaiting(user.id) : null;
     if(tgWaiting){
-      const target=normalizeTelegramUsername(text); const product=shopProduct(tgWaiting?.productId);
+      const product=shopProduct(tgWaiting?.productId);
+      const targetWallet=isGramProduct(product)?normalizeTonWallet(text):null;
+      const target=targetWallet?null:normalizeTelegramUsername(text);
       if(!product||!tgWaiting?.method){await clearAllWaiting(user.id);return send({text:lang==='fa'?'❌ محصول پیدا نشد؛ دوباره از فروشگاه انتخاب کن.':'❌ Product not found.',reply_markup:mainMenu(lang)});}
-      if(!target)return send({text:lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و ۵ تا ۳۲ کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
+      if(!target&&!targetWallet)return send({text:isGramProduct(product)?(lang==='fa'?'❌ معتبر نیست. آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید. مثال: @username یا آدرس کیف پول TON':'❌ Enter the target account username or wallet address.'):(lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و ۵ تا ۳۲ کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username'),reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
       await clearAllWaiting(user.id);
       // No second confirmation: a valid username goes straight to payment.
       if(user.id!==ADMIN_CHAT_ID && !await featureOn('shop'))
         return send({text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});
       const method=tgWaiting.method;
+      if(isGramProduct(product)&&['ton','stars'].includes(method))
+        return send({text:lang==='fa'?'💎 گرام(تون) با تون یا استارز قابل پرداخت نیست؛ از فروشگاه کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.':'💎 Gram (TON) cannot be paid with TON or Stars.',reply_markup:mainMenu(lang)});
       if(method==='trx')
         return send({text:lang==='fa'?'🔴 پرداخت با ترون (TRX) فعلاً حذف شده. از فروشگاه یه روش دیگه انتخاب کن؛ تتر روی شبکه TON خودکار فعاله.':'🔴 Tron (TRX) payment is removed for now. Pick another method; USDT on TON is automatic.',reply_markup:mainMenu(lang)});
       if(method==='cart:wallet' || method==='cart:support'){
         const ids=await getCart(user.id);
         const items=ids.map(id=>shopProduct(id)).filter(Boolean);
         if(!ids.length) return send({text:lang==='fa'?'🛒 سبد خریدت خالیه.':'🛒 Your cart is empty.',reply_markup:mainMenu(lang)});
-        const cartRate=items.every(x=>isStarsProduct(x)) ? null : await getPricingRates();
+        const cartRate=items.every(x=>isFixedTomanProduct(x)) ? null : await getPricingRates();
         const r=method==='cart:wallet'
-          ? await checkoutWallet(user,ids,cartRate,{targetUsername:target})
-          : await checkoutSupport(user,ids,cartRate,{targetUsername:target});
+          ? await checkoutWallet(user,ids,cartRate,{targetUsername:target,targetWallet})
+          : await checkoutSupport(user,ids,cartRate,{targetUsername:target,targetWallet});
         if(!r.ok) return send({text:r.code==='INSUFFICIENT'
           ? (lang==='fa'?'❌ موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.':'❌ Wallet balance is not enough for the whole cart; nothing was charged.')
           : (lang==='fa'?'❌ خرید سبد انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Cart checkout failed and nothing was charged. Try again.'),reply_markup:mainMenu(lang)});
@@ -505,10 +510,10 @@ export default async function (payload) {
         await clearCart(user.id);
         return send({text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`)].join('\n'),reply_markup:mainMenu(lang)});
       }
-      const rate=isStarsProduct(product) && method!=='ton' && method!=='usdt' ? null : await getPricingRates();
-      await cancelSupersededPending(user.id, product.id, target, method);
+      const rate=isFixedTomanProduct(product) && method!=='usdt' ? null : await getPricingRates();
+      await cancelSupersededPending(user.id, product.id, target, method, targetWallet);
       if(method==='wallet'){
-        const r=await checkoutWallet(user,[product.id],rate,{targetUsername:target});
+        const r=await checkoutWallet(user,[product.id],rate,{targetUsername:target,targetWallet});
         if(!r.ok) return send({text:r.code==='INSUFFICIENT'
           ? (lang==='fa'?'❌ موجودی کیف پولت کافی نیست؛ چیزی کم نشد. اول افزایش اعتبار بده یا روش دیگه‌ای انتخاب کن.':'❌ Wallet balance is insufficient; nothing was charged. Top up or pick another method.')
           : r.code==='PROMO_RESERVED'
@@ -518,12 +523,12 @@ export default async function (payload) {
         return send(paymentSuccessView(r.orders[0],lang));
       }
       let info=await effectiveDiscountInfo(user.id,product.id);
-      let order=await createOrder(user,product,rate,{paymentMethod:method,discount:info.percent,discountCode:info.code,targetUsername:target});
+      let order=await createOrder(user,product,rate,{paymentMethod:method,discount:info.percent,discountCode:info.code,targetUsername:target,targetWallet});
       if(!order && info.code){
         info=await effectiveDiscountInfo(user.id,product.id,{excludePromo:true});
-        order=await createOrder(user,product,rate,{paymentMethod:method,discount:info.percent,discountCode:null,targetUsername:target});
+        order=await createOrder(user,product,rate,{paymentMethod:method,discount:info.percent,discountCode:null,targetUsername:target,targetWallet});
       }
-      if(!order) return send({text:isStarsProduct(product)
+      if(!order) return send({text:isFixedTomanProduct(product)
         ? (lang==='fa'?'❌ سفارش ساخته نشد. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created. Try again shortly.')
         : (lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.'),reply_markup:mainMenu(lang)});
       if(method==='card'){
@@ -594,6 +599,14 @@ export default async function (payload) {
     const amount = Number(normalized);
     const product = starsCustomProduct(amount);
     if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
+    await clearAllWaiting(user.id);
+    await recordRecentView(user.id, product.id);
+    return send(await shopProductView(product, lang, await getBotUsername()));
+  }
+  if (!command.startsWith('/') && !action && promptIs('gram') && await getGramWaiting(user.id)) {
+    const normalized = text.replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g,'');
+    const product = /^\d+$/.test(normalized) ? gramCustomProduct(Number(normalized)) : null;
+    if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۱ عدد گرام(تون) بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 1 Gram (TON), or go back below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-ton')] } });
     await clearAllWaiting(user.id);
     await recordRecentView(user.id, product.id);
     return send(await shopProductView(product, lang, await getBotUsername()));
