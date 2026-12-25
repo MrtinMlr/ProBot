@@ -742,11 +742,14 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   assert.doesNotMatch(lastText(), /نتایج جستجو/, 'numeric input in Stars prompt is not a search');
   assert.match(lastText(), /استارز/, 'numeric input opens the custom Stars product');
   assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'Stars prompt consumed');
-  // Both flags armed + non-numeric text: legacy stale state resolves to search.
+  // Both flags armed + non-numeric text: the active Stars prompt still
+  // captures it (global guard, 2026-12-25); search never steals prompt text.
   __test.store.set(`stars-wait:${uid}`, 1);
   __test.store.set(`search-wait:${uid}`, 1);
   await msg('دولینگو');
-  assert.match(lastText(), /نتایج جستجو/, 'non-numeric text with search armed runs as search');
+  assert.doesNotMatch(lastText(), /نتایج جستجو/, 'non-numeric text in Stars prompt is not a search even with stale search flag');
+  assert.match(lastText(), /حداقل ۵۰ استارز/, 'Stars prompt errors and stays armed');
+  await msg('/start');
   // Stars prompt alone + non-numeric text stays in the prompt with an
   // error; search resumes only after leaving the section or /start.
   __test.store.set(`stars-wait:${uid}`, 1);
@@ -762,6 +765,58 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   const invalid = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1);
   assert.match(invalid.payload.text, /حداقل ۵۰ استارز/);
   assert.deepEqual(invalid.payload.reply_markup.inline_keyboard.at(-1), navRow('fa', 'shop:tgsub:tg-stars'));
+});
+
+await test('input-state guard: any active prompt captures text, search only with no prompt', async () => {
+  const uid = 302;
+  const msg = (text) => messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid, first_name: 'M' }, text });
+  const tap = (data) => callbackHandler({ id: 'cbG', data, from: { id: uid, first_name: 'M' }, message: { chat: { id: uid }, message_id: 1 } });
+  const lastText = () => __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1)?.payload.text ?? '';
+  const searched = () => /نتایج جستجو|محصولی پیدا نشد/.test(lastText());
+  // Screenshot bug (2026-12-25): ticket prompt on screen, "اوک" sent,
+  // bot answered with a product search. Stale search flag must not win.
+  await tap('ticket:new');
+  assert.equal(__test.store.get(`input-state:${uid}`)?.kind, 'ticket', 'ticket prompt arms input-state');
+  __test.store.set(`search-wait:${uid}`, 1);
+  await msg('اوک');
+  assert.ok(!searched(), 'ticket text is not a search');
+  assert.match(lastText(), /تیکتت ثبت شد/, 'ticket created from prompt text');
+  assert.equal((await listUserTickets(uid)).length, 1);
+  // Lost legacy flag: input-state alone still captures the text.
+  await tap('ticket:new');
+  __test.store.delete(`ticket-wait:${uid}`);
+  await msg('مشکل دوم');
+  assert.match(lastText(), /تیکتت ثبت شد/, 'input-state re-arms a lost ticket flag');
+  assert.equal((await listUserTickets(uid)).length, 2);
+  // Every other prompt beats a stale search flag too.
+  const cases = [
+    ['gift:redeem', 'SOMECODE', /کارت هدیه/],
+    ['gift:create:custom', 'abc', /مبلغ معتبر نیست/],
+    ['topup:custom', 'abc', /مبلغ معتبر نیست/],
+    ['watch:add:USD', 'abc', /قیمت هدف معتبر نیست/],
+    ['shop:stars-custom', 'abc', /حداقل ۵۰ استارز/],
+  ];
+  for (const [data, text, want] of cases) {
+    await tap(data);
+    __test.store.set(`search-wait:${uid}`, 1);
+    await msg(text);
+    assert.ok(!searched(), `${data} text is not a search`);
+    assert.match(lastText(), want, `${data} captures its text`);
+    await msg('/start');
+  }
+  // Search prompt itself still searches; no prompt still searches by default.
+  await tap('shop:search');
+  await msg('دولینگو');
+  assert.match(lastText(), /نتایج جستجو/, 'search prompt searches');
+  await msg('دولینگو');
+  assert.match(lastText(), /نتایج جستجو/, 'no prompt: plain text searches by default');
+  // Navigation cancels the prompt: after /start the text searches again.
+  await tap('ticket:new');
+  await msg('/start');
+  assert.equal(__test.store.get(`input-state:${uid}`) ?? null, null, '/start clears input-state');
+  await msg('دولینگو');
+  assert.match(lastText(), /نتایج جستجو/, 'after /start plain text searches, not a ticket');
+  assert.equal((await listUserTickets(uid)).length, 2, 'no ticket from post-/start text');
 });
 
 await test('recently viewed: max 2 green full-width in catalog above cart/favorites', async () => {

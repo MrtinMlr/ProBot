@@ -1,6 +1,7 @@
 import { kv } from 'sdk';
 import { MAINTENANCE_MODE } from './config.js';
 import { withLock } from './reliability.js';
+import { setInputState } from './inputstate.js';
 
 // Extra user state in kv: cart, favorites, price watchlist, known-user
 // registry (for admin broadcast/stats), first-seen date, maintenance override.
@@ -60,13 +61,13 @@ export function evaluateWatchlist(list, prices) {
   });
 }
 const watchWaitKey = (uid) => `watch-wait:${uid}`;
-export const setWatchWaiting = (uid, asset) => setVal(watchWaitKey(uid), asset);
+export const setWatchWaiting = async (uid, asset) => { await setInputState(uid, { kind: 'watch', asset }); return setVal(watchWaitKey(uid), asset); };
 export async function getWatchWaiting(uid) { try { return await kv.get(watchWaitKey(uid)); } catch { return null; } }
 export const clearWatchWaiting = (uid) => setVal(watchWaitKey(uid), null);
 
 // ---- Search waiting state ----
 const searchWaitKey = (uid) => `search-wait:${uid}`;
-export const setSearchWaiting = (uid) => setVal(searchWaitKey(uid), 1);
+export const setSearchWaiting = async (uid) => { await setInputState(uid, { kind: 'search' }); return setVal(searchWaitKey(uid), 1); };
 export async function getSearchWaiting(uid) { try { return await kv.get(searchWaitKey(uid)); } catch { return null; } }
 export const clearSearchWaiting = (uid) => setVal(searchWaitKey(uid), null);
 // Last search query, so result pagination callbacks stay within Telegram's
@@ -161,7 +162,7 @@ export async function recordRecentView(uid, productId) {
 }
 
 const starsWaitKey=(uid)=>`stars-wait:${uid}`;
-export const setStarsWaiting=(uid)=>setVal(starsWaitKey(uid),1);
+export const setStarsWaiting=async(uid)=>{await setInputState(uid,{kind:'stars'});return setVal(starsWaitKey(uid),1);};
 export async function getStarsWaiting(uid){try{return await kv.get(starsWaitKey(uid));}catch{return null;}}
 export const clearStarsWaiting=(uid)=>setVal(starsWaitKey(uid),null);
 

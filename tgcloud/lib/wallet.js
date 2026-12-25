@@ -1,4 +1,5 @@
 import { kv } from 'sdk';
+import { setInputState } from './inputstate.js';
 
 // Wallet: balance (toman) + top-up records, one kv entry per user.
 const key = (uid) => `wallet:${uid}`;
@@ -226,7 +227,7 @@ async function creditWalletInner(uid, amountToman, ref, type = 'credit') {
 
 // Custom-amount entry state (next message is the amount).
 const waitKey = (uid) => `topup-wait:${uid}`;
-export async function setTopupWaiting(uid) { try { await kv.set(waitKey(uid), 1, { ttl: 600 }); } catch { try { await kv.set(waitKey(uid), 1); } catch {} } }
+export async function setTopupWaiting(uid) { await setInputState(uid, { kind: 'topup' }); try { await kv.set(waitKey(uid), 1, { ttl: 600 }); } catch { try { await kv.set(waitKey(uid), 1); } catch {} } }
 export async function getTopupWaiting(uid) { try { return await kv.get(waitKey(uid)); } catch { return null; } }
 export async function clearTopupWaiting(uid) { try { await kv.set(waitKey(uid), null); } catch {} }
 

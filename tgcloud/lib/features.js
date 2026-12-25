@@ -5,6 +5,7 @@ import { getOrder } from './orders.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
 import { withLock } from './reliability.js';
+import { setInputState } from './inputstate.js';
 
 // Round-5 audit features. Everything here is kv-backed and fail-soft for
 // display paths; money credits go through creditWallet (idempotent by ref).
@@ -120,7 +121,7 @@ export async function updateTicket(id, patch) {
   });
 }
 export const ticketWaitingKey = (uid) => `ticket-wait:${uid}`;
-export const setTicketWaiting = (uid, orderId = null) => set(ticketWaitingKey(uid), orderId ?? 1);
+export const setTicketWaiting = async (uid, orderId = null) => { await setInputState(uid, { kind: 'ticket', orderId }); return set(ticketWaitingKey(uid), orderId ?? 1); };
 export const getTicketWaiting = (uid) => get(ticketWaitingKey(uid));
 export const clearTicketWaiting = (uid) => set(ticketWaitingKey(uid), null);
 
@@ -457,7 +458,7 @@ export async function recoverPendingGiftCards(now = Date.now(), minAgeMs = 60000
   if (checked) await updateGiftIndex(async(fresh)=>{for(const row of index){const i=fresh.findIndex(x=>x.id===row.id);if(i>=0&&row.status!=='pending_funding')fresh[i]={...fresh[i],status:row.status};}});
   return { checked, activated, cancelled };
 }
-export const setGiftCreateWaiting = (uid) => set(`gift-create-wait:${uid}`, 1);
+export const setGiftCreateWaiting = async (uid) => { await setInputState(uid, { kind: 'giftCreate' }); return set(`gift-create-wait:${uid}`, 1); };
 export const getGiftCreateWaiting = (uid) => get(`gift-create-wait:${uid}`);
 export const clearGiftCreateWaiting = (uid) => set(`gift-create-wait:${uid}`, null);
 
@@ -597,6 +598,6 @@ export function referralFraudCheck({ order, referrerId, accountAgeMs = null, rew
   if (referrerBlacklisted || referredBlacklisted) return { ok: false, reason: 'blacklisted' };
   return { ok: true };
 }
-export const setGiftWaiting = (uid) => set(`gift-wait:${uid}`, 1);
+export const setGiftWaiting = async (uid) => { await setInputState(uid, { kind: 'gift' }); return set(`gift-wait:${uid}`, 1); };
 export const getGiftWaiting = (uid) => get(`gift-wait:${uid}`);
 export const clearGiftWaiting = (uid) => set(`gift-wait:${uid}`, null);

@@ -1,4 +1,5 @@
 import { kv } from 'sdk';
+import { setInputState } from './inputstate.js';
 import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
@@ -148,7 +149,7 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
 
 // Discount-code entry state (next message is the code).
 const promoKey=(uid)=>`promo-wait:${uid}`;
-export async function setPromoWaiting(uid,productId){try{await kv.set(promoKey(uid),productId,{ttl:600});}catch{try{await kv.set(promoKey(uid),productId);}catch{}}}
+export async function setPromoWaiting(uid,productId){await setInputState(uid,{kind:'promo',productId});try{await kv.set(promoKey(uid),productId,{ttl:600});}catch{try{await kv.set(promoKey(uid),productId);}catch{}}}
 export async function getPromoWaiting(uid){try{return await kv.get(promoKey(uid));}catch{return null;}}
 export async function clearPromoWaiting(uid){try{await kv.set(promoKey(uid),null);}catch{}}
 // Applied discount lives server-side; callback data must never carry the percent.
@@ -273,6 +274,6 @@ export async function soldCounts() {
 
 export function normalizeTelegramUsername(v){const x=String(v??'').trim().replace(/^@/,'');return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(x)?x:null;}
 const tgTargetKey=(uid)=>`tg-target-wait:${uid}`;
-export async function setTgTargetWaiting(uid,v){try{await kv.set(tgTargetKey(uid),v,{ttl:900});}catch{try{await kv.set(tgTargetKey(uid),v);}catch{}}}
+export async function setTgTargetWaiting(uid,v){await setInputState(uid,{kind:'tgTarget',value:v});try{await kv.set(tgTargetKey(uid),v,{ttl:900});}catch{try{await kv.set(tgTargetKey(uid),v);}catch{}}}
 export async function getTgTargetWaiting(uid){try{return await kv.get(tgTargetKey(uid));}catch{return null;}}
 export async function clearTgTargetWaiting(uid){try{await kv.set(tgTargetKey(uid),null);}catch{}}

@@ -9,18 +9,19 @@ import {
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { createOrder, listOrders, listOrdersResult, getPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
+import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct } from '../lib/shop.js';
-import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, getStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
+import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, setWatchWaiting, getStarsWaiting, setStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, claimChargeId, getTopup, updateTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, setTopupWaiting, claimChargeId, getTopup, updateTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting } from '../lib/waiting.js';
+import { getInputState } from '../lib/inputstate.js';
 import { setMarketingOptOut, isMarketingOptedOut } from '../lib/marketing.js';
 import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listGiftCards, listUserGiftCards, setGiftWaiting, getGiftWaiting, setGiftCreateWaiting, getGiftCreateWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
 
@@ -245,9 +246,6 @@ export default async function (payload) {
     if (!id) { await setSearchWaiting(user.id); return send(trackPromptView(lang)); }
     return send(trackOrderView(await getOrder(user.id, id.toUpperCase()), lang));
   }
-  // Direct order-id tracking: sending PB-... anytime shows the order.
-  if (/^PB-[A-Za-z0-9-]+$/i.test(text))
-    return send(trackOrderView(await getOrder(user.id, text.toUpperCase()), lang));
   if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
@@ -437,6 +435,31 @@ export default async function (payload) {
   if (commands[command]) return send(await views[commands[command]]());
 
   const plainLimit=async(name,limit,windowMs)=>{if(isAdmin)return true;const rl=await rateLimit(user.id,name,limit,windowMs);if(rl.ok)return true;await send({text:lang==='fa'?'⏳ تلاش‌ها زیاده؛ کمی بعد دوباره تلاش کن.':'⏳ Too many attempts; try again later.',reply_markup:mainMenu(lang)});return false;};
+  // Global input-state guard (Martin, 2026-12-25): plain text is a product
+  // search ONLY when no prompt is active. Arming any prompt writes one
+  // authoritative input-state; here it wins over every legacy waiting flag,
+  // so a stale search flag can never steal text from a ticket/gift/topup/
+  // promo/target/Stars/watch prompt, and a lost legacy flag is re-armed
+  // from the state instead of falling through to search. Commands and
+  // menu taps already cleared the state above (navigation cancels prompts).
+  if (!command.startsWith('/') && !action && text) {
+    const inputState = await getInputState(user.id);
+    if (inputState) {
+      await clearAllWaiting(user.id);
+      const rearm = {
+        search: () => setSearchWaiting(user.id),
+        ticket: () => setTicketWaiting(user.id, inputState.orderId ?? null),
+        gift: () => setGiftWaiting(user.id),
+        giftCreate: () => setGiftCreateWaiting(user.id),
+        topup: () => setTopupWaiting(user.id),
+        watch: () => setWatchWaiting(user.id, inputState.asset),
+        promo: () => setPromoWaiting(user.id, inputState.productId),
+        tgTarget: () => setTgTargetWaiting(user.id, inputState.value),
+        stars: () => setStarsWaiting(user.id),
+      }[inputState.kind];
+      if (rearm) await rearm();
+    }
+  }
   // An active discount-code prompt owns the next plain text, ahead of
   // every other prompt and the default product search: a code like
   // "Golden" must never be treated as a search query, even if a stale
@@ -534,21 +557,14 @@ export default async function (payload) {
       return send({ text: lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.', reply_markup: mainMenu(lang) });
     }
   }
-  // An active custom-Stars prompt owns numeric input, even if a stale
-  // search flag is also present: "500" there means 500 Stars, not a search
-  // for products containing 500. Non-numeric text only falls back to
-  // search when a search prompt is also armed (legacy stale state);
-  // otherwise it stays in the Stars prompt with an error. Leaving the
+  // An active custom-Stars prompt owns the next text, even if a stale
+  // search flag is also present: "500" means 500 Stars, and non-numeric
+  // text stays in the prompt with an error, never a search. Leaving the
   // section (back/home) or /start clears the prompt, after which plain
   // text is a product search by default (below).
   if (!command.startsWith('/') && !action && await getStarsWaiting(user.id)) {
     const normalized = text.replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g,'');
     if (!/^\d+$/.test(normalized)) {
-      if (await getSearchWaiting(user.id)) {
-        await clearAllWaiting(user.id);
-        if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
-        return runSearch(text);
-      }
       return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
     }
     const amount = Number(normalized);
@@ -557,12 +573,6 @@ export default async function (payload) {
     await clearAllWaiting(user.id);
     await recordRecentView(user.id, product.id);
     return send(await shopProductView(product, lang, await getBotUsername()));
-  }
-  if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
-    if(!await plainLimit('search',30,60000))return;
-    await clearAllWaiting(user.id);
-    if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
-    return runSearch(text);
   }
   if (!command.startsWith('/') && !action && await getGiftCreateWaiting(user.id)) {
     const amount = parseAmount(text);
@@ -621,6 +631,14 @@ export default async function (payload) {
     await addWatch(user.id, asset, target);
     return send(watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang));
   }
+  // Search prompt last among prompts: any other active prompt above has
+  // already captured the text, so a stale search flag cannot steal it.
+  if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
+    if(!await plainLimit('search',30,60000))return;
+    await clearAllWaiting(user.id);
+    if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
+    return runSearch(text);
+  }
   if (command === '/stop') {
     await setMarketingOptOut(user.id, true);
     return send({ text: lang==='fa' ? '🔕 پیام‌های تبلیغاتی خاموش شد. پیام‌های سفارش و پرداخت همچنان می‌رسن. برای روشن‌کردن دوباره /start رو بفرست.' : '🔕 Marketing messages are off. Order and payment messages still arrive. Send /start to turn them back on.' });
@@ -638,6 +656,9 @@ export default async function (payload) {
     }
     return menu();
   }
+  // Direct order-id tracking, only when no prompt captured the text above.
+  if (!command.startsWith('/') && !action && /^PB-[A-Za-z0-9-]+$/i.test(text))
+    return send(trackOrderView(await getOrder(user.id, text.toUpperCase()), lang));
   // No prompt is active (e.g. after /start or leaving a section): plain
   // text in a private chat is a product search by default.
   if (payload.chat.type === 'private' && text && !command.startsWith('/') && !action) {
