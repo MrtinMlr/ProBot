@@ -4,7 +4,7 @@ import {
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, paymentSuccessView, paymentInstructionsView, starsInvoiceView, cardGozarOrderView,
+  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, paymentSuccessView, paymentInstructionsView, starsInvoiceView, cardGozarOrderView, tonOrderView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
@@ -12,6 +12,7 @@ import { parseReferrer, parseStartParam, recordStart, referralCount, referralSta
 import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
+import { tonNanoForOrder, tonInvoicePatch } from '../lib/ton.js';
 import { shopProduct, starsCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct } from '../lib/shop.js';
 import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, setWatchWaiting, getStarsWaiting, setStarsWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
@@ -502,7 +503,7 @@ export default async function (payload) {
         await clearCart(user.id);
         return send({text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`)].join('\n'),reply_markup:mainMenu(lang)});
       }
-      const rate=isStarsProduct(product) ? null : await getPricingRates();
+      const rate=isStarsProduct(product) && method!=='ton' ? null : await getPricingRates();
       await cancelSupersededPending(user.id, product.id, target, method);
       if(method==='wallet'){
         const r=await checkoutWallet(user,[product.id],rate,{targetUsername:target});
@@ -532,6 +533,11 @@ export default async function (payload) {
         try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 سفارش: ${order.id}\n👤 مشتری: ${user.username?'@'+user.username:user.id}\n❌ خطا: ${inv.code??'UNKNOWN'}${inv.status?` (HTTP ${inv.status})`:''}${inv.providerError?`\n📝 پیام درگاه: ${inv.providerError}`:''}`});}catch{}
         const record=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarError:{code:inv.code,status:inv.status??null,providerCode:inv.providerCode??null,providerError:inv.providerError??null,at:Date.now()}});
         return send(cardGozarOrderView(record??order,lang));
+      }
+      if(method==='ton'){
+        const patch=tonInvoicePatch(order, tonNanoForOrder(order,rate), rate);
+        const record=patch ? await updateOrder(user.id,order.id,patch) : null;
+        return send(tonOrderView(record ?? (patch?{...order,...patch}:order),lang));
       }
       if(method!=='stars') await notifyPendingOrder(api,order,user);
       return send(method==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,method,lang));

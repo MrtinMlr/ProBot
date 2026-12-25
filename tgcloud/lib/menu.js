@@ -6,6 +6,8 @@ import { loyaltyFor, getFavorites } from './extras.js';
 import { paginate, productReviews, renewalReminders } from './features.js';
 import { shopProduct } from './shop.js';
 import { normalizeCardGozarPaymentUrl, isAllowedCardGozarUrl } from './cardgozar.js';
+import { TON_PAYMENT_ADDRESS } from './config.js';
+import { tonPaymentUrl, formatTonNano } from './ton.js';
 
 // Main menu + profile layout inspired by common shop bots: two-column
 // green (success) buttons, profile with balance/spent/orders and a green
@@ -533,7 +535,7 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const rows=PAYMENT_METHODS.map(m=>{
     let label=fa?m.fa:m.en;
     if(m.id==='stars'&&usd) label+=` (${starsApprox(usd)} ⭐)`;
-    if(m.id==='usdt'&&usd) label+=`: $${money(usd)}`; if(m.id==='ton'&&ton) label+=`: ${tonText(ton)}`;
+    if(m.id==='usdt'&&usd) label+=`: $${money(usd)}`; if(m.id==='ton'&&(ton||(toman&&rates?.tonToman))) label+=`: ${tonText(ton??toman/rates.tonToman)}`;
     const enough = m.id==='wallet' && toman && walletBalance != null && walletBalance >= toman;
     if(m.id==='wallet' && !enough) label=walletBalance==null?(fa?'👛 موجودی کیف پول قابل خواندن نیست':'👛 Wallet balance unreadable'):(fa?`👛 موجودی کیف پول ناکافی است (${money(walletBalance,0)} تومان)`:`👛 Wallet balance insufficient (${money(walletBalance,0)})`);
     return [cb(label,`shop:pay:${m.id}:${p.id}`,m.id==='wallet'?(enough?'success':'danger'):m.style)];
@@ -615,6 +617,7 @@ export function cardGozarOrderView(order, lang='fa', note=null){
     ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
     ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
+    ...(!dead && !paid && order.paymentMethod==='ton'?[[cb(fa?'🔵 پرداخت و بررسی TON':'🔵 Pay & check TON',`ton:check:order:${order.id}`,'primary')]]:[]),
     ...(!dead && !paid && !allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
     ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
     navRow(lang,'purchases'),
@@ -638,7 +641,65 @@ export function cardGozarTopupView(topup, lang='fa', balance=null, note=null){
   return {text,reply_markup:{inline_keyboard:[
     ...(!paid && allowedPayUrl(topup.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:topup.cardgozarPaymentUrl,style:'success'}]]:[]),
     ...(!paid && allowedPayUrl(topup.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:topup:${topup.id}`,'primary')]]:[]),
+    ...(!paid && topup.paymentMethod==='ton'?[[cb(fa?'🔵 پرداخت و بررسی TON':'🔵 Pay & check TON',`ton:check:topup:${topup.id}`,'primary')]]:[]),
     ...(!paid && !allowedPayUrl(topup.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:topup:${topup.id}`,'success')]]:[]),
+    [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
+    navRow(lang,'topups'),
+  ]}};
+}
+
+
+// ---- Direct TON payment (address + exact amount + comment = record id) ----
+const tonLines=(record,fa)=>[
+  `💎 ${fa?'مبلغ دقیق':'Exact amount'}: ${formatTonNano(record.tonAmountNano) ?? record.tonAmount ?? '—'} TON`,
+  `👛 ${fa?'آدرس ولت (شبکه TON)':'Wallet address (TON network)'}:`,
+  record.tonPaymentAddress ?? TON_PAYMENT_ADDRESS,
+  `💬 ${fa?'کامنت انتقال (حتماً همین)':'Transfer comment (exactly this)'}: ${record.tonComment ?? record.id}`,
+];
+export function tonOrderView(order, lang='fa', note=null){
+  const fa=lang==='fa', s=t(lang);
+  const paid=order?.status==='paid';
+  const dead=!paid&&(order?.status==='cancelled'||order?.status==='expired'||(order?.expiresAt&&order.expiresAt<Date.now()));
+  const url=tonPaymentUrl(order);
+  const text=[fa?'🔵 پرداخت با تون (TON)':'🔵 Pay with TON','━━━━━━━━━━━━━━━','',
+    `🧾 ${s.orderId}: ${order.id}`,
+    `⭐ ${fa?order.nameFa:order.nameEn}`,
+    ...(order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[]),
+    ...tonLines(order,fa),
+    `⭐ ${s.orderStatus}: ${paid?s.statusPaid:s.statusPending}`,'',
+    ...(note?[note,'']:[]),
+    paid
+      ? (fa?'✅ پرداخت با موفقیت انجام شد! سفارشت ثبت شد و فعال‌سازی شروع می‌شود. برای پیگیری از پشتیبانی زیر پیام بده:':'✅ Payment successful! Your order is confirmed and activation will start. Contact support below:')
+      : url
+      ? (fa?'👇 روی دکمه پرداخت بزن تا ولتت با مبلغ و کامنت آماده باز بشه، انتقال رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن. کامنت رو حذف یا عوض نکن؛ بدون کامنت پرداختت خودکار پیدا نمی‌شه.':'👇 Tap pay to open your wallet with amount and comment prefilled, complete the transfer, then return here and tap Check payment. Do not change the comment.')
+      : (fa?'⚠️ نرخ تون الان در دسترس نیست؛ چند ثانیه بعد «بررسی پرداخت» رو بزن تا مبلغ دقیق ساخته بشه.':'⚠️ TON rate unavailable right now; tap Check payment shortly to build the exact amount.')].join('\n');
+  return {text,reply_markup:{inline_keyboard:[
+    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(!dead&&!paid&&url?[[{text:fa?'🔵 پرداخت با ولت TON':'🔵 Pay with TON wallet',url,style:'success'}]]:[]),
+    ...(!dead&&!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`ton:check:order:${order.id}`,'primary')]]:[]),
+    ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
+    navRow(lang,'purchases'),
+  ]}};
+}
+export function tonTopupView(topup, lang='fa', balance=null, note=null){
+  const fa=lang==='fa', s=t(lang);
+  const paid=topup?.status==='paid';
+  const url=tonPaymentUrl(topup);
+  const text=[fa?'🔵 شارژ با تون (TON)':'🔵 Top up with TON','━━━━━━━━━━━━━━━','',
+    `🧾 ${fa?'شماره شارژ':'Top-up ID'}: ${topup.id}`,
+    `💵 ${fa?'مبلغ شارژ':'Top-up amount'}: ${money(topup.amountToman,0)} ${fa?'تومان':'Toman'}`,
+    ...tonLines(topup,fa),
+    `⭐ ${s.orderStatus}: ${paid?s.statusPaid:s.statusPending}`,
+    ...(balance!==null?[`👛 ${fa?'موجودی کیف پول':'Wallet balance'}: ${balText(balance,lang)}`]:[]),'',
+    ...(note?[note,'']:[]),
+    paid
+      ? (fa?'✅ پرداخت تأیید و کیف پول شارژ شد.':'✅ Payment verified and wallet credited.')
+      : url
+      ? (fa?'👇 روی دکمه پرداخت بزن تا ولتت با مبلغ و کامنت آماده باز بشه، انتقال رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن. کامنت رو حذف یا عوض نکن.':'👇 Tap pay to open your wallet prefilled, complete the transfer, then return and tap Check payment. Do not change the comment.')
+      : (fa?'⚠️ نرخ تون الان در دسترس نیست؛ چند ثانیه بعد «بررسی پرداخت» رو بزن.':'⚠️ TON rate unavailable; tap Check payment shortly.')].join('\n');
+  return {text,reply_markup:{inline_keyboard:[
+    ...(!paid&&url?[[{text:fa?'🔵 پرداخت با ولت TON':'🔵 Pay with TON wallet',url,style:'success'}]]:[]),
+    ...(!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`ton:check:topup:${topup.id}`,'primary')]]:[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'topups'),
   ]}};

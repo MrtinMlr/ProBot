@@ -51,3 +51,10 @@ export const CARDGOZAR_CREATE_INVOICE_PATH = '/payments/create/';
 export const CARDGOZAR_VERIFY_INVOICE_PATH = '/payments/verify/{id}/';
 // Where CardGozar sends the payer back after the card-to-card payment.
 export const CARDGOZAR_RETURN_URL = MINI_APP_URL;
+
+// Direct TON payment to Martin's wallet (public address, not a secret).
+// Buyer sends native TON with the order/top-up id as comment; the bot
+// verifies on-chain via Toncenter (no key, ~1 rps) with TonAPI fallback.
+export const TON_PAYMENT_ADDRESS = 'UQDOneSaPq_ncFkOIGL0aOXWS9RkjDQysIy61ct-NTiPmG2k';
+export const TONCENTER_API_BASE_URL = 'https://toncenter.com/api/v2';
+export const TONAPI_BASE_URL = 'https://tonapi.io/v2';

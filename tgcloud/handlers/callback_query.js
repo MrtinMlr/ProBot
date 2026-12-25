@@ -2,7 +2,7 @@ import { api } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, profileView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
-  addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
+  addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, tonOrderView, tonTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
 } from '../lib/menu.js';
@@ -21,6 +21,7 @@ import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { withLock } from '../lib/reliability.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
+import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, verifyTonPayment, confirmTonOrder, confirmTonTopup } from '../lib/ton.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
 async function profileStats(user) {
@@ -152,6 +153,35 @@ async function notifyCardGozarPaid(kind, record, user) {
   } catch { /* admin unreachable must not break payment confirmation */ }
 }
 
+
+// Direct TON: lock exact nanoTON + comment (= record id) on first display.
+async function attachTonOrder(order, rates=null){
+  if(!order || order.status!=='pending_payment') return order;
+  if(order.tonAmountNano) return order;
+  const r=rates ?? await getPricingRates().catch(()=>null);
+  const patch=tonInvoicePatch(order, tonNanoForOrder(order,r), r);
+  if(!patch) return order;
+  return await updateWithRetry(()=>updateOrder(order.userId,order.id,patch)) ?? {...order,...patch};
+}
+async function attachTonTopup(topup, rates=null){
+  if(!topup || topup.status!=='pending_payment') return topup;
+  if(topup.tonAmountNano) return topup;
+  const r=rates ?? await getPricingRates().catch(()=>null);
+  const patch=tonInvoicePatch(topup, tonNanoForTopup(topup,r), r);
+  if(!patch) return topup;
+  return await updateWithRetry(()=>updateTopup(topup.userId,topup.id,patch)) ?? {...topup,...patch};
+}
+async function notifyTonPaid(kind, record, user){
+  try{ await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
+    kind==='order'?'✅ پرداخت TON سفارش تأیید شد':'✅ پرداخت TON شارژ تأیید شد','',
+    `🧾 شماره: ${record.id}`,
+    ...(kind==='order'?[`🛍 محصول: ${record.nameFa}`,...(record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])]:[]),
+    `💎 مبلغ: ${record.tonAmount ?? ''} TON`,
+    `👤 مشتری: ${user.username?'@'+user.username:(record.username?'@'+record.username:'—')}`,
+    `🆔 شناسه مشتری: ${record.userId}`,
+  ].join('\n')}); }catch{}
+}
+
 export default async function (payload) {
   const data = typeof payload?.data === 'string' && payload.data.length <= 64 ? payload.data : null;
   if (!data || !payload?.from?.id) { if (payload?.id) await api.answerCallbackQuery({ callback_query_id: payload.id }); return; }
@@ -202,7 +232,7 @@ export default async function (payload) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
   }
-  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:tgself|shop:tgconfirm|shop:stars:|shop:order|cart:checkout|cart:self|topup:|card:check:|card:create:)/.test(data)) {
+  if (user.id !== ADMIN_CHAT_ID && /^(shop:pay|shop:tgself|shop:tgconfirm|shop:stars:|shop:order|cart:checkout|cart:self|topup:|card:check:|card:create:|ton:check:)/.test(data)) {
     const rl = await rateLimit(user.id, 'sensitive', 15, 60000);
     if (!rl.ok) { try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⏳ کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.':'⏳ Slow down; try again shortly.' }); } catch {} return; }
   }
@@ -461,6 +491,52 @@ export default async function (payload) {
     await show(view);
     return;
   }
+
+  const tonCheck=/^ton:check:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
+  if(tonCheck){
+    const fa=lang==='fa';
+    if(tonCheck[1]==='order'){
+      let order=await getOrder(user.id,tonCheck[2]);
+      if(!order) view=trackOrderView(null,lang);
+      else if(order.status==='paid') view=tonOrderView(order,lang);
+      else {
+        order=await attachTonOrder(order);
+        if(!order.tonAmountNano) view=tonOrderView(order,lang);
+        else {
+          const verification=await verifyTonPayment(order);
+          const confirmed=await confirmTonOrder(user.id,order,verification);
+          order=confirmed.order ?? order;
+          if(confirmed.code==='PAID_AFTER_EXPIRY'&&!order.tonExpiredAlertAt){
+            await updateOrder(user.id,order.id,{tonExpiredAlertAt:Date.now()});
+            try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت TON سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
+          }
+          if(confirmed.newlyPaid) await notifyTonPaid('order',order,user);
+          view=tonOrderView(order,lang,confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام آن‌چین انجام نشد؛ پرداختت ثبت نشده فرض نمی‌شه. چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ On-chain query failed; tap Check payment again shortly.'):(fa?'⏳ هنوز انتقالی با این مبلغ و کامنت روی شبکه TON پیدا نشد. اگه تازه پرداخت کردی، چند ثانیه بعد دوباره بررسی کن و مطمئن شو کامنت دقیقاً شماره سفارشه.':'⏳ No transfer with this amount and comment found on TON yet. Check again shortly.')));
+        }
+      }
+    } else {
+      let topup=await getTopup(user.id,tonCheck[2]);
+      if(!topup) view=topupStatusView(null,lang,await getBalance(user.id));
+      else if(topup.status==='paid') view=tonTopupView(topup,lang,await getBalance(user.id));
+      else {
+        topup=await attachTonTopup(topup);
+        if(!topup.tonAmountNano) view=tonTopupView(topup,lang,await getBalance(user.id));
+        else {
+          const verification=await verifyTonPayment(topup);
+          const confirmed=await confirmTonTopup(user.id,topup,verification);
+          topup=confirmed.topup ?? topup;
+          if(confirmed.code==='PAID_AFTER_EXPIRY'&&!topup.tonExpiredAlertAt){
+            await updateTopup(user.id,topup.id,{tonExpiredAlertAt:Date.now()});
+            try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت TON شارژ منقضی/لغوشده دریافت شد\n🧾 ${topup.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
+          }
+          if(confirmed.newlyPaid) await notifyTonPaid('topup',topup,user);
+          view=tonTopupView(topup,lang,confirmed.balance ?? await getBalance(user.id),confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام آن‌چین انجام نشد؛ چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ On-chain query failed; tap Check payment again shortly.'):(fa?'⏳ هنوز انتقالی با این مبلغ و کامنت روی شبکه TON پیدا نشد. کامنت باید دقیقاً شماره شارژ باشه.':'⏳ No matching TON transfer found yet.')));
+        }
+      }
+    }
+    await show(view);
+    return;
+  }
   const tuAmt=/^topup:amount:(\d+)$/.exec(data??'');
   if(tuAmt || data==='topup:custom'){
     if(data==='topup:custom'){ await setTopupWaiting(user.id); view=topupCustomView(lang); }
@@ -497,6 +573,9 @@ export default async function (payload) {
     if(tuPay[1]==='card'){
       const { record } = await attachCardGozarTopup(topup,user);
       view=cardGozarTopupView(record ?? topup,lang,await getBalance(user.id));
+    } else if(tuPay[1]==='ton'){
+      topup=await attachTonTopup(topup);
+      view=tonTopupView(topup,lang,await getBalance(user.id));
     } else {
       if(tuPay[1]!=='stars' && firstManualChoice) await notifyPendingTopup(api, topup, user);
       view=tuPay[1]==='stars' ? topupStarsView(topup,lang) : topupInstructionsView(topup,tuPay[1],lang);
@@ -560,7 +639,7 @@ export default async function (payload) {
     const stars=isStarsProduct(product);
     // Fixed-Toman Stars (incl. legacy tgconfirm buttons on old messages)
     // must never fetch or require a live rate.
-    const rate=stars ? null : await getPricingRates();
+    const rate=stars && pay[1]!=='ton' ? null : await getPricingRates();
     await cancelSupersededPending(user.id, product.id, targetUsername, pay[1]);
     let order;
     if(pay[1]==='wallet'){
@@ -601,6 +680,12 @@ export default async function (payload) {
       if(pay[1]==='card'){
         const { record, error } = await attachCardGozarOrder(order,user);
         view=cardGozarOrderView(record ?? order,lang,error?.code==='LOCKED'?(lang==='fa'?'⏳ لینک پرداخت در حال ساخته شدنه؛ چند ثانیه بعد دوباره بزن.':'⏳ Payment link is being created; tap again in a few seconds.'):null);
+        await show(view);
+        return;
+      }
+      if(pay[1]==='ton'){
+        order=await attachTonOrder(order,rate);
+        view=tonOrderView(order,lang);
         await show(view);
         return;
       }

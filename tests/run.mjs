@@ -1935,6 +1935,114 @@ await test('topup presets and Stars conversion at fixed 5,400 toman', async () =
   assert.ok(html.includes(`onclick="go('home')">\${icon('plus')} افزایش اعتبار`),'mini app profile links to home topup');
 });
 
+await test('direct TON: amount lock, on-chain match, replay, bot + miniapp check', async () => {
+  const ton = await import('../tgcloud/lib/ton.js');
+  const { TON_PAYMENT_ADDRESS } = await import('../tgcloud/lib/config.js');
+  assert.equal(TON_PAYMENT_ADDRESS, 'UQDOneSaPq_ncFkOIGL0aOXWS9RkjDQysIy61ct-NTiPmG2k');
+  // Address equivalence: raw form of same account matches, another does not.
+  const rawBytes = Buffer.from(TON_PAYMENT_ADDRESS.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  const raw = `0:${rawBytes.subarray(2, 34).toString('hex')}`;
+  assert.equal(ton.sameTonAddress(TON_PAYMENT_ADDRESS, raw), true);
+  assert.equal(ton.sameTonAddress(TON_PAYMENT_ADDRESS, '0:' + '00'.repeat(32)), false);
+  // Exact nano: 270,000 toman at 600,000 toman/TON = 0.45 TON.
+  const rates = { usdToman: 300000, tonUsd: 2, tonToman: 600000 };
+  assert.equal(ton.tonNanoForOrder({ priceToman: 270000 }, rates), '450000000');
+  assert.equal(ton.tonNanoForOrder({ priceTon: 1.5, priceToman: 999999 }, rates), '1500000000');
+  assert.equal(ton.formatTonNano('450000000'), '0.45');
+  // Seed pricing caches so bot/miniapp TON taps need no rate network.
+  for (const k of ['tgju', 'wallex']) __test.store.set(`rates:v3:${k}`, { at: Date.now(), data: { toman: { USD: 300000 }, changes: {} } });
+  __test.store.set('rates:v3:crypto', { at: Date.now(), data: { 'the-open-network': { usd: 2 } } });
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const txFor = (comment, value, extra = {}) => jsonResponse({ ok: true, result: [{
+    transaction_id: { lt: '123', hash: Buffer.from(comment + value).toString('base64') }, utime: nowSec,
+    in_msg: { source: 'UQSender', destination: TON_PAYMENT_ADDRESS, value: String(value), message: comment, ...extra },
+  }] });
+  const order = { id: 'PB-TON1', userId: 4401, status: 'pending_payment', priceToman: 270000,
+    tonAmountNano: '450000000', tonComment: 'PB-TON1', createdAt: Date.now() - 60000 };
+  __test.store.set('orders:4401', [order]);
+  // Wrong comment / underpay / bounced must not match.
+  __test.fetchHandler = async () => txFor('PB-OTHER', 450000000);
+  assert.equal((await ton.verifyTonPayment(order)).paid, false, 'wrong comment rejected');
+  __test.fetchHandler = async () => txFor('PB-TON1', 449999999);
+  assert.equal((await ton.verifyTonPayment(order)).paid, false, 'underpay rejected');
+  __test.fetchHandler = async () => txFor('PB-TON1', 450000000, { bounced: true });
+  assert.equal((await ton.verifyTonPayment(order)).paid, false, 'bounced rejected');
+  // Exact match confirms once; same tx cannot confirm a second order.
+  __test.fetchHandler = async () => txFor('PB-TON1', 450000000);
+  const v = await ton.verifyTonPayment(order);
+  assert.equal(v.paid, true);
+  const c1 = await ton.confirmTonOrder(4401, order, v);
+  assert.equal(c1.newlyPaid, true); assert.equal(c1.order.status, 'paid');
+  const c2 = await ton.confirmTonOrder(4401, c1.order, v);
+  assert.equal(c2.newlyPaid, false, 'idempotent re-check');
+  const other = { ...order, id: 'PB-TON2', tonComment: 'PB-TON1', status: 'pending_payment' };
+  __test.store.set('orders:4401', [c1.order, other]);
+  const replay = await ton.confirmTonOrder(4401, other, v);
+  assert.equal(replay.ok, false, 'replay across orders rejected');
+  // TonAPI fallback when Toncenter fails.
+  const topup = { id: 'TU-TON1', userId: 4402, status: 'pending_payment', amountToman: 600000,
+    tonAmountNano: '1000000000', tonComment: 'TU-TON1', createdAt: Date.now() - 60000 };
+  __test.store.set('wallet:4402', { balance: 0, topups: [topup], ledger: [], locked: false });
+  __test.fetchHandler = async (url) => {
+    if (String(url).includes('toncenter')) throw new Error('down');
+    return jsonResponse({ events: [{ event_id: 'ev1', timestamp: nowSec, actions: [{ type: 'TonTransfer', status: 'ok',
+      TonTransfer: { sender: { address: raw }, recipient: { address: raw }, amount: 1000000000, comment: 'TU-TON1' } }] }] });
+  };
+  const vt = await ton.verifyTonPayment(topup);
+  assert.equal(vt.paid, true, 'tonapi fallback match');
+  const ct = await ton.confirmTonTopup(4402, topup, vt);
+  assert.equal(ct.newlyPaid, true); assert.equal(ct.balance, 600000, 'wallet credited');
+
+  // Bot flow: choose TON for Stars 50 -> exact amount + comment + pay/check buttons.
+  __test.store.set('wallet:4403', { balance: 0, topups: [], ledger: [], locked: false });
+  __test.fetchHandler = async () => { throw new Error('no network expected'); };
+  __test.apiCalls.length = 0;
+  await callbackHandler({ id: 'cb-ton-pay', data: 'shop:tgconfirm:ton:tg-stars-50:target_user',
+    from: { id: 4403, username: 'buyer4403', first_name: 'B' },
+    message: { chat: { id: 4403, type: 'private' }, message_id: 3 } });
+  let view = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
+  assert.match(view.payload.text, /0\.45 TON/);
+  assert.ok(view.payload.text.includes(TON_PAYMENT_ADDRESS), 'wallet address shown');
+  const storedOrder = __test.store.get('orders:4403').find((o) => o.status === 'pending_payment');
+  assert.equal(storedOrder.tonAmountNano, '450000000');
+  assert.equal(storedOrder.tonComment, storedOrder.id);
+  const btns = view.payload.reply_markup.inline_keyboard.flat();
+  assert.ok(btns.some((b) => b.url?.includes('app.tonkeeper.com/transfer/') && b.url.includes('amount=450000000') && b.url.includes(encodeURIComponent(storedOrder.id))), 'tonkeeper pay link');
+  assert.ok(btns.some((b) => b.callback_data === `ton:check:order:${storedOrder.id}`), 'check button');
+  // Bot check: on-chain transfer with comment = order id pays it.
+  __test.fetchHandler = async (url) => String(url).includes('toncenter')
+    ? txFor(storedOrder.id, 450000000) : (() => { throw new Error('fallback not needed'); })();
+  __test.apiCalls.length = 0;
+  await callbackHandler({ id: 'cb-ton-check', data: `ton:check:order:${storedOrder.id}`,
+    from: { id: 4403, username: 'buyer4403', first_name: 'B' },
+    message: { chat: { id: 4403, type: 'private' }, message_id: 3 } });
+  view = __test.apiCalls.filter((c) => c.payload?.text).at(-1);
+  assert.match(view.payload.text, /پرداخت با موفقیت/);
+  assert.equal(__test.store.get('orders:4403').find((o) => o.id === storedOrder.id).status, 'paid');
+
+  // Mini App: create TON order + check pays it.
+  __test.store.set('wallet:4404', { balance: 0, topups: [], ledger: [], locked: false });
+  const created = await appEndpoint({ action: 'order:create', productId: 'tg-stars-50', method: 'ton', targetUsername: 'target_user' },
+    { initData: { user: { id: 4404, username: 'buyer4404', first_name: 'B' } } });
+  assert.equal(created.ton, true);
+  assert.equal(created.order.tonAmount, '0.45');
+  assert.ok(created.tonPaymentUrl.includes('amount=450000000'));
+  __test.fetchHandler = async (url) => String(url).includes('toncenter')
+    ? jsonResponse({ ok: true, result: [{ transaction_id: { lt: '9', hash: 'aGFzaDI=' }, utime: nowSec,
+        in_msg: { source: 'UQSender', destination: TON_PAYMENT_ADDRESS, value: '450000000', message: created.order.id } }] })
+    : (() => { throw new Error('fallback not needed'); })();
+  const checked = await appEndpoint({ action: 'ton:check', kind: 'order', id: created.order.id },
+    { initData: { user: { id: 4404, username: 'buyer4404', first_name: 'B' } } });
+  assert.equal(checked.paid, true, 'miniapp ton check pays');
+  // Mini App top-up with TON returns invoice data.
+  const tu = await appEndpoint({ action: 'wallet:topup', amount: 600000, method: 'ton' },
+    { initData: { user: { id: 4404, username: 'buyer4404', first_name: 'B' } } });
+  assert.equal(tu.ton, true); assert.equal(tu.tonAmount, '1');
+  assert.equal(tu.tonComment, tu.topup.id);
+});
+
+
 console.log(`TESTS PASS (${passed})`);
 
 
