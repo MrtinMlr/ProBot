@@ -125,7 +125,7 @@ async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
     if (code) usedCodes.add(code);
     const usd = priceWithDiscount(p, discount, rate.tonUsd);
     const toman = priceTomanFor(p, rate, discount);
-    if ((usd == null && !isGramProduct(p)) || toman == null) return { ok: false, code: 'NO_RATE', orders: [] };
+    if ((usd == null && !isFixedTomanProduct(p)) || toman == null) return { ok: false, code: 'NO_RATE', orders: [] };
     lines.push({ product: p, usd, toman, discount, code });
   }
   const discount = Math.max(...lines.map((l) => l.discount));
@@ -200,7 +200,7 @@ async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
   for (const prod of products){let {percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id);
    if(code&&usedCodes.has(code))({percent:lineDiscount,code}=await effectiveDiscountInfo(user.id,prod.id,{excludePromo:true}));
    if(code)usedCodes.add(code); discount=Math.max(discount,lineDiscount);
-   const toman=priceTomanFor(prod,rate,lineDiscount); if(toman==null||(finalPriceUsd(prod,rate.tonUsd)==null&&!isGramProduct(prod))) return {ok:false,code:'NO_RATE',orders:[]}; lines.push({product:prod,discount:lineDiscount,code,toman});}
+   const toman=priceTomanFor(prod,rate,lineDiscount); if(toman==null||(finalPriceUsd(prod,rate.tonUsd)==null&&!isFixedTomanProduct(prod))) return {ok:false,code:'NO_RATE',orders:[]}; lines.push({product:prod,discount:lineDiscount,code,toman});}
   const totalToman=lines.reduce((s,l)=>s+l.toman,0);
   const signature=productIds.join(',')+'|'+String(opts.targetUsername??'')+'|'+String(opts.targetWallet??'');
   const recent=(await listOrders(user.id)).filter(o=>o.checkoutSignature===signature&&o.status==='pending_payment'&&Date.now()-o.createdAt<60000);

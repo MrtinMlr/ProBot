@@ -9,7 +9,7 @@ import {
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct } from '../lib/shop.js';
+import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, setGramWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
@@ -725,9 +725,14 @@ export default async function (payload) {
   if(pay && isProductAvailable(shopProduct(pay[2]))){
     const product=shopProduct(pay[2]);
     const stars=isFixedTomanProduct(product);
-    // Fixed-Toman Stars (incl. legacy tgconfirm buttons on old messages)
-    // must never fetch or require a live rate.
-    const rate=stars && pay[1]!=='usdt' ? null : await getPricingRates();
+    // Fixed-Toman products (incl. legacy tgconfirm buttons) never need a
+    // rate for card/wallet; Stars/USDT/TON payment converts the fixed
+    // Toman price at the live rate, so those methods fetch it.
+    const rate=stars && pay[1]!=='usdt' && !(isPremiumProduct(product) && ['ton','stars'].includes(pay[1])) ? null : await getPricingRates();
+    if(isPremiumProduct(product) && ((pay[1]==='stars'||pay[1]==='usdt') && !rate?.usdToman || pay[1]==='ton' && !rate?.tonToman)){
+      view={text:lang==='fa'?'❌ نرخ لحظه‌ای برای این روش پرداخت در دسترس نیست؛ چند ثانیه بعد دوباره بزن یا کارت‌به‌کارت/کیف پول رو انتخاب کن.':'❌ Live rate unavailable for this payment method; try again shortly or pick card/wallet.',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};
+      await show(view); return;
+    }
     await cancelSupersededPending(user.id, product.id, targetUsername, pay[1]);
     let order;
     if(pay[1]==='wallet'){

@@ -1,6 +1,6 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
@@ -23,9 +23,11 @@ const pub = (p, rates, sold = {}, favorites = []) => ({
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
   pricing: isFixedTomanProduct(p) ? 'toman' : isTelegramProduct(p) ? 'ton' : 'usd', tonAmount: p.tonAmount ?? null, starsAmount: p.starsAmount ?? null,
   priceTon: finalPriceTon(p, rates?.tonUsd),
-  priceUsd: finalPriceUsd(p, rates?.tonUsd), listUsd: p.priceUsd ?? null,
+  // Fixed-Toman (Stars/Gram/Premium): USD shown is the fixed Toman price
+  // converted at the live rate, never a stale list price.
+  priceUsd: finalPriceUsd(p, rates?.tonUsd) ?? (rates?.usdToman && priceTomanFor(p, rates) ? Math.round(priceTomanFor(p, rates) / rates.usdToman * 100) / 100 : null), listUsd: p.priceUsd ?? null,
   priceToman: priceTomanFor(p, rates),
-  stars: finalPriceUsd(p, rates?.tonUsd) ? starsForUsd(finalPriceUsd(p, rates?.tonUsd)) : null, apiCompany: p.apiCompany ?? null, apiInputPer1M: p.apiInputPer1M ?? null, apiOutputPer1M: p.apiOutputPer1M ?? null, sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
+  stars: (finalPriceUsd(p, rates?.tonUsd) ?? (rates?.usdToman && priceTomanFor(p, rates) ? priceTomanFor(p, rates) / rates.usdToman : null)) ? starsForUsd(finalPriceUsd(p, rates?.tonUsd) ?? priceTomanFor(p, rates) / rates.usdToman) : null, apiCompany: p.apiCompany ?? null, apiInputPer1M: p.apiInputPer1M ?? null, apiOutputPer1M: p.apiOutputPer1M ?? null, sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
 });
 const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, targetWallet: o.targetWallet ?? null, productId: o.productId ?? null,
@@ -89,7 +91,9 @@ async function cartState(user, rates) {
     // Per-item effective discount + per-item rounding, matching checkout.
     const discount = await effectiveDiscount(user.id, p.id);
     const finalUsd = finalPriceUsd(p, rates?.tonUsd);
-    const priceUsd = finalUsd == null ? null : Math.round(finalUsd * (1 - discount / 100) * 100) / 100;
+    const priceUsd = finalUsd == null
+      ? (rates?.usdToman && priceTomanFor(p, rates, discount) ? Math.round(priceTomanFor(p, rates, discount) / rates.usdToman * 100) / 100 : null)
+      : Math.round(finalUsd * (1 - discount / 100) * 100) / 100;
     items.push({ index, ...pub(p, rates), discount, priceUsd,
       priceTon: finalPriceTon(p, rates?.tonUsd, discount),
       priceToman: priceTomanFor(p, rates, discount),
@@ -236,7 +240,9 @@ export default async function (input, ctx) {
       const discount = await effectiveDiscount(user.id, p.id);
       const finalUsd = finalPriceUsd(p, rates.tonUsd);
       return { ok: true, percent: check.percent, discount,
-        priceUsd: finalUsd == null ? null : Math.round(finalUsd * (1 - discount / 100) * 100) / 100,
+        priceUsd: finalUsd == null
+          ? (rates?.usdToman && priceTomanFor(p, rates, discount) ? Math.round(priceTomanFor(p, rates, discount) / rates.usdToman * 100) / 100 : null)
+          : Math.round(finalUsd * (1 - discount / 100) * 100) / 100,
         priceTon: finalPriceTon(p, rates.tonUsd, discount), priceToman: priceTomanFor(p, rates, discount) };
     }
     case 'order:create': {
@@ -245,6 +251,10 @@ export default async function (input, ctx) {
       if (input.method === 'trx') throw new EndpointError('پرداخت با ترون (TRX) فعلاً حذف شده؛ تتر روی شبکه TON خودکار فعاله.', { code: 'TRX_REMOVED' });
       const method = ['wallet', 'stars', 'card', 'usdt', 'ton'].includes(input.method) ? input.method : 'card';
       if(isGramProduct(p)&&['ton','stars'].includes(method))throw new EndpointError('گرام(تون) با تون یا استارز قابل پرداخت نیست؛ کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.',{code:'METHOD_NOT_ALLOWED'});
+      // Fixed-Toman paid in Stars/USDT/TON converts at the live rate;
+      // without it the amount would be wrong, so fail before creating.
+      if(isPremiumProduct(p)&&(((method==='stars'||method==='usdt')&&!rates?.usdToman)||(method==='ton'&&!rates?.tonToman)))
+        throw new EndpointError('نرخ لحظه‌ای برای این روش پرداخت در دسترس نیست؛ چند ثانیه بعد دوباره تلاش کن یا کارت‌به‌کارت/کیف پول رو انتخاب کن.',{code:'NO_RATE'});
       const targetWallet=isGramProduct(p)?normalizeTonWallet(input.targetWallet??input.targetUsername):null;
       const targetUsername=targetWallet?null:isTelegramProduct(p)?normalizeTelegramUsername(input.targetUsername):null;
       if(isTelegramProduct(p)&&!targetUsername&&!targetWallet)throw new EndpointError(isGramProduct(p)?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید.':'آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});

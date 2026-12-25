@@ -13,7 +13,7 @@ import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWai
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonInvoicePatch, usdtMicroForOrder, usdtInvoicePatch } from '../lib/ton.js';
-import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isFixedTomanProduct, shopProducts, shopCategory, groupOfBrand, aiSubcategory, aiHubSubcategories, telegramSubcategory, isNotified, SHOP_CATEGORIES, } from '../lib/shop.js';
+import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, shopProducts, shopCategory, groupOfBrand, aiSubcategory, aiHubSubcategories, telegramSubcategory, isNotified, SHOP_CATEGORIES, } from '../lib/shop.js';
 import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, setWatchWaiting, getStarsWaiting, setStarsWaiting, getGramWaiting, setGramWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
@@ -524,7 +524,9 @@ export default async function (payload) {
         await clearCart(user.id);
         return send({text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`)].join('\n'),reply_markup:mainMenu(lang)});
       }
-      const rate=isFixedTomanProduct(product) && method!=='usdt' ? null : await getPricingRates();
+      const rate=isFixedTomanProduct(product) && method!=='usdt' && !(isPremiumProduct(product) && ['ton','stars'].includes(method)) ? null : await getPricingRates();
+      if(isPremiumProduct(product) && ((method==='stars'||method==='usdt') && !rate?.usdToman || method==='ton' && !rate?.tonToman))
+        return send({text:lang==='fa'?'❌ نرخ لحظه‌ای برای این روش پرداخت در دسترس نیست؛ چند ثانیه بعد دوباره از فروشگاه بزن یا کارت‌به‌کارت/کیف پول رو انتخاب کن.':'❌ Live rate unavailable for this payment method; try again shortly.',reply_markup:mainMenu(lang)});
       await cancelSupersededPending(user.id, product.id, target, method, targetWallet);
       if(method==='wallet'){
         const r=await checkoutWallet(user,[product.id],rate,{targetUsername:target,targetWallet});

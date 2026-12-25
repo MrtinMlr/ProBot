@@ -537,7 +537,7 @@ async function applyPromo(id){ await guard(async()=>{
   if(!code) return toast('کد تخفیف رو وارد کن.');
   const r=await call('promo:apply',{productId:id,code});
   const msg=document.getElementById('promoMsg');
-  if(msg) msg.textContent=`✅ تخفیف ${fmt(r.discount)}٪ اعمال شد؛ قیمت نهایی ${r.priceTon!=null?fmtTon(r.priceTon)+' TON · ':''}$${r.priceUsd} (در پرداخت کیف پول/استارز/کارت محاسبه می‌شه)`;
+  if(msg) msg.textContent=`✅ تخفیف ${fmt(r.discount)}٪ اعمال شد؛ قیمت نهایی ${fmt(r.priceToman)} تومان (در پرداخت کیف پول/استارز/کارت محاسبه می‌شه)`;
   toast('کد تخفیف اعمال شد ✅');
 }); }
 async function buy(id,method){ await guard(async()=>{
@@ -599,7 +599,7 @@ function viewCart(){
   if(c.error) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سبد خرید موقتاً قابل خواندن نیست؛ خالی فرضش نکردیم.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   if(!c.items.length) return '<div class="empty"><span class="big">'+icon('cart')+'</span>سبد خرید خالیه.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="go(\'shop\')">رفتن به فروشگاه</button></div>';
   return `<div class="list">${c.items.map(i=>`<div class="card"><div class="card-head">${plogo(i,'sm')}<h3>${esc(i.nameFa)}</h3></div>
-  <div class="price">${i.priceTon!=null?fmtTon(i.priceTon)+' <span class="cur">TON</span>':fmt(i.priceToman)+' <span class="cur">تومان</span>'}</div><div class="usd">${i.priceTon!=null?fmt(i.priceToman)+' تومان · ':''}$${i.priceUsd}</div>
+  <div class="price">${i.priceTon!=null?fmtTon(i.priceTon)+' <span class="cur">TON</span>':fmt(i.priceToman)+' <span class="cur">تومان</span>'}</div><div class="usd">${i.priceTon!=null?fmt(i.priceToman)+' تومان · ':''}${i.priceUsd!=null?'$'+i.priceUsd:fmt(i.priceToman)+' تومان'}</div>
   <div class="row"><button class="ghost" onclick="removeCart(${i.index})">${icon('trash')} حذف</button></div></div>`).join('')}</div>
   <div class="card" style="margin-top:12px">
   <div class="kv"><span>مجموع سبد</span><b>${fmt(c.totalToman)} تومان</b></div>
@@ -966,8 +966,8 @@ setInterval(async()=>{
     if((r.usdToman&&r.usdToman!==S.usdToman)||(r.tonUsd&&r.tonUsd!==S.tonUsd)){
       S.usdToman=r.usdToman||S.usdToman; S.tonUsd=r.tonUsd||S.tonUsd; S.tonToman=r.tonToman||S.tonToman;
       $('#ratePill').textContent=fmt(S.usdToman)+' تومان';
-      const reprice=(p)=>{ if(!p||p.pricing==='toman') return; // Stars: fixed 5,000 Toman each
-        if(p.pricing==='ton'){ // Premium/Stars: USD list fixed, TON amount moves; TON packages: amount fixed, USD moves
+      const reprice=(p)=>{ if(!p||p.pricing==='toman') return; // Stars/Gram/Premium: fixed Toman, never repriced
+        if(p.pricing==='ton'){ // rate-priced Telegram items: TON amount moves with the live rate
           if(p.tonAmount&&p.subcategory!=='tg-ton'){ p.priceTon=Math.round(p.tonAmount*1.1*(1-(p.discount||0)/100)*10000)/10000; p.priceUsd=S.tonUsd?Math.round(p.priceTon*S.tonUsd*100)/100:p.priceUsd; }
           else if(S.tonUsd&&p.priceUsd!=null) p.priceTon=Math.round(p.priceUsd/S.tonUsd*10000)/10000;
           if(p.priceTon!=null&&S.tonToman) p.priceToman=Math.round(p.priceTon*S.tonToman);

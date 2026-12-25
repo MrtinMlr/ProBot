@@ -1568,13 +1568,29 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.equal(Math.round(rates.tonToman), 211335, 'TON toman like USD rate');
   const cur = await rateCategoryView('currency', 'fa', true);
   assert.match(cur.text, /TON: 211,335 تومان \(\$0\.7300\)/, 'TON in currency rates');
-  // Premium: $28.99 list +10% converted at live TON
+  // Premium: fixed Toman (Martin, 2026-12-25) 3m 4M / 6m 5.5M / 12m 10M,
+  // no live rate needed, no TON/USD list price.
   const prem = shopProduct('tg-premium-12m');
-  assert.equal(finalPriceTon(prem, 0.73), 43.6836);
-  const o1 = await createOrder({ id: 1801 }, prem, rates, { paymentMethod: 'card' });
-  assert.equal(o1.priceTon, 43.6836); assert.equal(o1.tonUsdRate, 0.73);
-  assert.equal(o1.priceUsd, 31.89);
-  assert.equal(o1.priceToman, priceTomanFor(prem, rates));
+  assert.equal(prem.priceUsd, null, 'no USD list price for Premium');
+  assert.equal(finalPriceTon(prem, 0.73), null, 'Premium not TON-priced');
+  assert.equal(priceTomanFor(shopProduct('tg-premium-3m'), null), 4000000);
+  assert.equal(priceTomanFor(shopProduct('tg-premium-6m'), null), 5500000);
+  assert.equal(priceTomanFor(prem, null), 10000000);
+  assert.equal(priceTomanFor(prem, rates), 10000000, 'rate movement never reprices Premium');
+  assert.equal(priceTomanFor(prem, null, 10), 9000000, 'discount still applies');
+  const o1 = await createOrder({ id: 1801 }, prem, null, { paymentMethod: 'card', targetUsername: 'buyer' });
+  assert.equal(o1.priceTon, null);
+  assert.equal(o1.priceToman, 10000000);
+  assert.equal(o1.productSnapshot.pricing, 'toman'); assert.equal(o1.rateLocked, true);
+  // Wallet + support checkout with no live rate, exact fixed amounts.
+  __test.store.set('wallet:1811', { balance: 20000000, topups: [], ledger: [], locked: false });
+  const premWallet = await checkoutWallet({ id: 1811 }, ['tg-premium-6m'], null, { targetUsername: 'buyer' });
+  assert.equal(premWallet.ok, true, 'premium wallet checkout null rate: ' + premWallet.code);
+  assert.equal(premWallet.totalToman, 5500000);
+  assert.equal((await getWallet(1811)).balance, 14500000);
+  const premSupport = await checkoutSupport({ id: 1812 }, ['tg-premium-3m'], null, { targetUsername: 'buyer' });
+  assert.equal(premSupport.ok, true, 'premium support checkout null rate: ' + premSupport.code);
+  assert.equal(premSupport.orders[0].priceToman, 4000000);
   // Gram (TON): fixed 250,000 Toman each, no live rate needed
   const ton1 = shopProduct('tg-ton-1');
   assert.equal(ton1.nameFa, '1 عدد گرام(تون)');
@@ -1597,14 +1613,16 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.doesNotMatch(JSON.stringify(shopProduct('tg-premium-6m')), /هدیه ۱۵۰۰|1500 Stars gift/);
   const premList = await shopTelegramPremiumView('fa');
   const premBtns = premList.reply_markup.inline_keyboard.flat().map(b=>b.text);
-  assert.ok(premBtns.some(t=>/^پریمیوم تلگرام سه ماه: [\d,]+ تومان$/.test(t)), 'clean premium button: '+premBtns.join(' | '));
+  assert.ok(premBtns.includes('پریمیوم تلگرام سه ماه: 4,000,000 تومان'), 'fixed 3m button: '+premBtns.join(' | '));
+  assert.ok(premBtns.includes('پریمیوم تلگرام شش ماه: 5,500,000 تومان'), 'fixed 6m button');
+  assert.ok(premBtns.includes('پریمیوم تلگرام یک سال: 10,000,000 تومان'), 'fixed 12m button');
   assert.ok(!premBtns.some(t=>/TON|\$|استارز/.test(t)), 'no TON/USD/stars clutter on premium buttons');
   const premView = await shopProductView(prem, 'fa', 'ProBotTest', false);
   assert.match(premView.text, /پریمیوم تلگرام یک سال/);
   assert.match(premView.text, /بدون نیاز به رمز عبور/);
   assert.doesNotMatch(premView.text, /TON|\$/, 'premium product price is toman-only');
   const premInvoice = await invoiceView(prem, 'fa', 0, 0);
-  assert.match(premInvoice.text, /مبلغ قابل پرداخت: [\d,]+ تومان/);
+  assert.match(premInvoice.text, /مبلغ قابل پرداخت: 10,000,000 تومان/);
   assert.doesNotMatch(premInvoice.text.split('روش پرداخت')[0], /TON|\$/, 'premium invoice amount clean');
   const gramView = await shopProductView(ton1, 'fa', 'ProBotTest', false);
   assert.match(gramView.photo, /gram-banner\.jpg$/);
@@ -1615,8 +1633,8 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.match(telegramTargetPromptView(ton1,'fa','card','buyer').text, /آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید/);
   assert.ok(telegramTargetPromptView(ton1,'fa','card','buyer').reply_markup.inline_keyboard.flat().some(b=>/برای همین اکانت ارسال کن/.test(b.text)));
   const view = await shopProductView(prem, 'fa', 'ProBotTest', false);
-  assert.match(view.text, /قیمت: [\d,]+ تومان/, 'premium product page shows clean toman price');
-  assert.doesNotMatch(view.text, /43\.6836 TON/, 'no TON clutter on premium product page');
+  assert.match(view.text, /قیمت: 10,000,000 تومان/, 'premium product page shows fixed toman price');
+  assert.doesNotMatch(view.text, /TON/, 'no TON clutter on premium product page');
   assert.doesNotMatch(view.text, /کارمزد/, 'no fee lecture on product page');
   assert.ok(!view.reply_markup.inline_keyboard.flat().some(b=>/اشتراک‌گذاری|Share/.test(b.text)), 'no share button in shop');
 });

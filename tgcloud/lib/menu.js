@@ -562,8 +562,9 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
     fa?'👇 روش پرداخت رو انتخاب کن:':'👇 Choose a payment method:'];
   const rows=PAYMENT_METHODS.filter(m=>!isGramProduct(p)||!['ton','stars'].includes(m.id)).map(m=>{
     let label=fa?m.fa:m.en;
-    if(m.id==='stars'&&usd) label+=` (${starsApprox(usd)} ⭐)`;
-    if(m.id==='usdt'&&((p.subcategory==='tg-stars'||isGramProduct(p))?(toman&&rates?.usdToman):usd)) label+=`: $${money((p.subcategory==='tg-stars'||isGramProduct(p))?toman/rates.usdToman:usd)}`; if(m.id==='ton'&&(ton||(toman&&rates?.tonToman))) label+=`: ${tonText(ton??toman/rates.tonToman)}`;
+    const usdLabel=usd??(toman&&rates?.usdToman?toman/rates.usdToman:null); // fixed-Toman converts at live rate
+    if(m.id==='stars'&&usdLabel) label+=` (${starsApprox(usdLabel)} ⭐)`;
+    if(m.id==='usdt'&&usdLabel) label+=`: $${money(usdLabel)}`; if(m.id==='ton'&&(ton||(toman&&rates?.tonToman))) label+=`: ${tonText(ton??toman/rates.tonToman)}`;
     const enough = m.id==='wallet' && toman && walletBalance != null && walletBalance >= toman;
     if(m.id==='wallet' && !enough) label=walletBalance==null?(fa?'👛 موجودی کیف پول قابل خواندن نیست':'👛 Wallet balance unreadable'):(fa?`👛 موجودی کیف پول ناکافی است (${money(walletBalance,0)} تومان)`:`👛 Wallet balance insufficient (${money(walletBalance,0)})`);
     return [cb(label,`shop:pay:${m.id}:${p.id}`,m.id==='wallet'?(enough?'success':'danger'):m.style)];

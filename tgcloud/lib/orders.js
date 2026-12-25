@@ -98,7 +98,7 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   const discount = Math.min(90, Math.max(0, Number(opts.discount) || 0));
   const rates = normalizeRates(usdTomanRate);
   const finalUsd = finalPriceUsd(product, rates.tonUsd);
-  if (finalUsd == null && !isGramProduct(product)) return null; // rate-priced without live rate: fail closed
+  if (finalUsd == null && !isFixedTomanProduct(product)) return null; // rate-priced without live rate: fail closed
   const priceTomanEarly = priceTomanFor(product, rates, discount);
   const priceUsd = finalUsd != null ? Math.round(finalUsd * (1 - discount/100) * 100) / 100
     : (rates.usdToman && priceTomanEarly ? Math.round(priceTomanEarly / rates.usdToman * 100) / 100 : null);

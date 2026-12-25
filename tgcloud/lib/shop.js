@@ -84,28 +84,36 @@ export const SERVICE_MARGIN = 0.10;
 export const STARS_TOMAN_EACH = 5000;
 // Gram (TON): fixed price, 250,000 Toman each (Martin, 2026-12-25).
 export const GRAM_TOMAN_EACH = 250000;
+// Telegram Premium: fixed Toman prices (Martin, 2026-12-25):
+// 3 months 4,000,000 / 6 months 5,500,000 / 1 year 10,000,000.
+export const PREMIUM_TOMAN_PRICES = { 'tg-premium-3m': 4000000, 'tg-premium-6m': 5500000, 'tg-premium-12m': 10000000 };
 export const isStarsProduct = (product) => product?.subcategory === 'tg-stars' && Number(product?.starsAmount) > 0;
 export const isGramProduct = (product) => product?.subcategory === 'tg-ton' && Number(product?.tonAmount) > 0;
-export const isFixedTomanProduct = (product) => isStarsProduct(product) || isGramProduct(product);
+export const isPremiumProduct = (product) => product?.subcategory === 'tg-premium' && Number(PREMIUM_TOMAN_PRICES[product?.id]) > 0;
+export const isFixedTomanProduct = (product) => isStarsProduct(product) || isGramProduct(product) || isPremiumProduct(product);
+// Undiscounted fixed Toman price, or null for rate-priced products.
+export const fixedTomanPrice = (product) => isPremiumProduct(product) ? PREMIUM_TOMAN_PRICES[product.id]
+  : isGramProduct(product) ? product.tonAmount * GRAM_TOMAN_EACH
+  : isStarsProduct(product) ? product.starsAmount * STARS_TOMAN_EACH : null;
 export const isTelegramProduct = (product) => product?.category === 'telegram';
-// Telegram products are priced in TON: Premium/Stars have a USD list price
-// (Fragment) converted at the LIVE TON/USD rate; TON packages carry a fixed
-// tonAmount. Never hardcode a TON/USD value here (it was stale at $1.60
-// while the market was ~$0.73).
+// Stars/Gram/Premium are fixed-Toman (above); paying for them in TON,
+// USDT or Stars converts the fixed Toman price at the live rate at order
+// time. Never hardcode a TON/USD value here (it was stale at $1.60 while
+// the market was ~$0.73).
 export const basePriceTon = (product, tonUsd) => {
   if (!isTelegramProduct(product)) return null;
   if (Number(product.tonAmount) > 0) return Number(product.tonAmount);
   return Number(tonUsd) > 0 && Number(product.priceUsd) > 0 ? product.priceUsd / tonUsd : null;
 };
 export const finalPriceTon = (product, tonUsd, discount = 0) => {
-  if (isFixedTomanProduct(product)) return null; // Stars/Gram are fixed-Toman, not TON-priced
+  if (isFixedTomanProduct(product)) return null; // Stars/Gram/Premium are fixed-Toman, not TON-priced
   const base = basePriceTon(product, tonUsd);
   if (base == null) return null;
   const d = Math.min(90, Math.max(0, Number(discount) || 0));
   return Math.round(base * (1 + SERVICE_MARGIN) * (1 - d / 100) * 10000) / 10000;
 };
 export const finalPriceUsd = (product, tonUsd = null) => {
-  if (isGramProduct(product)) return null; // fixed Toman; USD shown only via live rate where needed
+  if (isGramProduct(product) || isPremiumProduct(product)) return null; // fixed Toman; USD only via live rate where needed
   if (Number(product?.tonAmount) > 0)
     return Number(tonUsd) > 0 ? Math.round(product.tonAmount * tonUsd * (1 + SERVICE_MARGIN) * 100) / 100 : null;
   return Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
@@ -118,9 +126,7 @@ export const normalizeRates = (rates) => typeof rates === 'number'
 export const priceTomanFor = (product, rates, discount = 0) => {
   if (isFixedTomanProduct(product)) {
     const d = Math.min(90, Math.max(0, Number(discount) || 0));
-    const each = isGramProduct(product) ? GRAM_TOMAN_EACH : STARS_TOMAN_EACH;
-    const amount = isGramProduct(product) ? product.tonAmount : product.starsAmount;
-    return Math.round(amount * each * (1 - d / 100));
+    return Math.round(fixedTomanPrice(product) * (1 - d / 100));
   }
   const r = normalizeRates(rates);
   if (isTelegramProduct(product)) {
@@ -421,7 +427,7 @@ const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => {
   const desc = subcategory === 'tg-stars'
     ? [`${starsN} استارز تلگرام، دونه‌ای ۵٬۰۰۰ تومان. برای خرید داخل تلگرام و حمایت از کانال‌ها.`, `${starsN} Telegram Stars at a fixed 5,000 Toman each.`]
     : subcategory === 'tg-premium'
-      ? [`پریمیوم تلگرام ${durationFa(months)}، به‌صورت هدیه روی اکانت شما؛ بدون نیاز به رمز عبور. آیدی اکانت مقصد رو بده تا همون‌جا فعال بشه.`, `Telegram Premium for ${durationEn(months)}, gifted to your account. No password needed; just give the target username.`]
+      ? [`پریمیوم تلگرام ${durationFa(months)}، ${months >= 12 ? '۱۰ میلیون' : months === 6 ? '۵٫۵ میلیون' : '۴ میلیون'} تومان، به‌صورت هدیه روی اکانت شما؛ بدون نیاز به رمز عبور. آیدی اکانت مقصد رو بده تا همون‌جا فعال بشه.`, `Telegram Premium for ${durationEn(months)} at a fixed ${(PREMIUM_TOMAN_PRICES[id] ?? 0).toLocaleString('en-US')} Toman, gifted to your account. No password needed; just give the target username.`]
       : subcategory === 'tg-ton'
         ? [`گرام(تون) برای پرداخت‌های داخل تلگرام و ولت تون؛ دونه‌ای ۲۵۰ هزار تومان، بدون نیاز به رمز عبور. آیدی اکانت یا آدرس کیف پول مقصد رو بده تا همون‌جا ارسال بشه.`, `Gram (TON) at a fixed 250,000 Toman each. Give your account username or wallet address and it is sent there.`]
         : CATEGORY_DESC[category] ?? ['اشتراک رسمی، فعال‌سازی توسط ما.', 'Official subscription, activated by us.'];
@@ -546,10 +552,10 @@ export const SHOP_PRODUCTS = [
   officialPlan("youtube-individual", "youtube", null, "YouTube Premium Individual — 1 month", "یوتیوب پریمیوم شخصی — یک ماه", 15.99),
   officialPlan("youtube-student", "youtube", null, "YouTube Premium Student — 1 month", "یوتیوب پریمیوم دانشجویی — یک ماه", 8.99),
 
-  // Telegram Premium gift pricing (Fragment USD / Bot API Stars) + popular beiten.me services, official USD list.
-  officialPlan("tg-premium-3m", "telegram", "tg-premium", "Telegram Premium — 3 months", "پریمیوم تلگرام سه ماه", 11.99),
-  officialPlan("tg-premium-6m", "telegram", "tg-premium", "Telegram Premium — 6 months", "پریمیوم تلگرام شش ماه", 15.99),
-  officialPlan("tg-premium-12m", "telegram", "tg-premium", "Telegram Premium — 12 months", "پریمیوم تلگرام یک سال", 28.99),
+  // Telegram Premium: fixed Toman prices (Martin, 2026-12-25), no USD list.
+  officialPlan("tg-premium-3m", "telegram", "tg-premium", "Telegram Premium — 3 months", "پریمیوم تلگرام سه ماه", null),
+  officialPlan("tg-premium-6m", "telegram", "tg-premium", "Telegram Premium — 6 months", "پریمیوم تلگرام شش ماه", null),
+  officialPlan("tg-premium-12m", "telegram", "tg-premium", "Telegram Premium — 12 months", "پریمیوم تلگرام یک سال", null),
   officialPlan("midjourney-basic", "midjourney", null, "Midjourney Basic — 1 month", "میدجورنی بیسیک — یک ماه", 10),
   officialPlan("midjourney-standard", "midjourney", null, "Midjourney Standard — 1 month", "میدجورنی استاندارد — یک ماه", 30),
   officialPlan("midjourney-pro", "midjourney", null, "Midjourney Pro — 1 month", "میدجورنی پرو — یک ماه", 60),
@@ -594,7 +600,7 @@ export const SHOP_PRODUCTS = [
   officialPlan("youtubemusic-individual", "youtubemusic", null, "YouTube Music Premium Individual — 1 month", "یوتیوب موزیک پریمیوم شخصی — یک ماه", 11.99),
   officialPlan("youtubemusic-student", "youtubemusic", null, "YouTube Music Premium Student — 1 month", "یوتیوب موزیک پریمیوم دانشجویی — یک ماه", 5.99),
   officialPlan("soundcloud-goplus", "soundcloud", null, "SoundCloud Go+ — 1 month", "ساوندکلاد گو پلاس — یک ماه", 11.99),
-  // Telegram subcategories: Stars (Fragment $0.015/Star list), Premium, TON packages priced in TON at the live rate.
+  // Telegram subcategories: Stars/Premium/Gram are fixed-Toman priced.
   ...[50,75,100,150,250,350,500,750,1000,1500,2500].map((n)=>officialPlan(`tg-stars-${n}`,"telegram","tg-stars",`Telegram Stars — ${n} Stars`,`استارز تلگرام — ${n} استارز`,Math.round(n*1.5)/100)),
   ...[1,5,10].map((n)=>({ ...officialPlan(`tg-ton-${n}`,"telegram","tg-ton",`Gram (TON) — ${n}`,`${n} عدد گرام(تون)`,null), tonAmount:n, durationMonths:0 })),
   officialPlan("youtube-family", "youtube", null, "YouTube Premium Family — 1 month", "یوتیوب پریمیوم خانوادگی — یک ماه", 26.99),
