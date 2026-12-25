@@ -1030,6 +1030,11 @@ await test('cardgozar: empty key falls back, rials invoice + verify, idempotent 
   );
   assert.deepEqual(liveUnpaid, { ok: true, paid: false, status: 'pending_payment', amountRials: 2700000 }, 'unpaid invoice verifies as unpaid');
   // order_id echoing the token + final amount with unique suffix only.
+  const gramPaid = await verifyCardGozarInvoice(
+    { invoiceId: 'ord_gram', reference: 'PB-GRAM1', amountToman: 500000 },
+    { apiKey: 'k', fetchFn: async () => jsonResponse({ status: 'success', payment_status: 'successful', order_token: 'ord_gram', description: 'ProBot order PB-GRAM1', base_amount: 500000, amount: 500125, final_amount: 500125, unique_code: 1256 }) },
+  );
+  assert.equal(gramPaid.paid, true, 'gram fixed-toman paid verify (toman amounts, successful)');
   const tokenEcho = await verifyCardGozarInvoice(
     { invoiceId: 'ord_live', reference: 'PB-LIVE9', amountToman: 270000 },
     { apiKey: 'k', fetchFn: async () => jsonResponse({ status: 'paid', order_id: 'ord_live', final_amount_rials: 2705300, is_paid: 'true' }) },

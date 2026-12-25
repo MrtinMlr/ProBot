@@ -579,7 +579,7 @@ function viewServices(){
   ${list.length?`<div class="list">${list.map(o=>`<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
     <div class="kv"><span>وضعیت سرویس</span><span class="badge ${o.serviceStatus==='active'?'ok':o.serviceStatus==='pending_activation'?'wait':'bad'}">${stLabel[o.serviceStatus]||esc(o.serviceStatus)}</span></div>
     <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
-    <div class="kv"><span>مبلغ</span><b>${o.priceTon!=null?fmtTon(o.priceTon)+' TON · ':''}${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
+    <div class="kv"><span>مبلغ</span><b>${o.priceTon!=null?fmtTon(o.priceTon)+' TON · ':''}${fmt(o.priceToman)} تومان${o.priceUsd!=null?' · $'+o.priceUsd:''}</b></div>
     <div class="muted">خرید: ${new Date(o.createdAt).toLocaleString('fa-IR')}${o.paidAt?' · پرداخت: '+new Date(o.paidAt).toLocaleString('fa-IR'):''}</div>
     <div class="row">${o.productId?`<button class="act" onclick="addCart('${o.productId}')">${icon('repeat')} تمدید / خرید دوباره</button>`:''}
     <button class="ghost" onclick="toast('برای پشتیبانی این سرویس به @${esc(p.support)} پیام بده و شماره سفارش رو بفرست.')">${icon('help')} گزارش مشکل</button></div></div>`).join('')}</div>`
@@ -725,12 +725,14 @@ function orderCard(o,admin=false){
   const st=STATUS[o.fulfillmentStatus||o.status]||[o.status,''];
   return `<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
   <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
-  <div class="kv"><span>مبلغ</span><b>${o.priceTon!=null?fmtTon(o.priceTon)+' TON · ':''}${fmt(o.priceToman)} تومان · $${o.priceUsd}</b></div>
+  <div class="kv"><span>مبلغ</span><b>${o.priceTon!=null?fmtTon(o.priceTon)+' TON · ':''}${fmt(o.priceToman)} تومان${o.priceUsd!=null?' · $'+o.priceUsd:''}</b></div>
+  ${(o.targetWallet||o.targetUsername)?`<div class="kv"><span>مقصد</span><b dir="ltr" style="word-break:break-all">${o.targetWallet?esc(o.targetWallet):'@'+esc(o.targetUsername)}</b></div>`:''}
   ${o.discount?`<div class="kv"><span>تخفیف اعمال‌شده</span><b>${fmt(o.discount)}٪</b></div>`:''}
   <div class="kv"><span>وضعیت</span><span class="badge ${st[1]}">${st[0]}</span></div>
   ${o.refundStatus&&o.refundStatus!=='succeeded'?`<div class="kv"><span>بازپرداخت</span><span class="badge wait">${o.refundStatus==='failed'?'ناموفق — قابل تلاش دوباره':'در حال انجام'}</span></div>`:''}
   ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" onclick="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" onclick="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='usdt'?`<button class="act" onclick="openUsdtSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🟢 پرداخت تتر</button><button class="ghost" onclick="checkUsdtPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button></div>`}
   ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
+  <div class="kv"><span>مقصد فعال‌سازی</span><b dir="ltr" style="word-break:break-all">${o.targetWallet?esc(o.targetWallet):o.targetUsername?'@'+esc(o.targetUsername):'— ثبت نشده'}</b></div>
   <div class="row"><button class="act" onclick="adminConfirm('activate','${o.id}')">فعال‌سازی</button>
   <button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>`:''}
   ${o.deliveryEvidence?`<div class="kv"><span>مدرک تحویل</span><b>${esc(o.deliveryEvidence.note||'فعال‌سازی ثبت شد')}</b></div>`:''}

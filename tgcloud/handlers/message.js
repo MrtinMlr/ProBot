@@ -431,7 +431,7 @@ export default async function (payload) {
     const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
     if (command === '/orders' || arg === 'orders') {
       const lines = ['🧾 آخرین سفارش‌ها', ''];
-      for (const o of all.slice(0, 20)) lines.push(`${o.id} · ${o.nameFa} · $${o.priceUsd} · ${o.status} · کاربر ${o.userId}${o.username ? ' @' + o.username : ''}`);
+      for (const o of all.slice(0, 20)) lines.push(`${o.id} · ${o.nameFa} · ${o.priceToman ? o.priceToman.toLocaleString('en-US') + ' تومان' : '$' + o.priceUsd} · ${o.status} · کاربر ${o.userId}${o.username ? ' @' + o.username : ''} · مقصد: ${o.targetWallet ?? (o.targetUsername ? '@' + o.targetUsername : '—')}`);
       if (!all.length) lines.push('سفارشی ثبت نشده.');
       return send({ text: lines.join('\n') });
     }

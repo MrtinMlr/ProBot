@@ -117,7 +117,7 @@ const rialsOf = (v) => {
 };
 const baseAmountRialsOf = (p) => rialsOf(first(p, ['base_amount', 'baseAmount', 'amount_rials', 'amount']));
 const finalAmountRialsOf = (p) => rialsOf(first(p, ['final_amount_rials', 'finalAmountRials', 'final_amount', 'finalAmount']));
-const referenceOf = (p) => first(p, ['merchant_order_id', 'merchantOrderId', 'order_id', 'reference', 'client_reference']);
+const referenceOf = (p) => first(p, ['merchant_order_id', 'merchantOrderId', 'order_id', 'reference', 'client_reference', 'description']);
 const statusesOf = (p) => ['payment_status', 'paymentStatus', 'status', 'state']
   .map((k) => String(p?.[k] ?? '').trim().toLowerCase()).filter(Boolean);
 const boolOf = (v) => v === true || v === 1 || ['true', '1', 'yes', 'paid'].includes(String(v ?? '').trim().toLowerCase());
@@ -253,6 +253,7 @@ export async function verifyCardGozarInvoice({ invoiceId, reference, amountToman
   // not a reference mismatch.
   if (reference && returnedReference != null
       && String(returnedReference) !== String(reference)
+      && !String(returnedReference).includes(String(reference))
       && String(returnedReference) !== String(invoiceId))
     return { ok: false, paid: false, code: 'REFERENCE_MISMATCH' };
   // Amount integrity: base/amount must equal the original rials amount.
@@ -262,10 +263,13 @@ export async function verifyCardGozarInvoice({ invoiceId, reference, amountToman
   const amountCandidates = ['base_amount', 'baseAmount', 'amount_rials', 'amount']
     .map((k) => rialsOf(r.payload[k])).filter((v) => v != null);
   const finalAmount = finalAmountRialsOf(r.payload);
+  const tomanCandidates = ['base_amount', 'baseAmount', 'amount', 'amount_toman', 'amountToman', 'final_amount', 'finalAmount']
+    .map((k) => rialsOf(r.payload[k])).filter((v) => v != null);
   const amountOk = amountCandidates.includes(amountRials)
-    || rialsOf(first(r.payload, ['amount_toman', 'amountToman'])) === amountToman
+    || tomanCandidates.includes(amountToman)
     || (finalAmount != null && finalAmount >= amountRials && finalAmount - amountRials <= 9999
-        && amountCandidates.every((v) => v === amountRials || (v >= amountRials && v - amountRials <= 9999)));
+        && amountCandidates.every((v) => v === amountRials || (v >= amountRials && v - amountRials <= 9999) || v === amountToman || (v >= amountToman && v - amountToman <= 999)))
+    || tomanCandidates.some((v) => v >= amountToman && v - amountToman <= 999);
   if (!amountOk)
     return { ok: false, paid: false, code: 'AMOUNT_MISMATCH' };
   // Live create answers use status:'success' as the envelope status, so
@@ -274,7 +278,7 @@ export async function verifyCardGozarInvoice({ invoiceId, reference, amountToman
   // read a paid invoice as unpaid. is_paid is authoritative when
   // present; otherwise any explicit paid-like status counts.
   const statuses = statusesOf(r.payload);
-  const paidStatuses = ['paid', 'completed', 'complete', 'verified', 'confirmed', 'successful_payment'];
+  const paidStatuses = ['paid', 'completed', 'complete', 'verified', 'confirmed', 'successful_payment', 'successful', 'success_paid', 'succeeded', 'approved', 'done'];
   const unpaidStatuses = ['pending', 'pending_payment', 'unpaid', 'failed', 'expired', 'cancelled', 'canceled'];
   const isPaidRaw = r.payload.is_paid ?? r.payload.isPaid ?? (typeof r.payload.paid === 'boolean' ? r.payload.paid : null);
   const paid = isPaidRaw != null

@@ -34,12 +34,33 @@ const orderPub = (o) => o && ({
   paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
 });
 
+// Auto-confirm CardGozar payments: gateway has no webhook to us and the
+// buyer may pay then never tap "check" (first real sale 2026-12-25 sat
+// pending while gateway said paid). Sweep pending card orders whenever
+// profile/admin data is loaded; confirm is idempotent.
+async function reconcileCardOrder(order, notifyUser) {
+  if (!order || order.status !== 'pending_payment' || !order.cardgozarInvoiceId || !order.priceToman) return order;
+  try {
+    const verification = await verifyCardGozarInvoice({ invoiceId: order.cardgozarInvoiceId, reference: order.id, amountToman: order.priceToman });
+    const confirmed = await confirmCardGozarOrder(order.userId, order, verification);
+    if (confirmed.newlyPaid) await notifyPaidOrder(api, confirmed.order ?? order, notifyUser ?? { username: order.username });
+    return confirmed.order ?? order;
+  } catch { return order; }
+}
+async function reconcileCardOrders(orders, notifyUser) {
+  const pending = orders.filter((o) => o.status === 'pending_payment' && o.cardgozarInvoiceId).slice(0, 5);
+  if (!pending.length) return orders;
+  const done = new Map();
+  await Promise.all(pending.map(async (o) => { done.set(o.id, await reconcileCardOrder(o, notifyUser)); }));
+  return orders.map((o) => done.get(o.id) ?? o);
+}
+
 async function profile(user) {
   const [wallet, ordersResult, joined, refs, refStats, favorites] = await Promise.all([
     getWallet(user.id), listOrdersResult(user.id), firstSeen(user),
     referralCount(user.id).catch(() => 0), referralStats(user.id).catch(() => null), getFavoritesResult(user.id),
   ]);
-  const orders = ordersResult.orders;
+  const orders = await reconcileCardOrders(ordersResult.orders, user);
   const paid = orders.filter((o) => o.status === 'paid');
   const spent = paid.reduce((s, o) => s + (o.priceToman || 0), 0);
   return {
@@ -529,7 +550,13 @@ export default async function (input, ctx) {
 
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
-      const [users, orders, journalRows, queue] = await Promise.all([listKnownUsers(), listAllOrders(2000), listJournal(50), listNotificationQueue(50)]);
+      const [users, indexed, journalRows, queue] = await Promise.all([listKnownUsers(), listAllOrders(2000), listJournal(50), listNotificationQueue(50)]);
+      const pendingCard = indexed.filter((o) => o.status === 'pending_payment' && o.paymentMethod === 'card').slice(0, 5);
+      for (const summary of pendingCard) {
+        const full = await getOrder(summary.userId, summary.id).catch(() => null);
+        if (full?.cardgozarInvoiceId) await reconcileCardOrder(full, { username: full.username });
+      }
+      const orders = pendingCard.length ? await listAllOrders(2000) : indexed;
       const paid = orders.filter((o) => o.status === 'paid');
       return {
         ok: true, maintenance: await maintenanceOn(),
