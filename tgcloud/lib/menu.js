@@ -159,18 +159,39 @@ export function profileView(user, lang = 'fa', stats = {}) {
     photo: PROFILE_BANNER_URL, caption: text.slice(0, 1024),
     reply_markup: {
       inline_keyboard: [
-        [cb(s.addFunds, 'addfunds'), cb(s.pPurchases, 'purchases')],
-        [cb(s.pLanguage, 'settings')],
-        [cb(s.pPromo, 'promo'), cb(s.pInvite, 'invite')],
-        [cb(s.pApiKey, 'apikey'), cb(lang==='fa'?'📒 گردش حساب':'📒 Ledger', 'ledger')],
-        [cb(lang==='fa'?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(lang==='fa'?'❤️ علاقه‌مندی‌ها':'❤️ Favorites','favorites:profile')],
-        [cb(lang==='fa'?'🎫 تیکت پشتیبانی':'🎫 Support ticket','ticket'), cb(lang==='fa'?'🔁 یادآوری تمدید':'🔁 Renewals','renewals')],
-        [cb(lang==='fa'?'🎡 گردونه روزانه':'🎡 Daily spin','spin'), cb(lang==='fa'?'🎁 کارت هدیه':'🎁 Gift card','gift')],
-        [cb(s.info, 'info', 'primary')],
-        [cb(s.menuBtn, 'menu', 'success')],
+        [cb(s.addFunds, 'addfunds', 'success'), cb(s.pPurchases, 'purchases')],
+        [cb(lang==='fa'?'👛 کیف پول و ابزارها':'👛 Wallet & tools', 'profile:wallet'), cb(lang==='fa'?'🎁 جوایز و معرفی':'🎁 Rewards & referrals', 'profile:rewards')],
+        [cb(lang==='fa'?'🛍 خرید و سرویس‌ها':'🛍 Shopping & services', 'profile:shopping'), cb(lang==='fa'?'⚙️ پشتیبانی و تنظیمات':'⚙️ Support & settings', 'profile:more')],
+        navRow(lang, 'menu'),
       ],
     },
   };
+}
+
+// Compact profile groups: every former profile feature stays reachable
+// in one tap, while the profile itself fits on a phone screen.
+export function profileGroupView(section, lang = 'fa') {
+  const s = t(lang), fa = lang === 'fa';
+  const groups = {
+    wallet: [fa ? '👛 کیف پول و ابزارها' : '👛 Wallet & tools', [
+      [cb(s.addFunds, 'addfunds', 'success'), cb(fa ? '📒 گردش حساب' : '📒 Ledger', 'ledger')],
+      [cb(s.pTopups, 'topups'), cb(s.pApiKey, 'apikey')],
+    ]],
+    rewards: [fa ? '🎁 جوایز و معرفی' : '🎁 Rewards & referrals', [
+      [cb(s.pPromo, 'promo'), cb(s.pInvite, 'invite')],
+      [cb(fa ? '🎡 گردونه روزانه' : '🎡 Daily spin', 'spin'), cb(fa ? '🎁 کارت هدیه' : '🎁 Gift card', 'gift')],
+    ]],
+    shopping: [fa ? '🛍 خرید و سرویس‌ها' : '🛍 Shopping & services', [
+      [cb(s.pPurchases, 'purchases'), cb(fa ? '🛒 سبد خرید' : '🛒 Cart', 'cart')],
+      [cb(fa ? '❤️ علاقه‌مندی‌ها' : '❤️ Favorites', 'favorites:profile'), cb(fa ? '🔁 یادآوری تمدید' : '🔁 Renewals', 'renewals')],
+    ]],
+    more: [fa ? '⚙️ پشتیبانی و تنظیمات' : '⚙️ Support & settings', [
+      [cb(fa ? '🎫 تیکت پشتیبانی' : '🎫 Support ticket', 'ticket'), cb(s.support, 'support')],
+      [cb(s.pLanguage, 'settings'), cb(s.info, 'info', 'primary')],
+    ]],
+  };
+  const [title, rows] = groups[section] ?? groups.wallet;
+  return { text: title, reply_markup: { inline_keyboard: [...rows, navRow(lang, 'profile')] } };
 }
 
 // Honest empty skeleton screens: no payment, no fake records.

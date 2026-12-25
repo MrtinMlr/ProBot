@@ -1,6 +1,6 @@
 import { api } from 'sdk';
 import {
-  t, mainMenu, homeView, navRow, profileView, inviteView, channelsView, supportView,
+  t, mainMenu, homeView, navRow, profileView, profileGroupView, inviteView, channelsView, supportView,
   helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, starsCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, tonOrderView, tonTopupView, usdtOrderView, usdtTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
@@ -284,6 +284,10 @@ export default async function (payload) {
     apikey: () => apiKeyView(lang),
     info: () => infoView(lang),
     profile: async () => profileView(user, lang, await profileStats(user)),
+    'profile:wallet': () => profileGroupView('wallet', lang),
+    'profile:rewards': () => profileGroupView('rewards', lang),
+    'profile:shopping': () => profileGroupView('shopping', lang),
+    'profile:more': () => profileGroupView('more', lang),
     invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id), await listReferrals(user.id), await listReferralEvents(user.id)),
     channels: () => channelsView(lang),
     support: () => supportView(lang),

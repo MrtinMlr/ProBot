@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -1155,7 +1155,15 @@ await test('main menu layout + support three options', async () => {
   // Bottom reply keyboard is removed, not recreated.
   assert.deepEqual(replyKeyboard('fa'), { remove_keyboard: true });
   const prof = profileView({id:1},'fa',{}).reply_markup.inline_keyboard.flat().map(b=>b.callback_data);
-  assert.ok(prof.includes('purchases')); assert.ok(prof.includes('info'));
+  assert.ok(prof.includes('purchases'));
+  const profRows = profileView({id:1},'fa',{}).reply_markup.inline_keyboard;
+  assert.ok(profRows.length <= 4, 'compact profile fits phone screen');
+  assert.deepEqual(profRows.at(-1).map(b=>b.callback_data), ['menu','menu'], 'profile back/home row');
+  const grouped = ['wallet','rewards','shopping','more'].flatMap(x=>profileGroupView(x,'fa').reply_markup.inline_keyboard.flat().map(b=>b.callback_data));
+  for (const cbName of ['addfunds','ledger','topups','apikey','promo','invite','spin','gift','purchases','cart','favorites:profile','renewals','ticket','support','settings','info'])
+    assert.ok(grouped.includes(cbName), cbName+' reachable from compact profile');
+  for (const x of ['wallet','rewards','shopping','more'])
+    assert.deepEqual(profileGroupView(x,'fa').reply_markup.inline_keyboard.at(-1).map(b=>b.callback_data), ['profile','menu'], x+' back/home');
   // Profile sits on the right (second in the row renders right).
   assert.equal(rows[2][1].callback_data, 'profile');
   assert.equal(rows[2][0].callback_data, 'addfunds');
@@ -1421,7 +1429,7 @@ await test('martin list: default fa, exact live price, popular 10, catalog/profi
   const prof = profileView({ id: 1601, first_name: 'M' }, 'fa', { balance: 0, spent: 0, orders: 0, paidCount: 0 });
   const cbs = prof.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
   for (const gone of ['vip', 'status', 'terms', 'preorder']) assert.ok(!cbs.includes(gone), gone + ' removed from profile');
-  assert.ok(cbs.includes('ledger'), 'ledger kept: real wallet history');
+  assert.ok(profileGroupView('wallet','fa').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='ledger'), 'ledger kept in wallet group');
   const infoCbs = infoView('fa').reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
   assert.ok(infoCbs.includes('terms'), 'terms kept inside Information');
 });
