@@ -4,7 +4,7 @@ import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_P
 import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
-import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired } from '../lib/wallet.js';
+import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
@@ -272,11 +272,10 @@ export default async function (input, ctx) {
       const amount = Number(input.amount);
       if (!Number.isInteger(amount) || amount < TOPUP_MIN || amount > TOPUP_MAX)
         throw new EndpointError(`مبلغ شارژ باید بین ${TOPUP_MIN.toLocaleString('en-US')} و ${TOPUP_MAX.toLocaleString('en-US')} تومان باشه.`);
-      const stars = rate ? starsForUsd(amount / rate) : null;
+      const stars = starsForTopupToman(amount);
       const topup = await createTopup(user, amount, rate, stars);
       if (!topup) throw new EndpointError('درخواست شارژ ثبت نشد. دوباره تلاش کن.');
       if (input.method === 'stars') {
-        if (!topup.stars) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ با روش دیگه پرداخت کن.');
         const invoiceLink = await api.createInvoiceLink({
           title: 'افزایش اعتبار با استارز',
           description: `شارژ کیف پول · ${topup.id}`,

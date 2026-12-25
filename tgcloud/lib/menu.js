@@ -179,7 +179,7 @@ const simpleView = (title, body, lang, back = 'profile') => ({
 export function addFundsView(lang = 'fa', balance = 0) {
   const s = t(lang), fa = lang === 'fa';
   const rows = [];
-  const presets = [500000, 1000000, 2000000, 5000000];
+  const presets = [200000, 500000, 1000000, 2000000, 5000000, 10000000];
   for (let i = 0; i < presets.length; i += 2)
     rows.push(presets.slice(i, i + 2).map((a) => cb(`💳 ${money(a, 0)} ${fa ? 'تومان' : 'Toman'}`, `topup:amount:${a}`, 'success')));
   rows.push([cb(fa ? '✏️ مبلغ دلخواه' : '✏️ Custom amount', 'topup:custom', 'primary')]);

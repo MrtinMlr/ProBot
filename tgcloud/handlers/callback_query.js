@@ -18,7 +18,7 @@ import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
 import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
-import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { withLock } from '../lib/reliability.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
 
@@ -39,7 +39,7 @@ const cartViewFor = async (user, lang) => {
 };
 async function makeTopup(user, amount) {
   const rate = await getUsdToman();
-  const stars = rate ? starsForUsd(amount / rate) : null;
+  const stars = starsForTopupToman(amount);
   return createTopup(user, amount, rate, stars);
 }
 

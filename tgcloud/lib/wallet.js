@@ -5,7 +5,11 @@ import { setInputState } from './inputstate.js';
 const key = (uid) => `wallet:${uid}`;
 const MAX_TOPUPS = 200;
 const MAX_LEDGER = 1000;
-export const TOPUP_PRESETS = [500000, 1000000, 2000000, 5000000];
+export const TOPUP_PRESETS = [200000, 500000, 1000000, 2000000, 5000000, 10000000];
+// Wallet top-up paid with Stars uses the shop's fixed Stars price:
+// 1 Star = 5,400 toman (same as tg-stars products), never the USD rate.
+export const TOPUP_STAR_TOMAN = 5400;
+export const starsForTopupToman = (amountToman) => Math.max(1, Math.ceil((Number(amountToman) || 0) / TOPUP_STAR_TOMAN));
 export const TOPUP_MIN = 100000;
 export const TOPUP_MAX = 100000000;
 // Daily financial guardrails (Tehran calendar day). Pending top-ups count

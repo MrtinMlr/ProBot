@@ -21,7 +21,7 @@ import { ADMIN_CHAT_ID, CARDGOZAR_API_KEY, CARDGOZAR_API_BASE_URL, CARDGOZAR_CRE
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, tomanToRials, isAllowedCardGozarUrl } from '../tgcloud/lib/cardgozar.js';
 import { dailyWalletUsage } from '../tgcloud/lib/wallet.js';
 import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, createTicket, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, featureOn, setFeatureFlag, featureFlags, grantOrderRewards, referralDiscountPercentForPurchase, listReferralCodes, listReferralEvents, createGiftCard, redeemGiftCard, listGiftCards, spinWheel, spinStatus, spinPrize, setVip, vipStatus, systemStatus, orderInvoiceText, ordersCsv, usersCsv, referralFraudCheck } from '../tgcloud/lib/features.js';
-import { creditWallet } from '../tgcloud/lib/wallet.js';
+import { creditWallet, TOPUP_PRESETS, starsForTopupToman } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
 import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, discountedToman, finalPriceUsd, finalPriceTon, priceTomanFor, SERVICE_MARGIN, roundToman } from '../tgcloud/lib/shop.js';
@@ -1915,6 +1915,15 @@ await test('stars audit: every payment method tap, cart target, supersede, walle
   const miniCart=await appEndpoint({action:'cart:checkout',targetUsername:'target_user'},{initData:{user:{id:4310,username:'buyer_4310'}}});
   assert.equal(miniCart.orders[0].targetUsername,'target_user','mini cart target saved');
   assert.equal(miniCart.orders[0].status,'paid');
+});
+
+await test('topup presets and Stars conversion at fixed 5,400 toman', async () => {
+  assert.deepEqual(TOPUP_PRESETS,[200000,500000,1000000,2000000,5000000,10000000]);
+  const labels=addFundsView('fa',0).reply_markup.inline_keyboard.flat().map(b=>b.text);
+  for(const label of ['200,000 تومان','500,000 تومان','1,000,000 تومان','2,000,000 تومان','5,000,000 تومان','10,000,000 تومان'])
+    assert.ok(labels.some(x=>x.includes(label)),label);
+  assert.equal(starsForTopupToman(500000),93,'500k / 5,400 rounded up');
+  assert.equal(starsForTopupToman(270000),50);
 });
 
 console.log(`TESTS PASS (${passed})`);

@@ -17,7 +17,7 @@ import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearc
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, setTopupWaiting, claimChargeId, getTopup, updateTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, setTopupWaiting, claimChargeId, getTopup, updateTopup, isExpired, refundWallet, setWalletLocked, starsForTopupToman } from '../lib/wallet.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting, clearLegacyWaiting } from '../lib/waiting.js';
@@ -637,7 +637,7 @@ export default async function (payload) {
       reply_markup: { inline_keyboard: [navRow(lang, 'addfunds')] } });
     await clearAllWaiting(user.id);
     const rate = await getUsdToman();
-    const topup = await createTopup(user, amount, rate, rate ? starsForUsd(amount / rate) : null);
+    const topup = await createTopup(user, amount, rate, starsForTopupToman(amount));
     if (!topup) return send({ text: lang==='fa' ? '❌ الان نمی‌تونم شارژ بسازم. یه کم دیگه تلاش کن.' : '❌ Could not create the top-up right now. Try again shortly.' });
     return send(topupInvoiceView(topup, lang, await getBalance(user.id)));
   }
