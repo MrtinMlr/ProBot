@@ -412,7 +412,7 @@ export async function shopTelegramStarsView(lang='fa'){
 export async function shopTelegramGramView(lang='fa'){
  const fa=lang==='fa'; const view=await shopProductListView(fa?'💎 خرید گرام(تون)':'💎 Buy Gram (TON)',shopProducts('telegram','tg-ton'),lang,'shop:cat:telegram');
  view.reply_markup.inline_keyboard.unshift([cb(fa?'✏️ مقدار دلخواه (حداقل ۱)':'✏️ Custom amount (min 1)','shop:gram-custom','success')]);
- return { photo: GRAM_BANNER_URL, caption: view.text, reply_markup: view.reply_markup };
+ return { photo: GRAM_BANNER_URL, caption: '', reply_markup: view.reply_markup };
 }
 export function gramCustomPromptView(lang='fa'){
  const fa=lang==='fa';
@@ -434,9 +434,8 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  const icon=SHOP_CATEGORIES.find(c=>c.id===p.category)?.icon??'🛍️';
  const dur=p.apiInputPer1M!=null?(fa?'💳 اعتبار: ۱۰ دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):isGramProduct(p)?(fa?`💎 مقدار: ${p.tonAmount} عدد گرام(تون)`:`💎 Amount: ${p.tonAmount} Gram (TON)`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
  const lines=[`${icon} ${fa?p.nameFa:p.nameEn}`,'',`💰 ${fa?'قیمت':'Price'}: ${priceLabel(p,rates,lang)}`,dur,`📦 ${fa?p.formatFa:p.formatEn}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(sold?[`🛒 ${fa?'فروخته‌شده':'Sold'}: ${sold}`]:[]),...(rev.count?[`⭐ ${rev.average}/5 (${rev.count} ${fa?'نظر':'reviews'})`]:[]),...(isProductAvailable(p)?[]:[fa?'❌ فعلاً ناموجود':'❌ Currently unavailable']),'',fa?p.descriptionFa:p.descriptionEn,'','—',`🛡️ ${fa?p.warrantyFa:p.warrantyEn}`,`⏱️ ${fa?'فعال‌سازی تا ۲۴ ساعت بعد از پرداخت؛ رمز لازم نیست.':'Activation within 24h after payment; no password needed.'}`];
- const shareLink=botUsername?`https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${botUsername}?start=prod_${p.id}`)}&text=${encodeURIComponent(fa?p.nameFa:p.nameEn)}`:null;
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
- [...(shareLink?[{text:fa?'📤 اشتراک‌گذاری':'📤 Share',url:shareLink}]:[]),cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
+ [cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
  const kb={inline_keyboard:[...actionRows,navRow(lang,p.subcategory==='tg-ton'?'shop:tgsub:tg-ton':p.subcategory==='tg-stars'?'shop:tgsub:tg-stars':p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]};
  return isGramProduct(p)?{photo:GRAM_BANNER_URL,caption:lines.join('\n').slice(0,1024),reply_markup:kb}:{text:lines.join('\n'),reply_markup:kb};
 }

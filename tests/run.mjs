@@ -307,8 +307,10 @@ await test('round5: product warranty/SLA/badges/duration filled', async () => {
   }
   assert.ok(shopProduct('chatgpt-plus').badges.includes('popular'));
   assert.equal(shopProduct('tg-premium-12m').durationMonths, 12);
-  assert.deepEqual(parseStartParam('/start prod_claude-pro'), { referrerId: null, productId: 'claude-pro' });
-  assert.deepEqual(parseStartParam('/start ref_123'), { referrerId: 123, productId: null });
+  assert.deepEqual(parseStartParam('/start prod_claude-pro'), { referrerId: null, productId: 'claude-pro', brandId: null, listId: null });
+  assert.equal(parseStartParam('/start brand_telegram').brandId, 'telegram');
+  assert.equal(parseStartParam('/start list_tg-ton').listId, 'tg-ton');
+  assert.deepEqual(parseStartParam('/start ref_123'), { referrerId: 123, productId: null, brandId: null, listId: null });
 });
 
 await test('round5: pagination, rate limit, flags, blacklist, notes, audit', async () => {
@@ -851,6 +853,18 @@ await test('input-state guard: any active prompt captures text, search only with
   assert.match(lastText(), /نتایج جستجو/, 'search prompt searches');
   await msg('دولینگو');
   assert.match(lastText(), /نتایج جستجو/, 'no prompt: plain text searches by default');
+  // Screenshot bug (2026-12-25 18:07): gram custom prompt on screen, then
+  // "2" was rejected as an invalid Telegram username. 'gram' was missing
+  // from PROMPT_KINDS, so its input-state read back as null and a stale
+  // tgTarget flag captured the amount. Newest (gram) prompt must win.
+  await tap('shop:gram-custom');
+  assert.equal(__test.store.get(`input-state:${uid}`)?.kind, 'gram', 'gram prompt arms input-state');
+  __test.store.set(`tg-target-wait:${uid}`, { productId: 'tg-stars-50', method: 'card' });
+  await msg('۲');
+  assert.doesNotMatch(lastText(), /آیدی معتبر نیست/, 'gram amount is not treated as a username');
+  const gramPhoto = __test.apiCalls.filter((c) => c.name === 'sendPhoto' && c.payload.chat_id === uid).at(-1);
+  assert.match(gramPhoto?.payload.caption ?? '', /2 عدد گرام/, 'gram amount opens the custom gram product');
+  await msg('/start');
   // Navigation cancels the prompt: after /start the text searches again.
   await tap('ticket:new');
   await msg('/start');
@@ -858,6 +872,30 @@ await test('input-state guard: any active prompt captures text, search only with
   await msg('دولینگو');
   assert.match(lastText(), /نتایج جستجو/, 'after /start plain text searches, not a ticket');
   assert.equal((await listUserTickets(uid)).length, 3, 'no ticket from post-/start text');
+});
+
+await test('deep links: brand and product lists, admin /links, no share button', async () => {
+  const uid = 303;
+  const msg = (text, id = uid) => messageHandler({ chat: { id, type: 'private' }, from: { id, first_name: 'M' }, text });
+  const last = (name, id = uid) => __test.apiCalls.filter((c) => c.name === name && c.payload.chat_id === id).at(-1)?.payload;
+  await msg('/start list_tg-ton');
+  assert.match(last('sendPhoto')?.photo ?? '', /gram-banner\.jpg$/, 'gram list deep link opens gram list');
+  assert.equal(last('sendPhoto')?.caption, '', 'gram list deep link: no caption under image');
+  assert.ok(last('sendPhoto').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:gram-custom'));
+  await msg('/start brand_telegram');
+  assert.match(last('sendMessage')?.text ?? '', /تلگرام/, 'telegram brand link opens telegram sections');
+  assert.ok(last('sendMessage').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:tgsub:tg-ton'));
+  await msg('/start brand_chatgpt');
+  assert.ok(last('sendMessage').reply_markup.inline_keyboard.flat().some(b=>/^shop:product:chatgpt-/.test(b.callback_data??'')), 'brand link opens its product list');
+  await msg('/start list_tg-stars');
+  assert.ok(last('sendMessage').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:stars-custom'), 'stars list link');
+  await msg('/links', ADMIN_CHAT_ID);
+  const links = last('sendMessage', ADMIN_CHAT_ID)?.text ?? '';
+  assert.match(links, /\?start=list_tg-ton/, 'admin links include gram list');
+  assert.match(links, /\?start=brand_telegram/, 'admin links include telegram brand');
+  assert.match(links, /\?start=brand_chatgpt/, 'admin links include every brand');
+  await msg('/links');
+  assert.doesNotMatch(last('sendMessage')?.text ?? '', /start=list_tg-ton/, '/links is admin-only');
 });
 
 await test('recently viewed: max 2 green full-width in catalog above cart/favorites', async () => {
@@ -1547,6 +1585,7 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.match(gramList.photo, /gram-banner\.jpg$/);
   assert.equal(gramList.reply_markup.inline_keyboard[0][0].callback_data, 'shop:gram-custom', 'gram custom first');
   assert.ok(gramList.reply_markup.inline_keyboard.flat().some(b=>b.text==='1 عدد گرام(تون): 250,000 تومان'), 'clean gram button');
+  assert.equal(gramList.caption, '', 'no text under gram list image');
   const gramView = await shopProductView(ton1, 'fa', 'ProBotTest', false);
   assert.match(gramView.photo, /gram-banner\.jpg$/);
   assert.match(gramView.caption, /گرام\(تون\)/);
@@ -1558,6 +1597,7 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   const view = await shopProductView(prem, 'fa', 'ProBotTest', false);
   assert.match(view.text, /43\.6836 TON/, 'product page shows TON price');
   assert.doesNotMatch(view.text, /کارمزد/, 'no fee lecture on product page');
+  assert.ok(!view.reply_markup.inline_keyboard.flat().some(b=>/اشتراک‌گذاری|Share/.test(b.text)), 'no share button in shop');
 });
 
 await test('Stars fixed 5,000 Toman each and clean product descriptions', async () => {

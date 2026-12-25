@@ -4,7 +4,7 @@ import {
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, paymentSuccessView, paymentInstructionsView, starsInvoiceView, cardGozarOrderView, tonOrderView, usdtOrderView,
+  shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopAiHubView, shopProductListView, shopCategoryView, searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, paymentSuccessView, paymentInstructionsView, starsInvoiceView, cardGozarOrderView, tonOrderView, usdtOrderView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
@@ -13,7 +13,7 @@ import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWai
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonInvoicePatch, usdtMicroForOrder, usdtInvoicePatch } from '../lib/ton.js';
-import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isFixedTomanProduct } from '../lib/shop.js';
+import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isFixedTomanProduct, shopProducts, shopCategory, groupOfBrand, aiSubcategory, aiHubSubcategories, telegramSubcategory, isNotified, SHOP_CATEGORIES, } from '../lib/shop.js';
 import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, setWatchWaiting, getStarsWaiting, setStarsWaiting, getGramWaiting, setGramWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
@@ -247,7 +247,7 @@ export default async function (payload) {
     if (!id) { await setSearchWaiting(user.id); return send(trackPromptView(lang)); }
     return send(trackOrderView(await getOrder(user.id, id.toUpperCase()), lang));
   }
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex')) {
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex' || command === '/links')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
@@ -413,6 +413,20 @@ export default async function (payload) {
     if (command === '/rebuildindex') {
       const r = await rebuildOrderIndex(await listKnownUsers());
       return send({ text: r.ok ? `🧾 شاخص سفارش‌ها بازسازی شد: ${r.orders} سفارش از ${r.users} کاربر، شاخص الان ${r.indexed} رکورد دارد.` : `⚠️ بازسازی شاخص کامل نشد (${r.errors} خطا؛ ${r.orders} سفارش از ${r.users} کاربر خوانده شد، شاخص ${r.indexed} رکورد دارد). دوباره تلاش کن.` });
+    }
+    if (command === '/links') {
+      // Shareable deep links for Martin only (no share button in the shop):
+      // brand_<id> opens that brand, list_<id> opens a product list.
+      const bot = await getBotUsername();
+      const link = (param) => `https://t.me/${bot}?start=${param}`;
+      const lines = ['🔗 لینک‌های مستقیم (فقط برای تو؛ دکمه اشتراک‌گذاری توی فروشگاه نیست)', '',
+        `💎 لیست گرام(تون): ${link('list_tg-ton')}`,
+        `⭐ لیست استارز: ${link('list_tg-stars')}`,
+        `✈️ لیست پریمیوم: ${link('list_tg-premium')}`,
+        ...aiHubSubcategories().map(c=>`🔑 API ${c.nameFa}: ${link(`list_api-${c.id}`)}`),
+        '', '🏷️ برندها:',
+        ...SHOP_CATEGORIES.map(c=>`${c.icon} ${c.nameFa}: ${link(`brand_${c.id}`)}`)];
+      return send({ text: lines.join('\n') });
     }
     const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
     if (command === '/orders' || arg === 'orders') {
@@ -690,11 +704,32 @@ export default async function (payload) {
   if (command === '/start' || command === '/menu') {
     if (command === '/start') {
       await setMarketingOptOut(user.id, false);
-      const { referrerId, productId } = parseStartParam(text);
+      const { referrerId, productId, brandId, listId } = parseStartParam(text);
       await recordStart(user, referrerId);
       if (productId && shopProduct(productId)) {
         await recordRecentView(user.id, productId);
         return send(await shopProductView(shopProduct(productId), lang, await getBotUsername()));
+      }
+      // Deep links (Martin, 2026-12-25): brand_<id> opens a brand's
+      // product list (Telegram/API open their section screens),
+      // list_tg-ton|tg-stars|tg-premium|api-<company> opens that list.
+      if (listId === 'tg-ton') return send(await shopTelegramGramView(lang));
+      if (listId === 'tg-stars') return send(await shopTelegramStarsView(lang));
+      if (listId && telegramSubcategory(listId)) {
+        const sc = telegramSubcategory(listId);
+        return send(await shopProductListView(`${sc.icon} ${lang==='fa'?sc.nameFa:sc.name}`, shopProducts('telegram', sc.id), lang, 'shop:cat:telegram'));
+      }
+      if (listId?.startsWith('api-') && aiSubcategory(listId.slice(4))) {
+        const sc = aiSubcategory(listId.slice(4));
+        return send(await shopProductListView(`🔑 ${lang==='fa'?'کلید API':'API KEYS'} ${lang==='fa'?sc.nameFa:sc.name}`, shopProducts('aihub', sc.id), lang, 'shop:cat:aihub'));
+      }
+      if (brandId && shopCategory(brandId)) {
+        const category = shopCategory(brandId);
+        if (category.id === 'telegram') return send(shopTelegramView(lang));
+        if (category.id === 'aihub') return send(await shopAiHubView(lang));
+        if (shopProducts(category.id).length)
+          return send(await shopProductListView(`${category.icon} ${lang==='fa'?(category.nameFa??category.name):category.name}`, shopProducts(category.id), lang, groupOfBrand(category.id)?`shop:group:${groupOfBrand(category.id).id}`:'shop'));
+        return send(shopCategoryView(category, lang, await isNotified(category.id, user.id)));
       }
       if (!await onboardingSeen(user.id)) { await markOnboarded(user.id); return send(onboardingView(lang, user.first_name ?? '')); }
     }

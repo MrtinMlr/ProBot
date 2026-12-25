@@ -10,7 +10,7 @@ import { kv } from 'sdk';
 // active prompt IS search). Legacy flags remain as the routing mechanism
 // and as a fallback for prompts armed before this state existed.
 const key = (uid) => `input-state:${uid}`;
-export const PROMPT_KINDS = ['search', 'ticket', 'gift', 'giftCreate', 'topup', 'watch', 'promo', 'tgTarget', 'stars'];
+export const PROMPT_KINDS = ['search', 'ticket', 'gift', 'giftCreate', 'topup', 'watch', 'promo', 'tgTarget', 'stars', 'gram'];
 // 'none' is a tombstone: navigation (/start, any callback) writes it so a
 // stale legacy flag that survives the clear (eventual KV) cannot resurrect
 // an old prompt. Only arming a newer prompt overwrites it.

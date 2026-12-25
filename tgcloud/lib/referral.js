@@ -10,7 +10,10 @@ import { users } from '../schema.js';
 export function parseStartParam(text) {
   const param = (text ?? '').trim().split(/\s+/)[1] ?? '';
   const prod = /^prod_([a-z0-9_-]+)$/.exec(param);
-  return { referrerId: parseReferrer(text), productId: prod ? prod[1] : null };
+  const brand = /^brand_([a-z0-9-]+)$/.exec(param);
+  const list = /^list_([a-z0-9-]+)$/.exec(param);
+  return { referrerId: parseReferrer(text), productId: prod ? prod[1] : null,
+    brandId: brand ? brand[1] : null, listId: list ? list[1] : null };
 }
 export function parseReferrer(text) {
   const param = (text ?? '').trim().split(/\s+/)[1] ?? '';
