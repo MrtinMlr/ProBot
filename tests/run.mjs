@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -1591,6 +1591,21 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.equal(gramList.reply_markup.inline_keyboard[0][0].callback_data, 'shop:gram-custom', 'gram custom first');
   assert.ok(gramList.reply_markup.inline_keyboard.flat().some(b=>b.text==='1 عدد گرام(تون): 250,000 تومان'), 'clean gram button');
   assert.equal(gramList.caption, '', 'no text under gram list image');
+  // Premium clean like Gram (Martin, 2026-12-25): short names, toman-only buttons
+  assert.equal(shopProduct('tg-premium-3m').nameFa, 'پریمیوم تلگرام سه ماه');
+  assert.equal(shopProduct('tg-premium-12m').nameEn, 'Telegram Premium — 12 months');
+  assert.doesNotMatch(JSON.stringify(shopProduct('tg-premium-6m')), /هدیه ۱۵۰۰|1500 Stars gift/);
+  const premList = await shopTelegramPremiumView('fa');
+  const premBtns = premList.reply_markup.inline_keyboard.flat().map(b=>b.text);
+  assert.ok(premBtns.some(t=>/^پریمیوم تلگرام سه ماه: [\d,]+ تومان$/.test(t)), 'clean premium button: '+premBtns.join(' | '));
+  assert.ok(!premBtns.some(t=>/TON|\$|استارز/.test(t)), 'no TON/USD/stars clutter on premium buttons');
+  const premView = await shopProductView(prem, 'fa', 'ProBotTest', false);
+  assert.match(premView.text, /پریمیوم تلگرام یک سال/);
+  assert.match(premView.text, /بدون نیاز به رمز عبور/);
+  assert.doesNotMatch(premView.text, /TON|\$/, 'premium product price is toman-only');
+  const premInvoice = await invoiceView(prem, 'fa', 0, 0);
+  assert.match(premInvoice.text, /مبلغ قابل پرداخت: [\d,]+ تومان/);
+  assert.doesNotMatch(premInvoice.text.split('روش پرداخت')[0], /TON|\$/, 'premium invoice amount clean');
   const gramView = await shopProductView(ton1, 'fa', 'ProBotTest', false);
   assert.match(gramView.photo, /gram-banner\.jpg$/);
   assert.match(gramView.caption, /گرام\(تون\)/);
@@ -1600,7 +1615,8 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.match(telegramTargetPromptView(ton1,'fa','card','buyer').text, /آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید/);
   assert.ok(telegramTargetPromptView(ton1,'fa','card','buyer').reply_markup.inline_keyboard.flat().some(b=>/برای همین اکانت ارسال کن/.test(b.text)));
   const view = await shopProductView(prem, 'fa', 'ProBotTest', false);
-  assert.match(view.text, /43\.6836 TON/, 'product page shows TON price');
+  assert.match(view.text, /قیمت: [\d,]+ تومان/, 'premium product page shows clean toman price');
+  assert.doesNotMatch(view.text, /43\.6836 TON/, 'no TON clutter on premium product page');
   assert.doesNotMatch(view.text, /کارمزد/, 'no fee lecture on product page');
   assert.ok(!view.reply_markup.inline_keyboard.flat().some(b=>/اشتراک‌گذاری|Share/.test(b.text)), 'no share button in shop');
 });

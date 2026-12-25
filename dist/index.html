@@ -412,7 +412,15 @@ async function refresh(){
 }
 
 const isGram=p=>p.subcategory==='tg-ton';
+const isPremium=p=>p.subcategory==='tg-premium';
+const durFa=p=>p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه';
 function productCard(p){
+  if(isPremium(p)) return `<div class="card pcard">
+  <h3>✈️ ${esc(p.nameFa)}</h3>
+  <div class="muted">${esc(p.descriptionFa||'')}</div>
+  <div class="price">${p.available?fmt(p.priceToman)+' <span class="cur">تومان</span>':'ناموجود'}</div>
+  <div class="row"><button class="act" ${p.available?'':'disabled'} onclick="openBuy('${p.id}')">خرید</button>
+  <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div></div>`;
   if(isGram(p)) return `<div class="card pcard">
   <img src="gram-banner.jpg" alt="Gram" style="width:100%;border-radius:12px;display:block">
   <h3>${fmt(p.tonAmount)} عدد گرام(تون)</h3>
@@ -506,14 +514,14 @@ function openGramCustom(){
 function openBuy(id){
   const p=products.find(x=>x.id===id) || S.popular.find(x=>x.id===id);
   if(!p) return;
-  openSheet(`<div class="card-head">${plogo(p,'lg')}<div><h3>${esc(p.nameFa)}</h3><div class="muted">${p.duration==='year'?'اشتراک یک‌ساله':'اشتراک یک‌ماهه'} · فعال‌سازی روی اکانت شما</div></div></div>
-  <div class="kv"><span>مبلغ قابل پرداخت</span><b>${p.priceTon!=null?fmtTon(p.priceTon)+' TON · ':''}${fmt(p.priceToman)} تومان</b></div>
-  ${isGram(p)?'':`<div class="kv"><span>دلاری / استارز</span><b>$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)}</b></div>`}
+  openSheet(`<div class="card-head">${plogo(p,'lg')}<div><h3>${esc(p.nameFa)}</h3><div class="muted">${isGram(p)?'ارسال به آیدی اکانت یا آدرس کیف پول شما':isPremium(p)?'پریمیوم '+durFa(p)+' · ارسال هدیه به اکانت تلگرام شما':(p.duration==='year'?'اشتراک یک‌ساله':'اشتراک '+durFa(p))+' · فعال‌سازی روی اکانت شما'}</div></div></div>
+  <div class="kv"><span>مبلغ قابل پرداخت</span><b>${isPremium(p)||isGram(p)?fmt(p.priceToman)+' تومان':(p.priceTon!=null?fmtTon(p.priceTon)+' TON · ':'')+fmt(p.priceToman)+' تومان'}</b></div>
+  ${isGram(p)||isPremium(p)?'':`<div class="kv"><span>دلاری / استارز</span><b>$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)}</b></div>`}
   <div class="kv"><span>موجودی کیف پول</span><b>${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</b></div>
   <div class="row"><input id="promoCode" placeholder="کد تخفیف (اگه داری)" autocomplete="off">
   <button class="ghost" onclick="applyPromo('${p.id}')">اعمال کد</button></div>
   <p class="muted" id="promoMsg"></p>
-  ${p.category==='telegram'?`<div class="row"><input id="targetUsername" placeholder="${isGram(p)?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر':'آیدی اکانت مقصد، مثال @username'}" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnUsername()">✅ برای همین اکانت ارسال کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و آیدی اشتباه یا تغییرش بعد از خرید ممکنه قابل برگشت نباشه.</p>`:''}
+  ${p.category==='telegram'?`<div class="row"><input id="targetUsername" placeholder="${isGram(p)?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر':'آیدی اکانت مقصد، مثال @username'}" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnUsername()">✅ برای همین اکانت ${isGram(p)?'ارسال':'فعال'} کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ ${isGram(p)?'ارسال':'فعال‌سازی'} برای همین اکانت انجام می‌شه و آیدی اشتباه یا تغییرش بعد از خرید ممکنه قابل برگشت نباشه.</p>`:''}
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
   ${METHODS.filter(([m])=>!isGram(p)||!['ton','stars'].includes(m)).map(([m,ic,t,d])=>`<button class="method" data-m="${m}" onclick="buy('${p.id}','${m}')"><span class="ic">${icon(ic)}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);

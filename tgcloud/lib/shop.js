@@ -421,7 +421,7 @@ const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => {
   const desc = subcategory === 'tg-stars'
     ? [`${starsN} استارز تلگرام، دونه‌ای ۵٬۰۰۰ تومان. برای خرید داخل تلگرام و حمایت از کانال‌ها.`, `${starsN} Telegram Stars at a fixed 5,000 Toman each.`]
     : subcategory === 'tg-premium'
-      ? [`تلگرام پریمیوم ${durationFa(months)}، به‌صورت هدیه روی اکانت شما.`, `Telegram Premium for ${durationEn(months)}, gifted to your account.`]
+      ? [`پریمیوم تلگرام ${durationFa(months)}، به‌صورت هدیه روی اکانت شما؛ بدون نیاز به رمز عبور. آیدی اکانت مقصد رو بده تا همون‌جا فعال بشه.`, `Telegram Premium for ${durationEn(months)}, gifted to your account. No password needed; just give the target username.`]
       : subcategory === 'tg-ton'
         ? [`گرام(تون) برای پرداخت‌های داخل تلگرام و ولت تون؛ دونه‌ای ۲۵۰ هزار تومان، بدون نیاز به رمز عبور. آیدی اکانت یا آدرس کیف پول مقصد رو بده تا همون‌جا ارسال بشه.`, `Gram (TON) at a fixed 250,000 Toman each. Give your account username or wallet address and it is sent there.`]
         : CATEGORY_DESC[category] ?? ['اشتراک رسمی، فعال‌سازی توسط ما.', 'Official subscription, activated by us.'];
@@ -431,8 +431,8 @@ const officialPlan = (id, category, subcategory, nameEn, nameFa, priceUsd) => {
   badges: [...(POPULAR_SET.has(id) ? ['popular'] : []), ...(NEW_SET.has(id) ? ['new'] : [])],
   descriptionFa: desc[0], descriptionEn: desc[1],
   warrantyFa: 'اگه فعال نشد، مبلغ کامل برمی‌گرده.', warrantyEn: 'Full refund if activation fails.',
-  formatFa: subcategory === 'tg-stars' ? 'ارسال به اکانت تلگرام شما' : subcategory === 'tg-ton' ? 'ارسال به آیدی اکانت یا آدرس کیف پول شما' : 'فعال‌سازی روی اکانت شما',
-  formatEn: subcategory === 'tg-stars' ? 'Sent to your Telegram account' : subcategory === 'tg-ton' ? 'Sent to your account username or wallet address' : 'Activation on your account',
+  formatFa: subcategory === 'tg-stars' ? 'ارسال به اکانت تلگرام شما' : subcategory === 'tg-ton' ? 'ارسال به آیدی اکانت یا آدرس کیف پول شما' : subcategory === 'tg-premium' ? 'ارسال هدیه به اکانت تلگرام شما' : 'فعال‌سازی روی اکانت شما',
+  formatEn: subcategory === 'tg-stars' ? 'Sent to your Telegram account' : subcategory === 'tg-ton' ? 'Sent to your account username or wallet address' : subcategory === 'tg-premium' ? 'Gifted to your Telegram account' : 'Activation on your account',
   details: [],
   };
 };
@@ -547,9 +547,9 @@ export const SHOP_PRODUCTS = [
   officialPlan("youtube-student", "youtube", null, "YouTube Premium Student — 1 month", "یوتیوب پریمیوم دانشجویی — یک ماه", 8.99),
 
   // Telegram Premium gift pricing (Fragment USD / Bot API Stars) + popular beiten.me services, official USD list.
-  officialPlan("tg-premium-3m", "telegram", "tg-premium", "Telegram Premium — 3 months (1000 Stars gift)", "تلگرام پریمیوم — سه ماه (هدیه ۱۰۰۰ استارز)", 11.99),
-  officialPlan("tg-premium-6m", "telegram", "tg-premium", "Telegram Premium — 6 months (1500 Stars gift)", "تلگرام پریمیوم — شش ماه (هدیه ۱۵۰۰ استارز)", 15.99),
-  officialPlan("tg-premium-12m", "telegram", "tg-premium", "Telegram Premium — 12 months (2500 Stars gift)", "تلگرام پریمیوم — یک سال (هدیه ۲۵۰۰ استارز)", 28.99),
+  officialPlan("tg-premium-3m", "telegram", "tg-premium", "Telegram Premium — 3 months", "پریمیوم تلگرام سه ماه", 11.99),
+  officialPlan("tg-premium-6m", "telegram", "tg-premium", "Telegram Premium — 6 months", "پریمیوم تلگرام شش ماه", 15.99),
+  officialPlan("tg-premium-12m", "telegram", "tg-premium", "Telegram Premium — 12 months", "پریمیوم تلگرام یک سال", 28.99),
   officialPlan("midjourney-basic", "midjourney", null, "Midjourney Basic — 1 month", "میدجورنی بیسیک — یک ماه", 10),
   officialPlan("midjourney-standard", "midjourney", null, "Midjourney Standard — 1 month", "میدجورنی استاندارد — یک ماه", 30),
   officialPlan("midjourney-pro", "midjourney", null, "Midjourney Pro — 1 month", "میدجورنی پرو — یک ماه", 60),
@@ -647,7 +647,7 @@ export function searchProducts(query, limit = 20) {
   const q = normText(query); if (!q) return [];
   const tokens = q.split(' ').filter(Boolean);
   return SHOP_PRODUCTS.filter((p) => {
-    const hay = normText(`${p.nameFa} ${p.nameEn} ${p.category} ${p.subcategory ?? ''} ${p.id} ${p.subcategory==='tg-ton'?'گرام تون gram ton':''}`);
+    const hay = normText(`${p.nameFa} ${p.nameEn} ${p.category} ${p.subcategory ?? ''} ${p.id} ${p.subcategory==='tg-ton'?'گرام تون gram ton':p.subcategory==='tg-premium'?'پریمیوم تلگرام premium telegram':''}`);
     return tokens.every((tok) => hay.includes(tok));
   }).slice(0, limit);
 }

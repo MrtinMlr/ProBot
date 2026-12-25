@@ -1,7 +1,7 @@
 import { api } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, profileView, profileGroupView, inviteView, channelsView, supportView,
-  helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, starsCustomPromptView, gramCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
+  helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, starsCustomPromptView, gramCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, tonOrderView, tonTopupView, usdtOrderView, usdtTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
@@ -810,6 +810,7 @@ export default async function (payload) {
     const sc=telegramSubcategory(tgsub[1]);
     view = sc.id==='tg-stars' ? await shopTelegramStarsView(lang)
       : sc.id==='tg-ton' ? await shopTelegramGramView(lang)
+      : sc.id==='tg-premium' ? await shopTelegramPremiumView(lang)
       : await shopProductListView(`${sc.icon} ${lang==='fa'?sc.nameFa:sc.name}`,shopProducts('telegram',sc.id),lang,'shop:cat:telegram');
   }
   const sub=/^shop:(?:refresh:)?sub:([a-z0-9]+)$/.exec(data??'');

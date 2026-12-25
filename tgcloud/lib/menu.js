@@ -390,6 +390,7 @@ const money=(v,d=2)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,m
 const tonText=(v)=>v==null?'—':`${Number(v).toLocaleString('en-US',{maximumFractionDigits:4})} TON`;
 const priceLabel=(p,rates,lang,discount=0)=>{const fa=lang==='fa';const toman=priceTomanFor(p,rates,discount);const usd=finalPriceUsd(p,rates?.tonUsd);
  if(p.subcategory==='tg-stars'||isGramProduct(p)) return `${money(toman,0)} ${fa?'تومان':'Toman'}`;
+ if(p.subcategory==='tg-premium') return toman?`${money(toman,0)} ${fa?'تومان':'Toman'}`:(fa?'نرخ در دسترس نیست':'Rate unavailable');
  if(isTelegramProduct(p)){const ton=finalPriceTon(p,rates?.tonUsd,discount);return ton==null?(fa?'نرخ تون در دسترس نیست':'TON rate unavailable'):`${tonText(ton)}${toman?` · ${money(toman,0)} ${fa?'تومان':'Toman'}`:''}${usd?` ($${money(Math.round(usd*(1-discount/100)*100)/100)})`:''}`;}
  return usd==null?'—':`$${money(Math.round(usd*(1-discount/100)*100)/100)}${toman?` · ${money(toman,0)} ${fa?'تومان':'Toman'}`:''}`;};
 const balText=(v,lang)=>v==null?(lang==='fa'?'⚠️ موقتاً قابل خواندن نیست':'⚠️ temporarily unreadable'):`${money(v,0)} ${lang==='fa'?'تومان':'Toman'}`;
@@ -414,6 +415,9 @@ export async function shopTelegramGramView(lang='fa'){
  view.reply_markup.inline_keyboard.unshift([cb(fa?'✏️ مقدار دلخواه (حداقل ۱)':'✏️ Custom amount (min 1)','shop:gram-custom','success')]);
  return { photo: GRAM_BANNER_URL, caption: '', reply_markup: view.reply_markup };
 }
+export async function shopTelegramPremiumView(lang='fa'){
+ const fa=lang==='fa'; return shopProductListView(fa?'✈️ خرید پریمیوم':'✈️ Buy Premium',shopProducts('telegram','tg-premium'),lang,'shop:cat:telegram');
+}
 export function gramCustomPromptView(lang='fa'){
  const fa=lang==='fa';
  return {text:fa?'💎 تعداد گرام(تون) دلخواه رو بفرست (حداقل ۱):':'💎 Send the Gram (TON) amount (minimum 1):',reply_markup:{inline_keyboard:[navRow(lang,'shop:tgsub:tg-ton')]}};
@@ -424,7 +428,7 @@ export function starsCustomPromptView(lang='fa'){
 }
 export async function shopProductListView(title,products,lang='fa',back='shop'){
  const rates=await getPricingRates().catch(()=>null);
- const rows=products.map(p=>[cb(isGramProduct(p)?(lang==='fa'?`${p.tonAmount} عدد گرام(تون): ${money(priceTomanFor(p,rates),0)} تومان`:`${p.tonAmount} Gram (TON): ${money(priceTomanFor(p,rates),0)} Toman`):`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?priceLabel(p,rates,lang):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
+ const rows=products.map(p=>[cb(isGramProduct(p)?(lang==='fa'?`${p.tonAmount} عدد گرام(تون): ${money(priceTomanFor(p,rates),0)} تومان`:`${p.tonAmount} Gram (TON): ${money(priceTomanFor(p,rates),0)} Toman`):p.subcategory==='tg-premium'?(lang==='fa'?`${p.nameFa}: ${priceLabel(p,rates,lang)}`:`Premium ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':'3 months'}: ${priceLabel(p,rates,lang)}`):`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?priceLabel(p,rates,lang):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
  if(!products.length) rows.push([cb(lang==='fa'?'هنوز محصولی ثبت نشده':'No products yet','shop:noop')]);
  rows.push(navRow(lang,back));
  return {text:title,reply_markup:{inline_keyboard:rows}};
@@ -436,7 +440,7 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  const lines=[`${icon} ${fa?p.nameFa:p.nameEn}`,'',`💰 ${fa?'قیمت':'Price'}: ${priceLabel(p,rates,lang)}`,dur,`📦 ${fa?p.formatFa:p.formatEn}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(sold?[`🛒 ${fa?'فروخته‌شده':'Sold'}: ${sold}`]:[]),...(rev.count?[`⭐ ${rev.average}/5 (${rev.count} ${fa?'نظر':'reviews'})`]:[]),...(isProductAvailable(p)?[]:[fa?'❌ فعلاً ناموجود':'❌ Currently unavailable']),'',fa?p.descriptionFa:p.descriptionEn,'','—',`🛡️ ${fa?p.warrantyFa:p.warrantyEn}`,`⏱️ ${fa?'فعال‌سازی تا ۲۴ ساعت بعد از پرداخت؛ رمز لازم نیست.':'Activation within 24h after payment; no password needed.'}`];
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
  [cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
- const kb={inline_keyboard:[...actionRows,navRow(lang,p.subcategory==='tg-ton'?'shop:tgsub:tg-ton':p.subcategory==='tg-stars'?'shop:tgsub:tg-stars':p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]};
+ const kb={inline_keyboard:[...actionRows,navRow(lang,p.subcategory==='tg-ton'?'shop:tgsub:tg-ton':p.subcategory==='tg-stars'?'shop:tgsub:tg-stars':p.subcategory==='tg-premium'?'shop:tgsub:tg-premium':p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]};
  return isGramProduct(p)?{photo:GRAM_BANNER_URL,caption:lines.join('\n').slice(0,1024),reply_markup:kb}:{text:lines.join('\n'),reply_markup:kb};
 }
 export async function orderConfirmView(p, lang = 'fa') {
@@ -552,7 +556,7 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن انتخابی':'Selected plan'}: ${fa?p.nameFa:p.nameEn}`,
     `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(p.subcategory==='tg-stars'||isGramProduct(p))?(fa?'تعداد':'Amount'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):p.subcategory==='tg-stars'?`${p.starsAmount} ${fa?'استارز':'Stars'}`:isGramProduct(p)?`${p.tonAmount} ${fa?'عدد گرام(تون)':'Gram (TON)'}`:durationOf(p,fa)}`,
-    `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${ton?`${tonText(ton)} · `:''}${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}${usd?`$${money(usd)}`:''}`,
+    `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${p.subcategory==='tg-premium'?(toman?`${money(toman,0)} ${fa?'تومان':'Toman'}`:(fa?'نرخ در دسترس نیست':'Rate unavailable')):`${ton?`${tonText(ton)} · `:''}${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}${usd?`$${money(usd)}`:''}`}`,
     ...(discount?[`🏷️ ${fa?'تخفیف اعمال شد':'Discount applied'}: ${discount}٪`]:[]),
     `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: ${balText(walletBalance, lang)}`,'',
     fa?'👇 روش پرداخت رو انتخاب کن:':'👇 Choose a payment method:'];

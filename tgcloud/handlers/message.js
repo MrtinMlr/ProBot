@@ -4,7 +4,7 @@ import {
   channelsView, supportView, helpView, settingsView, shopView,
   addFundsView, purchasesView, topupsView, promoView,
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
-  shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopAiHubView, shopProductListView, shopCategoryView, searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, paymentSuccessView, paymentInstructionsView, starsInvoiceView, cardGozarOrderView, tonOrderView, usdtOrderView,
+  shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, shopAiHubView, shopProductListView, shopCategoryView, searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, paymentSuccessView, paymentInstructionsView, starsInvoiceView, cardGozarOrderView, tonOrderView, usdtOrderView,
 } from '../lib/menu.js';
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
@@ -715,6 +715,7 @@ export default async function (payload) {
       // list_tg-ton|tg-stars|tg-premium|api-<company> opens that list.
       if (listId === 'tg-ton') return send(await shopTelegramGramView(lang));
       if (listId === 'tg-stars') return send(await shopTelegramStarsView(lang));
+      if (listId === 'tg-premium') return send(await shopTelegramPremiumView(lang));
       if (listId && telegramSubcategory(listId)) {
         const sc = telegramSubcategory(listId);
         return send(await shopProductListView(`${sc.icon} ${lang==='fa'?sc.nameFa:sc.name}`, shopProducts('telegram', sc.id), lang, 'shop:cat:telegram'));
