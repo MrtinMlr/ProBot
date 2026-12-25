@@ -712,6 +712,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   // Screenshot bug: custom-Stars prompt and search prompt both pending,
   // /start shown, then the search query was rejected as invalid Stars.
   __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   __test.store.set(`search-wait:${uid}`, 1);
   __test.store.set(`ticket-wait:${uid}`, 1);
   await msg('/start');
@@ -721,6 +722,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   assert.match(lastText(), /نتایج جستجو/, 'plain text after /start searches by default, not eaten by stale Stars prompt');
   // Opening search from the menu replaces a pending Stars prompt (exclusive).
   __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   await tap('shop:search');
   assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'search tap clears Stars prompt');
   assert.equal(__test.store.get(`search-wait:${uid}`), 1, 'search prompt armed');
@@ -728,6 +730,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   assert.match(lastText(), /نتایج جستجو/, 'query runs as search, not Stars amount');
   // Back/home menu tap cancels a pending prompt instead of leaving it armed.
   __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   __test.store.set(`search-wait:${uid}`, 1);
   await tap('menu');
   assert.equal(__test.store.get(`stars-wait:${uid}`) ?? null, null, 'home tap clears Stars prompt');
@@ -737,6 +740,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   // Active custom-Stars prompt owns numeric input: 500 means 500 Stars,
   // never a product search, even with a stale search flag also armed.
   __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   __test.store.set(`search-wait:${uid}`, 1);
   await msg('۵۰۰');
   assert.doesNotMatch(lastText(), /نتایج جستجو/, 'numeric input in Stars prompt is not a search');
@@ -745,6 +749,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   // Both flags armed + non-numeric text: the active Stars prompt still
   // captures it (global guard, 2026-12-25); search never steals prompt text.
   __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   __test.store.set(`search-wait:${uid}`, 1);
   await msg('دولینگو');
   assert.doesNotMatch(lastText(), /نتایج جستجو/, 'non-numeric text in Stars prompt is not a search even with stale search flag');
@@ -753,6 +758,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   // Stars prompt alone + non-numeric text stays in the prompt with an
   // error; search resumes only after leaving the section or /start.
   __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   await msg('دولینگو');
   assert.match(lastText(), /حداقل ۵۰ استارز/, 'non-numeric text in Stars-only prompt errors, no search');
   assert.equal(__test.store.get(`stars-wait:${uid}`), 1, 'Stars prompt stays armed after invalid text');
@@ -761,6 +767,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   assert.match(lastText(), /نتایج جستجو/, 'after /start plain text searches again');
   // A numeric amount under the minimum still errors with back/home buttons.
   __test.store.set(`stars-wait:${uid}`, 1);
+  __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   await msg('10');
   const invalid = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1);
   assert.match(invalid.payload.text, /حداقل ۵۰ استارز/);
@@ -788,6 +795,23 @@ await test('input-state guard: any active prompt captures text, search only with
   await msg('مشکل دوم');
   assert.match(lastText(), /تیکتت ثبت شد/, 'input-state re-arms a lost ticket flag');
   assert.equal((await listUserTickets(uid)).length, 2);
+  // Screenshot bug (2026-12-25 08:45): stale custom-Stars flag survived
+  // into a newer ticket prompt and "اوکی" was rejected as a Stars amount.
+  // Newest prompt wins even if the old flag is still readable.
+  await tap('shop:stars-custom');
+  await tap('ticket:new');
+  __test.store.set(`stars-wait:${uid}`, 1);
+  await msg('اوکی');
+  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/, 'stale Stars flag does not capture ticket text');
+  assert.match(lastText(), /تیکتت ثبت شد/, 'newest ticket prompt captures the text');
+  assert.equal((await listUserTickets(uid)).length, 3);
+  // /start tombstone: a legacy flag resurrecting after the clear still
+  // cannot capture text; plain text searches by default.
+  await tap('shop:stars-custom');
+  await msg('/start');
+  __test.store.set(`stars-wait:${uid}`, 1);
+  await msg('دولینگو');
+  assert.match(lastText(), /نتایج جستجو/, 'tombstone beats resurrected Stars flag');
   // Every other prompt beats a stale search flag too.
   const cases = [
     ['gift:redeem', 'SOMECODE', /کارت هدیه/],
@@ -813,10 +837,10 @@ await test('input-state guard: any active prompt captures text, search only with
   // Navigation cancels the prompt: after /start the text searches again.
   await tap('ticket:new');
   await msg('/start');
-  assert.equal(__test.store.get(`input-state:${uid}`) ?? null, null, '/start clears input-state');
+  assert.equal(__test.store.get(`input-state:${uid}`)?.kind, 'none', '/start tombstones input-state');
   await msg('دولینگو');
   assert.match(lastText(), /نتایج جستجو/, 'after /start plain text searches, not a ticket');
-  assert.equal((await listUserTickets(uid)).length, 2, 'no ticket from post-/start text');
+  assert.equal((await listUserTickets(uid)).length, 3, 'no ticket from post-/start text');
 });
 
 await test('recently viewed: max 2 green full-width in catalog above cart/favorites', async () => {
@@ -1321,6 +1345,7 @@ await test('discount code prompt beats stale search flag and default search', as
   assert.equal(__test.store.get(`search-wait:${uid}`) ?? null, null, 'stale search flag cleared');
   // Invalid code in promo prompt also stays a code attempt, not a search.
   __test.store.set(`promo-wait:${uid}`, 'google-ai-plus');
+  __test.store.set(`input-state:${uid}`, { kind: 'promo', productId: 'google-ai-plus', at: Date.now() });
   await msg('NOPECODE');
   assert.ok(texts().at(-2)?.includes('معتبر نیست') || texts().some(t => t.includes('معتبر نیست')), 'invalid code error shown');
   assert.ok(!texts().slice(-2).some(t => /نتایج جستجو|محصولی پیدا نشد/.test(t)), 'invalid code not searched');
@@ -1713,7 +1738,7 @@ await test('security audit fixes: reservation, kill switch, strict lists, limits
   const [t1,t2]=await Promise.all([createTicket({id:2006},'one'),createTicket({id:2007},'two')]);
   assert.ok(t1&&t2&&t1.id!==t2.id); assert.equal(__test.store.get('support:tickets').length,2,'concurrent tickets both kept');
   // Plain-text promo guessing is rate limited.
-  for(let i=0;i<11;i++){__test.store.set('promo-wait:2008','claude-pro');
+  for(let i=0;i<11;i++){__test.store.set('promo-wait:2008','claude-pro');__test.store.set('input-state:2008',{kind:'promo',productId:'claude-pro',at:Date.now()});
     await messageHandler({chat:{id:2008,type:'private'},from:{id:2008},text:'GUESS'+i});}
   assert.ok(__test.apiCalls.some(c=>c.name==='sendMessage'&&c.payload.chat_id===2008&&/تلاش‌ها زیاده/.test(c.payload.text)),'promo guessing limited');
   // Stale pricing rate older than cap fails closed; disagreeing sources too.

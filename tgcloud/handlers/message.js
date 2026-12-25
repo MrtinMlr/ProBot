@@ -20,7 +20,7 @@ import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, setTopupWaiting, claimChargeId, getTopup, updateTopup, isExpired, refundWallet, setWalletLocked } from '../lib/wallet.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
-import { clearAllWaiting } from '../lib/waiting.js';
+import { clearAllWaiting, clearLegacyWaiting } from '../lib/waiting.js';
 import { getInputState } from '../lib/inputstate.js';
 import { setMarketingOptOut, isMarketingOptedOut } from '../lib/marketing.js';
 import { rateLimit, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, listAuditLog, auditLog, onboardingSeen, markOnboarded, createTicket, listTickets, listUserTickets, updateTicket, getTicketWaiting, setTicketWaiting, featureFlags, setFeatureFlag, featureOn, spinStatus, spinWheel, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listGiftCards, listUserGiftCards, setGiftWaiting, getGiftWaiting, setGiftCreateWaiting, getGiftCreateWaiting, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv, listReferralCodes, listReferralEvents } from '../lib/features.js';
@@ -442,10 +442,15 @@ export default async function (payload) {
   // promo/target/Stars/watch prompt, and a lost legacy flag is re-armed
   // from the state instead of falling through to search. Commands and
   // menu taps already cleared the state above (navigation cancels prompts).
+  let inputState = null;
   if (!command.startsWith('/') && !action && text) {
-    const inputState = await getInputState(user.id);
-    if (inputState) {
-      await clearAllWaiting(user.id);
+    inputState = await getInputState(user.id);
+    if (inputState?.kind === 'none') {
+      // Newest navigation cleared every prompt; a legacy flag that
+      // survived the clear must not capture this text.
+      await clearLegacyWaiting(user.id);
+    } else if (inputState) {
+      await clearLegacyWaiting(user.id);
       const rearm = {
         search: () => setSearchWaiting(user.id),
         ticket: () => setTicketWaiting(user.id, inputState.orderId ?? null),
@@ -460,12 +465,18 @@ export default async function (payload) {
       if (rearm) await rearm();
     }
   }
+  // Newest prompt wins outright: when an input-state exists, only its
+  // branch may capture the text. Legacy flags are routing fallback only
+  // for prompts armed before input-state existed; a stale Stars flag
+  // must never beat a newer ticket prompt just because its branch is
+  // checked first or its clear has not propagated yet.
+  const promptIs = (kind) => !inputState || inputState.kind === kind;
   // An active discount-code prompt owns the next plain text, ahead of
   // every other prompt and the default product search: a code like
   // "Golden" must never be treated as a search query, even if a stale
   // search flag is also armed.
   if (!command.startsWith('/') && !action) {
-    const tgWaiting=await getTgTargetWaiting(user.id);
+    const tgWaiting=promptIs('tgTarget') ? await getTgTargetWaiting(user.id) : null;
     if(tgWaiting){
       const target=normalizeTelegramUsername(text); const product=shopProduct(tgWaiting?.productId);
       if(!product||!tgWaiting?.method){await clearAllWaiting(user.id);return send({text:lang==='fa'?'❌ محصول پیدا نشد؛ دوباره از فروشگاه انتخاب کن.':'❌ Product not found.',reply_markup:mainMenu(lang)});}
@@ -525,7 +536,7 @@ export default async function (payload) {
       if(method!=='stars') await notifyPendingOrder(api,order,user);
       return send(method==='stars' ? starsInvoiceView(order,lang) : paymentInstructionsView(order,method,lang));
     }
-    const promoProductId = await getPromoWaiting(user.id);
+    const promoProductId = promptIs('promo') ? await getPromoWaiting(user.id) : null;
     if (promoProductId && shopProduct(promoProductId)) {
       if(!await plainLimit('promo-code',10,600000))return;
       await clearAllWaiting(user.id);
@@ -562,7 +573,7 @@ export default async function (payload) {
   // text stays in the prompt with an error, never a search. Leaving the
   // section (back/home) or /start clears the prompt, after which plain
   // text is a product search by default (below).
-  if (!command.startsWith('/') && !action && await getStarsWaiting(user.id)) {
+  if (!command.startsWith('/') && !action && promptIs('stars') && await getStarsWaiting(user.id)) {
     const normalized = text.replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g,'');
     if (!/^\d+$/.test(normalized)) {
       return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
@@ -574,7 +585,7 @@ export default async function (payload) {
     await recordRecentView(user.id, product.id);
     return send(await shopProductView(product, lang, await getBotUsername()));
   }
-  if (!command.startsWith('/') && !action && await getGiftCreateWaiting(user.id)) {
+  if (!command.startsWith('/') && !action && promptIs('giftCreate') && await getGiftCreateWaiting(user.id)) {
     const amount = parseAmount(text);
     if (!amount) return send({ text: lang==='fa' ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل ۱۰۰٬۰۰۰، یا با دکمه‌های پایین برگرد.' : '❌ Invalid amount. Send a number in Toman, minimum 100,000, or go back below.',
       reply_markup: { inline_keyboard: [navRow(lang, 'gift:create')] } });
@@ -589,7 +600,7 @@ export default async function (payload) {
       : `🎁 Gift card created!\n\nCode: ${r.code}\nAmount: ${r.amountToman.toLocaleString('en-US')} Toman\nWallet balance: ${r.balance.toLocaleString('en-US')} Toman\n\nGive this code to your friend; single use, valid until ${new Date(r.expiresAt).toISOString().slice(0,10)}. You cannot redeem it yourself.`,
       reply_markup: { inline_keyboard: [navRow(lang, 'gift')] } });
   }
-  if (!command.startsWith('/') && !action && await getGiftWaiting(user.id)) {
+  if (!command.startsWith('/') && !action && promptIs('gift') && await getGiftWaiting(user.id)) {
     if(!await plainLimit('gift-code',10,600000))return;
     await clearAllWaiting(user.id);
     const r = await redeemGiftCard(user.id, text);
@@ -601,7 +612,7 @@ export default async function (payload) {
       ?? (lang==='fa'?'❌ ثبت کارت هدیه انجام نشد. دوباره تلاش کن.':'❌ Could not redeem. Try again.'), reply_markup: mainMenu(lang) });
     return send({ text: lang==='fa' ? `🎁 ${r.amountToman.toLocaleString('en-US')} تومان به کیف پولت اضافه شد. موجودی: ${r.balance.toLocaleString('en-US')} تومان` : `🎁 ${r.amountToman.toLocaleString('en-US')} Toman added to your wallet. Balance: ${r.balance.toLocaleString('en-US')} Toman`, reply_markup: mainMenu(lang) });
   }
-  if (!command.startsWith('/') && !action && await getTicketWaiting(user.id)) {
+  if (!command.startsWith('/') && !action && promptIs('ticket') && await getTicketWaiting(user.id)) {
     if(!await plainLimit('ticket-create',10,3600000))return;
     const waiting = await getTicketWaiting(user.id);
     await clearAllWaiting(user.id);
@@ -611,7 +622,7 @@ export default async function (payload) {
     try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🎫 تیکت جدید ${ticket.id}\n👤 ${user.username?'@'+user.username:user.id} (${user.id})${ticket.orderId?`\n🧾 سفارش: ${ticket.orderId}`:''}\n${ticket.text}` }); } catch {}
     return send({ text: lang==='fa'?`✅ تیکتت ثبت شد: ${ticket.id}`:`✅ Ticket created: ${ticket.id}`, reply_markup: mainMenu(lang) });
   }
-  if (!command.startsWith('/') && !action && await getTopupWaiting(user.id)) {
+  if (!command.startsWith('/') && !action && promptIs('topup') && await getTopupWaiting(user.id)) {
     const amount = parseAmount(text);
     if (!amount) return send({ text: lang==='fa'
       ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل ۱۰۰٬۰۰۰، یا با دکمه‌های پایین برگرد.'
@@ -623,7 +634,7 @@ export default async function (payload) {
     if (!topup) return send({ text: lang==='fa' ? '❌ الان نمی‌تونم شارژ بسازم. یه کم دیگه تلاش کن.' : '❌ Could not create the top-up right now. Try again shortly.' });
     return send(topupInvoiceView(topup, lang, await getBalance(user.id)));
   }
-  if (!command.startsWith('/') && !action && await getWatchWaiting(user.id)) {
+  if (!command.startsWith('/') && !action && promptIs('watch') && await getWatchWaiting(user.id)) {
     const asset = await getWatchWaiting(user.id);
     await clearAllWaiting(user.id);
     const target = Number(text.replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g, ''));
@@ -633,7 +644,7 @@ export default async function (payload) {
   }
   // Search prompt last among prompts: any other active prompt above has
   // already captured the text, so a stale search flag cannot steal it.
-  if (!command.startsWith('/') && !action && await getSearchWaiting(user.id)) {
+  if (!command.startsWith('/') && !action && promptIs('search') && await getSearchWaiting(user.id)) {
     if(!await plainLimit('search',30,60000))return;
     await clearAllWaiting(user.id);
     if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));

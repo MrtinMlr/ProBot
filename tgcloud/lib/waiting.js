@@ -11,7 +11,7 @@ import { clearInputState } from './inputstate.js';
 // wrong prompt (e.g. a search query rejected as an invalid Stars amount).
 // Handlers clear ALL flags on any command, reply-keyboard action, or menu
 // callback; a prompt that needs a flag sets it again after the clear.
-export async function clearAllWaiting(uid) {
+export async function clearLegacyWaiting(uid) {
   await Promise.all([
     clearSearchWaiting(uid),
     clearWatchWaiting(uid),
@@ -22,6 +22,8 @@ export async function clearAllWaiting(uid) {
     clearPromoWaiting(uid),
     clearTopupWaiting(uid),
     clearTgTargetWaiting(uid),
-    clearInputState(uid),
   ]);
+}
+export async function clearAllWaiting(uid) {
+  await Promise.all([clearLegacyWaiting(uid), clearInputState(uid)]);
 }

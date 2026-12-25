@@ -11,6 +11,9 @@ import { kv } from 'sdk';
 // and as a fallback for prompts armed before this state existed.
 const key = (uid) => `input-state:${uid}`;
 export const PROMPT_KINDS = ['search', 'ticket', 'gift', 'giftCreate', 'topup', 'watch', 'promo', 'tgTarget', 'stars'];
+// 'none' is a tombstone: navigation (/start, any callback) writes it so a
+// stale legacy flag that survives the clear (eventual KV) cannot resurrect
+// an old prompt. Only arming a newer prompt overwrites it.
 
 export async function setInputState(uid, state) {
   if (!uid || !state?.kind) return false;
@@ -20,9 +23,10 @@ export async function setInputState(uid, state) {
 export async function getInputState(uid) {
   try {
     const v = await kv.get(key(uid));
-    return v && typeof v === 'object' && PROMPT_KINDS.includes(v.kind) ? v : null;
+    return v && typeof v === 'object' && (PROMPT_KINDS.includes(v.kind) || v.kind === 'none') ? v : null;
   } catch { return null; }
 }
 export async function clearInputState(uid) {
-  try { await kv.set(key(uid), null); } catch {}
+  try { await kv.set(key(uid), { kind: 'none', at: Date.now() }, { ttl: 900 }); }
+  catch { try { await kv.set(key(uid), { kind: 'none', at: Date.now() }); } catch {} }
 }
