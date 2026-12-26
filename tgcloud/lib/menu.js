@@ -17,7 +17,7 @@ import { tonPaymentUrl, formatTonNano, usdtPaymentUrl, formatUsdtMicro } from '.
 export const STRINGS = {
   fa: {
     welcome: (name) => `سلام ${name} 👋\nبه پروبات خوش اومدی.\nاز منوی زیر انتخاب کن:`,
-    rates: '📈 نرخ‌ها', cart: '🛒 سبد خرید', catalog: '🛍 کاتالوگ / فروشگاه', profile: '👤 پروفایل', addFunds: '➕ افزایش اعتبار',
+    cart: '🛒 سبد خرید', catalog: '🛍 کاتالوگ / فروشگاه', profile: '👤 پروفایل', addFunds: '➕ افزایش اعتبار',
     purchases: '🧾 خریدهای من', info: 'ℹ️ اطلاعات', support: '🆘 پشتیبانی',
     // legacy / secondary labels kept for commands and reply keyboard
     shop: '🛍 فروشگاه', credit: '💳 اعتبار من', invite: '🎁 معرفی به دوستان',
@@ -52,7 +52,7 @@ export const STRINGS = {
     supportBody: 'برای هر سؤال یا مشکلی روی دکمه زیر بزن و مستقیم با پشتیبانی حرف بزن:',
     supportBtn: '💬 پیام به پشتیبانی',
     helpTitle: 'ℹ️ راهنما',
-    helpBody: ['/start — منوی اصلی', '/shop — کاتالوگ / فروشگاه', '/profile — پروفایل', '/credit — افزایش اعتبار', '/purchases — خریدهای من', '/invite — لینک معرفی', '/channels — کانال‌ها', '/support — پشتیبانی', '/rates — نرخ‌ها', '/settings — تنظیمات', '/search — جستجوی محصول', '/popular — محصولات محبوب', '/cart — سبد خرید', '/faq — پرسش‌های متداول', '/track — پیگیری سفارش', '', 'از دکمه‌های منو هم می‌تونی استفاده کنی.'].join('\n'),
+    helpBody: ['/start — منوی اصلی', '/shop — کاتالوگ / فروشگاه', '/profile — پروفایل', '/credit — افزایش اعتبار', '/purchases — خریدهای من', '/invite — لینک معرفی', '/channels — کانال‌ها', '/support — پشتیبانی', '/settings — تنظیمات', '/search — جستجوی محصول', '/popular — محصولات محبوب', '/cart — سبد خرید', '/faq — پرسش‌های متداول', '/track — پیگیری سفارش', '', 'از دکمه‌های منو هم می‌تونی استفاده کنی.'].join('\n'),
     settingsTitle: '⚙️ تنظیمات', langBtn: '🌐 زبان: فارسی', langSwitch: 'Switch to English', langChanged: 'زبان به فارسی تغییر کرد ✅',
     shopTitle: '🛍 کاتالوگ / فروشگاه', shopBody: 'فعال‌سازی اشتراک با پرداخت دلاری توسط ما. یه دسته رو انتخاب کن:', shopComingSoon: 'این بخش به‌زودی باز می‌شه. هنوز محصولی برای فروش نیست.', shopNotify: '🔔 وقتی باز شد خبرم کن', shopNotified: '✅ خبرت می‌کنیم', shopNotifyOff: '🔕 دیگه خبرم نکن', shopBack: '🔙 بازگشت به فروشگاه',
     creditTitle: '💳 اعتبار من', creditBody: 'موجودی کیف پولت اینجاست. برای شارژ از افزایش اعتبار استفاده کن.',
@@ -60,7 +60,7 @@ export const STRINGS = {
   },
   en: {
     welcome: (name) => `Hi ${name} 👋\nWelcome to ProBot.\nChoose from the menu below:`,
-    rates: '📈 Rates', cart: '🛒 Cart', catalog: '🛍 Catalog / Shop', profile: '👤 Profile', addFunds: '➕ Add funds',
+    cart: '🛒 Cart', catalog: '🛍 Catalog / Shop', profile: '👤 Profile', addFunds: '➕ Add funds',
     purchases: '🧾 My purchases', info: 'ℹ️ Information', support: '🆘 Support',
     shop: '🛍 Shop', credit: '💳 My credit', invite: '🎁 Invite friends',
     channels: '📣 Channels', help: 'ℹ️ Help', settings: '⚙️ Settings',
@@ -94,7 +94,7 @@ export const STRINGS = {
     supportBody: 'For any question or problem, tap below and talk to support directly:',
     supportBtn: '💬 Message support',
     helpTitle: 'ℹ️ Help',
-    helpBody: ['/start — Main menu', '/shop — Catalog / Shop', '/profile — Profile', '/credit — Add funds', '/purchases — My purchases', '/invite — Invite link', '/channels — Channels', '/support — Support', '/rates — Rates', '/settings — Settings', '/search — Search products', '/popular — Popular products', '/cart — Cart', '/faq — FAQ', '/track — Track order', '', 'You can also use the menu buttons.'].join('\n'),
+    helpBody: ['/start — Main menu', '/shop — Catalog / Shop', '/profile — Profile', '/credit — Add funds', '/purchases — My purchases', '/invite — Invite link', '/channels — Channels', '/support — Support', '/settings — Settings', '/search — Search products', '/popular — Popular products', '/cart — Cart', '/faq — FAQ', '/track — Track order', '', 'You can also use the menu buttons.'].join('\n'),
     settingsTitle: '⚙️ Settings', langBtn: '🌐 Language: English', langSwitch: 'تغییر به فارسی', langChanged: 'Language changed to English ✅',
     shopTitle: '🛍 Catalog / Shop', shopBody: 'Subscription activation service — we pay in USD for you. Pick a category:', shopComingSoon: 'This section opens soon. Nothing is for sale yet.', shopNotify: '🔔 Notify me when it opens', shopNotified: "✅ We'll notify you", shopNotifyOff: "🔕 Don't notify me", shopBack: '🔙 Back to shop',
     creditTitle: '💳 My credit', creditBody: 'Your wallet balance is here. Use Add funds to top up.',
@@ -119,7 +119,6 @@ export function mainMenu(lang = 'fa') {
   if (MINI_APP_URL) rows.push([{ text: s.miniApp, web_app: { url: MINI_APP_URL }, style: 'primary' }]);
   rows.push([cb(s.catalog, 'shop', 'success')]);
   rows.push([cb(s.addFunds, 'addfunds', 'success'), cb(s.profile, 'profile', 'success')]);
-  // Rates stay available via /rates; home shows the cart instead for now.
   rows.push([cb(s.support, 'support', 'success'), cb(s.cart, 'cart', 'success')]);
   return { inline_keyboard: rows };
 }
@@ -536,7 +535,7 @@ export function replyKeyboard() {
 
 export const REPLY_ACTIONS = Object.fromEntries(
   Object.values(STRINGS).flatMap((s) => [
-    [s.rates, 'rates'], [s.catalog, 'shop'], [s.shop, 'shop'], [s.addFunds, 'addfunds'],
+    [s.catalog, 'shop'], [s.shop, 'shop'], [s.addFunds, 'addfunds'],
     [s.credit, 'addfunds'], [s.purchases, 'purchases'], [s.pPurchases, 'purchases'],
     [s.profile, 'profile'], [s.info, 'info'], [s.invite, 'invite'], [s.pInvite, 'invite'],
     [s.channels, 'channels'], [s.support, 'support'], [s.help, 'help'],
@@ -985,7 +984,7 @@ export function watchlistView(entries, lang = 'fa') {
   const rows = Object.keys(WATCH_LABEL).map((a) => [cb(`${WATCH_LABEL[a][fa ? 0 : 1]}`, `watch:add:${a}`, 'primary')]);
   rows.push([cb(fa ? '🔄 بررسی قیمت‌ها' : '🔄 Check prices', 'watch:check', 'success')]);
   for (const e of entries) rows.push([cb(`🗑️ ${WATCH_LABEL[e.asset]?.[fa ? 0 : 1] ?? e.asset}`, `watch:remove:${e.asset}`, 'danger')]);
-  rows.push(navRow(lang, 'rates'));
+  rows.push(navRow(lang, 'profile'));
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: rows } };
 }
 export function watchTargetPromptView(asset, lang = 'fa') {
@@ -1140,7 +1139,6 @@ export function systemStatusView(status = {}, lang = 'fa') {
   const lines = [fa ? '🟢 وضعیت سیستم پروبات' : '🟢 ProBot system status', ''];
   for (const svc of status.services ?? [])
     lines.push(`${svc.ok ? '🟢' : '🔴'} ${fa ? svc.fa : svc.en}: ${svc.ok ? (fa ? 'فعال' : 'Operational') : (fa ? 'مختل / غیرفعال' : 'Down / disabled')}`);
-  if (status.usdToman) lines.push('', `${fa ? 'نرخ دلار آزاد' : 'Free-market USD'}: ${money(status.usdToman, 0)} ${fa ? 'تومان' : 'Toman'}`);
   lines.push(`${fa ? 'بررسی' : 'Checked'}: ${new Date(status.checkedAt ?? Date.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[cb(fa ? '🔄 بررسی دوباره' : '🔄 Recheck', 'status')], navRow(lang, 'profile')] } };
 }

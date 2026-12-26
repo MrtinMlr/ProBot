@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { __test, kv } from './sdk-stub.mjs';
-import { rateCategoryView, fetchJsonWithRetry, getTonUsd, getPricingRates, getUsdToman } from '../tgcloud/lib/rates.js';
+import { fetchJsonWithRetry, getTonUsd, getPricingRates, getUsdToman } from '../tgcloud/lib/rates.js';
 import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, shopGroup, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
 import {
   getWallet, createTopup, creditTopup, debitWallet, setWalletLocked, refundWallet,
@@ -17,6 +17,7 @@ import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topups
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
+import inlineHandler from '../tgcloud/handlers/inline_query.js';
 import appEndpoint from '../tgcloud/endpoints/app.js';
 import { ADMIN_CHAT_ID, CARDGOZAR_API_KEY, CARDGOZAR_API_BASE_URL, CARDGOZAR_CREATE_INVOICE_PATH, CARDGOZAR_VERIFY_INVOICE_PATH } from '../tgcloud/lib/config.js';
 import { cardGozarConfigured, createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, tomanToRials, isAllowedCardGozarUrl } from '../tgcloud/lib/cardgozar.js';
@@ -56,19 +57,11 @@ const tgjuPayload = (usdRial) => ({
 });
 const jsonResponse = (body) => ({ ok: true, status: 200, json: async () => body });
 
-await test('rates force refresh reaches TGJU loader for currency and gold', async () => {
-  let usdRial = 2895000;
-  __test.fetchHandler = async () => jsonResponse(tgjuPayload(usdRial));
-  const first = await rateCategoryView('currency', 'fa', false);
-  assert.match(first.text, /289,500/);
-  usdRial = 3000000;
-  const cached = await rateCategoryView('currency', 'fa', false);
-  assert.match(cached.text, /289,500/);
-  const refreshed = await rateCategoryView('currency', 'fa', true);
-  assert.match(refreshed.text, /300,000/);
-  const callsBeforeGold = __test.fetchCalls.length;
-  await rateCategoryView('gold', 'fa', true);
-  assert.ok(__test.fetchCalls.length > callsBeforeGold, 'gold refresh must refetch TGJU');
+await test('internal pricing rate from free market; no rates section', async () => {
+  __test.fetchHandler = async () => jsonResponse(tgjuPayload(2895000));
+  assert.equal(await getUsdToman(), 289500);
+  const ratesSrc = readFileSync(new URL('../tgcloud/lib/rates.js', import.meta.url), 'utf8');
+  assert.ok(!ratesSrc.includes('ratesView') && !ratesSrc.includes('rateCategoryView'), 'no user-facing rates views');
 });
 
 await test('notify toggle reports KV failure honestly', async () => {
@@ -1215,7 +1208,7 @@ await test('main menu layout + support three options', async () => {
   assert.equal(rows[1].length, 1); assert.equal(rows[1][0].callback_data, 'shop');
   const flat = rows.flat().map(b=>b.callback_data);
   assert.ok(!flat.includes('purchases')); assert.ok(!flat.includes('info'));
-  // Rates button is off home for now (code stays behind /rates); cart takes its place.
+  // Rates section removed entirely (2026-12-26); cart on home.
   assert.ok(!flat.includes('rates')); assert.ok(flat.includes('cart'));
   assert.equal(rows.at(-1)[1].callback_data, 'cart');
   assert.equal(rows.at(-1)[1].text, '🛒 سبد خرید');
@@ -1593,8 +1586,6 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   const rates = await getPricingRates();
   assert.equal(rates.usdToman, 289500); assert.equal(rates.tonUsd, 0.73);
   assert.equal(Math.round(rates.tonToman), 211335, 'TON toman like USD rate');
-  const cur = await rateCategoryView('currency', 'fa', true);
-  assert.match(cur.text, /TON: 211,335 تومان \(\$0\.7300\)/, 'TON in currency rates');
   // Premium: fixed Toman (Martin, 2026-12-25) 3m 4M / 6m 5.5M / 12m 10M,
   // no live rate needed, no TON/USD list price.
   const prem = shopProduct('tg-premium-12m');
@@ -2483,7 +2474,7 @@ await test('miniapp header: logo, no rate pill; admin button above loyalty', asy
 });
 
 
-await test('miniapp sidebar: hamburger with every bot section; loading never stuck', async () => {
+await test('miniapp sidebar cleaned to core; logo left smaller; no rates; loading never stuck', async () => {
   const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('class="burger"') && html.includes('toggleDrawer(true)'), 'hamburger button');
   // 2026-12-26: hamburger did nothing because html[dir=rtl] .drawer
@@ -2501,8 +2492,13 @@ await test('miniapp sidebar: hamburger with every bot section; loading never stu
   assert.ok(html.includes('adminOrders.slice(0,window._adminOrdersShown||5)'), 'admin orders capped at 5');
   assert.ok(html.includes('_adminOrdersShown=(window._adminOrdersShown||5)+5'), 'admin show more +5');
   assert.ok(html.includes('id="drawer"') && html.includes('renderSidebar'), 'sidebar drawer');
-  for (const label of ['خانه','فروشگاه / کاتالوگ','سبد خرید','سرویس من','پروفایل','محبوب‌ها','علاقه‌مندی‌ها','تلگرام','به‌زودی','خریدهای من','پیگیری سفارش','یادآوری تمدید','افزایش اعتبار','کیف پول و گردش حساب','کدهای تخفیف','کارت هدیه','گردونه روزانه','VIP','معرفی دوستان','نرخ‌ها','پیگیری قیمت','کلید API','پشتیبانی','تیکت‌های من','راهنما','پرسش‌های متداول','کانال‌های ما','قوانین','درباره پروبات','وضعیت سیستم','تنظیمات و زبان'])
-    assert.ok(html.includes(label), 'sidebar item: ' + label);
+  const side = html.slice(html.indexOf('const SIDE_SECTIONS='), html.indexOf('];', html.indexOf('const SIDE_SECTIONS=')));
+  for (const label of ['خانه','فروشگاه','سبد خرید','سرویس من','پروفایل','خریدهای من','پیگیری سفارش','افزایش اعتبار','پشتیبانی','تنظیمات و زبان'])
+    assert.ok(side.includes(label), 'sidebar item: ' + label);
+  for (const junk of ['نرخ‌ها','گردونه روزانه','VIP','کارت هدیه','کدهای تخفیف','معرفی دوستان','پیگیری قیمت','کلید API','راهنما','پرسش‌های متداول','کانال‌های ما','قوانین','درباره پروبات','وضعیت سیستم','یادآوری تمدید','به‌زودی','علاقه‌مندی‌ها','محبوب‌ها','تیکت‌های من','کیف پول و گردش حساب'])
+    assert.ok(!side.includes(junk), 'sidebar junk removed: ' + junk);
+  assert.ok(!html.includes('نرخ‌ها') && !html.includes('viewRates') && !html.includes("call('rates'"), 'no rates section in miniapp');
+  assert.ok(html.includes('justify-content:flex-end') && html.includes('.logo{position:relative;width:36px;height:36px'), 'logo small at physical left in RTL header');
   for (const view of ['viewSupport','viewTickets','viewTrack','viewRenewals','viewPromo','viewGift','viewSpin','viewVip','viewInvite','viewApi','viewWatch','viewInfo','viewHelp','viewFaq','viewChannels','viewTerms','viewAbout','viewStatus','viewSettings'])
     assert.ok(html.includes('function ' + view), 'view exists: ' + view);
   // Blank-skeleton fix: nav+sidebar render before bootstrap returns, call
@@ -2565,6 +2561,32 @@ await test('bootstrap stays light with many legacy orders (Server error regressi
   } finally { kv.get = origGet; kv.set = origSet; }
 });
 
+
+
+
+await test('inline mode: product search/share, empty=popular, deep link button', async () => {
+  for (const k of ['tgju','wallex']) __test.store.set(`rates:v3:${k}`, { at: Date.now(), data: { toman: { USD: 289500 }, changes: {} } });
+  __test.store.set('rates:v3:crypto', { at: Date.now(), data: { 'the-open-network': { usd: 0.73 } } });
+  await inlineHandler({ id: 'iq1', query: 'chatgpt', offset: '' });
+  let call = __test.apiCalls.find((c) => c.name === 'answerInlineQuery');
+  assert.ok(call, 'answerInlineQuery called');
+  assert.equal(call.payload.inline_query_id, 'iq1');
+  assert.ok(call.payload.results.length >= 1);
+  const r0 = call.payload.results[0];
+  assert.equal(r0.type, 'article');
+  assert.match(r0.title, /ChatGPT|چت/);
+  assert.match(r0.description, /تومان/);
+  assert.match(r0.input_message_content.message_text, /قیمت نهایی/);
+  assert.match(r0.reply_markup.inline_keyboard[0][0].url, /t\.me\/ProBotTest\?start=prod_/);
+  assert.equal(r0.reply_markup.inline_keyboard[0][1].switch_inline_query, '');
+  __test.apiCalls.length = 0;
+  await inlineHandler({ id: 'iq2', query: '', offset: '' });
+  call = __test.apiCalls.find((c) => c.name === 'answerInlineQuery');
+  assert.equal(call.payload.results.length, 10, 'empty query = 10 popular');
+  __test.apiCalls.length = 0;
+  await inlineHandler({ id: 'iq3', query: 'zzzznope', offset: '' });
+  call = __test.apiCalls.find((c) => c.name === 'answerInlineQuery');
+  assert.equal(call.payload.results.length, 0);
+  assert.ok(call.payload.button?.start_parameter, 'no-result button into bot');
+});
 console.log(`TESTS PASS (${passed})`);
-
-

@@ -6,7 +6,6 @@ import {
   apiKeyView, infoView, topupInvoiceView, starsForUsd,
   shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, shopAiHubView, shopProductListView, shopCategoryView, searchPromptView, searchResultsView, popularView, trackOrderView, trackPromptView, faqView, cartView, watchlistView, ledgerView, maintenanceView, onboardingView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, shopProductView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, paymentSuccessView, paymentInstructionsView, starsInvoiceView, cardGozarOrderView, tonOrderView, usdtOrderView,
 } from '../lib/menu.js';
-import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
 import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, getOrderByRef, findOrderSummaryByRef } from '../lib/orders.js';
@@ -186,7 +185,6 @@ export default async function (payload) {
   };
 
   const views = {
-    rates: () => ratesView(lang),
     shop: async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
     purchases: async () => { await ensureOrderDisplayNumbers().catch(() => 0); const r = await listOrdersResult(user.id); return purchasesView(r.error ? r.orders : await expirePendingOrders(user.id, r.orders), lang, r.error); },
@@ -228,7 +226,7 @@ export default async function (payload) {
   if (action && views[action]) return send(await views[action]());
 
   const commands = {
-    '/rates': 'rates', '/shop': 'shop', '/catalog': 'shop', '/credit': 'addfunds', '/addfunds': 'addfunds',
+'/shop': 'shop', '/catalog': 'shop', '/credit': 'addfunds', '/addfunds': 'addfunds',
     '/purchases': 'purchases', '/topups': 'topups', '/promo': 'promo',
 '/apikey': 'apikey', '/info': 'info',
     '/profile': 'profile', '/invite': 'invite', '/channels': 'channels',

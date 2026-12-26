@@ -1,7 +1,7 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME, CHANNELS } from '../lib/config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
-import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES, currentPrices } from '../lib/rates.js';
+import { getUsdToman, getPricingRates, currentPrices } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
@@ -149,14 +149,14 @@ async function handleApp(input, ctx) {
   registerKnownUser(user).catch(() => {});
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','ton:check','usdt:check','promo:apply','rates','favorite:toggle','order:cancel','cart:add','cart:remove','cart:clear'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','ton:check','usdt:check','promo:apply','favorite:toggle','order:cancel','cart:add','cart:remove','cart:clear'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
 
   if (action.startsWith('admin:') && !isAdmin)
     throw new EndpointError('این بخش فقط برای ادمینه.', { code: 'FORBIDDEN' });
-  if (!isAdmin && await maintenanceOn() && !['bootstrap', 'rates', 'status'].includes(action))
+  if (!isAdmin && await maintenanceOn() && !['bootstrap', 'status'].includes(action))
     throw new EndpointError('پروبات موقتاً در حال تعمیر و به‌روزرسانیه. کمی بعد برگرد.', { code: 'MAINTENANCE' });
 
   if (!isAdmin && ['promo:apply','order:create'].includes(action) && !await featureOn('shop'))
@@ -216,11 +216,6 @@ async function handleApp(input, ctx) {
       const pg = paginate(list, Number(input.page) || 0, Math.min(60, Math.max(1, Number(input.pageSize) || 60)));
       const withRatings = await Promise.all(pg.items.map(async (p) => ({ ...p, _rating: await productReviews(p.id).catch(() => null) })));
       return { ok: true, usdToman: rate, tonUsd: rates.tonUsd, tonToman: rates.tonToman, products: withRatings.map((p) => pub(p, rates, sold, favorites)), page: pg.page, totalPages: pg.totalPages, total: pg.total };
-    }
-    case 'rates': {
-      const cat = RATE_CATEGORIES.includes(input.category) ? input.category : 'currency';
-      const view = await rateCategoryView(cat, 'fa', !!input.force);
-      return { ok: true, category: cat, text: view.text };
     }
     case 'favorite:toggle': {
       const pid = String(input.productId ?? '');

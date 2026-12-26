@@ -529,7 +529,6 @@ export async function vipDiscountPercent(uid, spentToman = 0) {
 export function systemStatus({ maintenance = false, usdToman = null, flags = {}, now = Date.now() } = {}) {
   const services = [
     { id: 'shop', fa: 'فروشگاه و سفارش', en: 'Shop & orders', ok: !maintenance && flags.shop !== false },
-    { id: 'rates', fa: 'نرخ دلار', en: 'USD rate', ok: Number(usdToman) > 0 },
     { id: 'wallet', fa: 'کیف پول', en: 'Wallet', ok: !maintenance },
     { id: 'tickets', fa: 'پشتیبانی و تیکت', en: 'Support tickets', ok: flags.tickets !== false },
     { id: 'miniapp', fa: 'مینی‌اپ', en: 'Mini App', ok: true },

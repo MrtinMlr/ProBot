@@ -54,9 +54,9 @@ header{position:sticky;top:0;z-index:30;padding:calc(8px + env(safe-area-inset-t
   background:color-mix(in srgb,var(--bg) 78%,transparent);
   -webkit-backdrop-filter:blur(20px) saturate(1.5);backdrop-filter:blur(20px) saturate(1.5);
   border-bottom:1px solid var(--line)}
-.brand{position:relative;display:flex;align-items:center;justify-content:center;max-width:680px;margin:auto;min-height:52px}
+.brand{position:relative;display:flex;align-items:center;justify-content:flex-end;max-width:680px;margin:auto;min-height:40px}
 .brand .burger{position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);z-index:2;pointer-events:auto}
-.logo{position:relative;width:52px;height:52px;flex:none;display:grid;place-items:center}
+.logo{position:relative;width:36px;height:36px;flex:none;display:grid;place-items:center}
 .logo img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 6px 14px rgba(147,51,234,.45))}
 
 main{padding:18px 16px 6px;max-width:680px;margin:auto}
@@ -313,7 +313,7 @@ nav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-wi
 html[dir="rtl"] .drawer.show,.drawer.show{transform:translateX(0);visibility:visible;pointer-events:auto;
   transition:transform .32s var(--ease)}
 .drawer-head{display:flex;align-items:center;gap:11px;padding:2px 4px 14px;border-bottom:1px solid var(--line);margin-bottom:10px}
-.drawer-head img{width:42px;height:42px;object-fit:contain}
+.drawer-head img{width:32px;height:32px;object-fit:contain}
 .drawer-head b{font-size:16px;font-weight:900;display:block;line-height:1.5}
 .drawer-head small{color:var(--hint);font-size:11.5px}
 .drawer-close{margin-inline-start:auto;width:38px;height:38px;border:1px solid var(--line);border-radius:12px;
@@ -406,7 +406,7 @@ function initialsOf(name){
 }
 const plogo=(p,cls='')=>`<span class="plogo ${cls}" style="--g:${paletteFor(p?.id||p?.nameEn||p?.nameFa)}" aria-hidden="true">${esc(initialsOf(p?.nameEn||p?.nameFa))}</span>`;
 const initialTile=(name)=>`<span class="chip-ic" style="--g:${paletteFor(name)}" aria-hidden="true">${esc(initialsOf(name)[0])}</span>`;
-let S = null, tab = 'home', cat = 'popular', group = null, products = [], rateCat = 'currency', adminData = null;
+let S = null, tab = 'home', cat = 'popular', group = null, products = [], adminData = null;
 let busy = false, filter = { duration:'', sort:'', maxUsd:'' };
 
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),3200); }
@@ -448,11 +448,10 @@ function toggleDrawer(open){
   $('#burgerBtn')?.setAttribute('aria-expanded',open?'true':'false');
 }
 const SIDE_SECTIONS=[
-  ['اصلی',[['home','home','خانه'],['shop','bag','فروشگاه / کاتالوگ'],['cart','cart','سبد خرید'],['services','spark','سرویس من'],['profile','user','پروفایل']]],
-  ['خرید',[['shopcat:popular','flame','محبوب‌ها'],['shopcat:favorites','heart','علاقه‌مندی‌ها'],['shopcat:telegram','send','تلگرام'],['shopcat:coming','clock','به‌زودی'],['orders','receipt','خریدهای من'],['track','search','پیگیری سفارش'],['renewals','repeat','یادآوری تمدید']]],
-  ['کیف پول و جوایز',[['topup','plus','افزایش اعتبار'],['wallet','wallet','کیف پول و گردش حساب'],['promo','tag','کدهای تخفیف'],['gift','gift','کارت هدیه'],['spin','refresh','گردونه روزانه'],['vip','gem','VIP'],['invite','users','معرفی دوستان']]],
-  ['ابزارها',[['rates','chart','نرخ‌ها'],['watch','eye','پیگیری قیمت'],['api','key','کلید API']]],
-  ['پشتیبانی و اطلاعات',[['support','help','پشتیبانی'],['tickets','ticket','تیکت‌های من'],['help','info','راهنما'],['faq','help','پرسش‌های متداول'],['channels','mega','کانال‌های ما'],['terms','receipt','قوانین'],['about','info','درباره پروبات'],['status','check','وضعیت سیستم'],['settings','gear','تنظیمات و زبان']]],
+  ['اصلی',[['home','home','خانه'],['shop','bag','فروشگاه'],['cart','cart','سبد خرید'],['services','spark','سرویس من'],['profile','user','پروفایل']]],
+  ['سفارش‌ها',[['orders','receipt','خریدهای من'],['track','search','پیگیری سفارش']]],
+  ['کیف پول',[['topup','plus','افزایش اعتبار']]],
+  ['پشتیبانی',[['support','help','پشتیبانی'],['settings','gear','تنظیمات و زبان']]],
 ];
 function renderSidebar(){
   const el=$('#drawer'); if(!el) return;
@@ -656,7 +655,6 @@ function viewHome(){
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس من</button>
 </div></div>
   ${topupSection()}
-  <h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
   <h3 class="sec"><span class="sec-ic">${icon('flame')}</span>محبوب‌ها</h3>
   <div class="grid">${S.popular.slice(0,6).map(productCard).join('')}</div>
   <div class="row"><button class="ghost" onclick="go('shop')">مشاهده همه محصولات</button></div>
@@ -853,24 +851,6 @@ function viewOrders(){
   return o.length?`<div class="list">${shown.map(x=>orderCard(x)).join('')}</div>${o.length>shown.length?`<div class="row"><button class="ghost" onclick="window._ordersShown=(window._ordersShown||5)+5;render()">نمایش بیشتر (${fmt(o.length-shown.length)} سفارش دیگر)</button></div>`:''}`
     :'<div class="empty"><span class="big">'+icon('receipt')+'</span>هنوز سفارشی ثبت نشده.</div>';
 }
-function viewRates(){
-  const cats=[['currency','coins','ارز'],['gold','medal','طلا'],['crypto','gem','کریپتو'],['forex','refresh','فارکس']];
-  return `<div class="chips">${cats.map(([id,ic,l])=>`<button class="chip ${rateCat===id?'on':''}" onclick="loadRates('${id}')">${icon(ic,'chip-svg')} ${l}</button>`).join('')}</div>
-  <div class="card"><pre id="ratesText"><span class="spin"></span> در حال گرفتن نرخ…</pre></div>
-  <div class="row"><button class="ghost" onclick="loadRates(rateCat,true)">${icon('refresh')} به‌روزرسانی نرخ</button></div>`;
-}
-let ratesRendering=false, ratesFetching='', ratesSeq=0;
-async function loadRates(c,force=false){ rateCat=c;
-  // render() on home calls loadRates again: guard against infinite recursion
-  // and duplicate fetches, keep only the newest response.
-  if(!ratesRendering){ ratesRendering=true; try{ render(); }finally{ ratesRendering=false; } }
-  const key=c+(force?':f':'');
-  if(ratesFetching===key) return;
-  ratesFetching=key; const seq=++ratesSeq;
-  try{ const r=await call('rates',{category:c,force}); if(seq!==ratesSeq) return;
-    const el=$('#ratesText'); if(el) el.textContent=r.text; }
-  catch(e){ if(seq!==ratesSeq) return; const el=$('#ratesText'); if(el) el.textContent=e.message; }
-  finally{ if(ratesFetching===key) ratesFetching=''; } }
 function viewProfile(){
   const p=S.profile, l=p.loyalty;
   const pct=l.next?Math.min(100,Math.round((p.spentToman/(l.minSpent+l.toNext||1))*100)):100;
@@ -1026,8 +1006,6 @@ async function watchAdd(){ await guard(async()=>{
   const r=await call('watch:add',{asset,target}); S.watchlist=r.watchlist; toast('پیگیری ثبت شد 👀'); render(); }); }
 async function watchRemove(asset){ await guard(async()=>{
   const r=await call('watch:remove',{asset}); S.watchlist=r.watchlist; toast('حذف شد'); render(); }); }
-function viewRatesPage(){ return `<h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
-  <div class="row"><button class="ghost" onclick="go('watch')">${icon('eye')} پیگیری قیمت</button></div>`; }
 function viewInfo(){
   return `<div class="card"><h3 style="margin-top:0">ℹ️ اطلاعات</h3>
   <p class="muted">پروبات؛ فروشگاه محصولات و اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی. از کاتالوگ دسته‌ها رو ببین و از پروفایل خریدها و اعتبارت رو مدیریت کن.</p>
@@ -1041,7 +1019,7 @@ function viewInfo(){
   <button class="ghost" onclick="go('settings')">${icon('gear')} تنظیمات</button></div></div>`;
 }
 function viewHelp(){
-  const rows=[['خانه','موجودی، افزایش اعتبار، نرخ‌ها و محبوب‌ها'],['فروشگاه','کاتالوگ، دسته‌ها، جستجو و فیلتر'],['سبد خرید','خرید چند محصول با کیف پول'],['سرویس من','اشتراک‌های فعال و همه سفارش‌ها'],['پروفایل','کیف پول، وفاداری، رفرال، کارت هدیه و تیکت'],['پشتیبانی','اکانت پشتیبانی، گروه و تیکت'],['نرخ‌ها','ارز، طلا، کریپتو و فارکس'],['پیگیری سفارش','با شماره سفارش مثل #1']];
+  const rows=[['خانه','موجودی، افزایش اعتبار و محبوب‌ها'],['فروشگاه','کاتالوگ، دسته‌ها، جستجو و فیلتر'],['سبد خرید','خرید چند محصول با کیف پول'],['سرویس من','اشتراک‌های فعال و همه سفارش‌ها'],['پروفایل','کیف پول، وفاداری، رفرال، کارت هدیه و تیکت'],['پشتیبانی','اکانت پشتیبانی، گروه و تیکت'],['پیگیری سفارش','با شماره سفارش مثل #1']];
   return `<div class="card"><h3 style="margin-top:0">ℹ️ راهنمای پروبات</h3>
   ${rows.map(([a,b])=>`<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
   <p class="muted">از منوی همبرگری بالای صفحه به همه بخش‌ها دسترسی داری.</p></div>`;
@@ -1084,7 +1062,6 @@ function viewStatus(){
   const st=S.systemStatus||{};
   return `<div class="card"><h3 style="margin-top:0">🟢 وضعیت سیستم پروبات</h3>
   ${(st.services||[]).map(sv=>`<div class="kv"><span>${sv.ok?'🟢':'🔴'} ${esc(sv.fa)}</span><b>${sv.ok?'فعال':'مختل / غیرفعال'}</b></div>`).join('')}
-  ${S.usdToman?`<div class="kv"><span>نرخ دلار آزاد</span><b>${fmt(S.usdToman)} تومان</b></div>`:''}
   <div class="row"><button class="ghost" onclick="refresh()">${icon('refresh')} بررسی دوباره</button></div></div>`;
 }
 function viewSettings(){
@@ -1248,10 +1225,9 @@ function render(){
   const views={home:viewHome,shop:viewShop,cart:viewCart,services:viewServices,profile:viewProfile,admin:viewAdmin,
     support:viewSupport,tickets:viewTickets,track:viewTrack,orders:viewOrdersPage,renewals:viewRenewals,
     topup:viewTopup,wallet:viewWallet,promo:viewPromo,gift:viewGift,spin:viewSpin,vip:viewVip,invite:viewInvite,
-    api:viewApi,watch:viewWatch,rates:viewRatesPage,info:viewInfo,help:viewHelp,faq:viewFaq,channels:viewChannels,
+    api:viewApi,watch:viewWatch,info:viewInfo,help:viewHelp,faq:viewFaq,channels:viewChannels,
     terms:viewTerms,about:viewAbout,status:viewStatus,settings:viewSettings};
   $('#app').innerHTML=(views[tab]||viewHome)();
-  if(tab==='home'||tab==='rates') loadRates(rateCat);
   if(tab==='admin'&&!adminData) loadAdmin();
 }
 // Live USD: poll the free-market rate every 90 seconds; when it moves,

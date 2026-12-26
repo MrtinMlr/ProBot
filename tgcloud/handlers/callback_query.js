@@ -8,7 +8,6 @@ import {
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { ratesView, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
 import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, setGramWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
@@ -272,7 +271,6 @@ export default async function (payload) {
   if (data === 'lang:toggle') lang = await setLang(user.id, lang === 'fa' ? 'en' : 'fa');
 
   const views = {
-    rates: () => ratesView(lang),
     menu: () => homeView(lang, user.first_name ?? ''),
     shop: async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     'shop:refresh': async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
@@ -447,11 +445,6 @@ export default async function (payload) {
   else if (watchRemove) { await removeWatch(user.id,watchRemove[1]); view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang); }
   else if (data==='watch:check') view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang);
   if (view) { try{await editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{} return; }
-  const rm = /^rates:(refresh:)?([a-z]+)$/.exec(data ?? '');
-  if (rm && RATE_CATEGORIES.includes(rm[2])) {
-    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...(await rateCategoryView(rm[2], lang, !!rm[1])) }); } catch { /* unchanged */ }
-    return;
-  }
   const cardCreate=/^card:create:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
   if(cardCreate){
     if(cardCreate[1]==='order'){

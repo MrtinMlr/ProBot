@@ -2,7 +2,7 @@
 
 A Telegram shop bot built on Telegram Serverless (`tgcloud`): subscription
 activation plans sold with a transparent service fee, a wallet, Telegram
-Stars payments, live rates, and a Mini App with an admin panel.
+Stars payments, inline-mode product search, and a Mini App with an admin panel.
 
 ## Features
 
@@ -17,9 +17,9 @@ Stars payments, live rates, and a Mini App with an admin panel.
   (quota consumed only when an order is actually paid)
 - Cart, favorites, search, popular products, order tracking
   (send the `PB-...` order ID anytime), support tickets, reviews
-- Live currency (free-market), gold, crypto and forex rates with fallbacks
+- Inline mode: `@PromplyBot <query>` in any chat searches products and shares a card deep-linking into the bot
 - Mini App (`dist/index.html` + `tgcloud/endpoints/app.js`): shop, cart,
-  wallet, orders, My Services, rates, profile, and an admin panel visible
+  wallet, orders, My Services, profile, and an admin panel visible
   only to the admin chat
 - Admin commands: `/admin`, `/orders`, `/paid ORDER_ID`, `/activate`,
   `/refund`, `/broadcast`, `/maintenance on|off`, `/walletlock`,
@@ -29,7 +29,7 @@ Stars payments, live rates, and a Mini App with an admin panel.
 ## Layout
 
 - `tgcloud/handlers/` — one file per Telegram update type
-  (`message`, `callback_query`, `pre_checkout_query`)
+  (`message`, `callback_query`, `pre_checkout_query`, `inline_query`)
 - `tgcloud/lib/` — shared logic used by both the bot and the Mini App
   (menu, shop, orders, wallet, checkout, rates, features, extras)
 - `tgcloud/endpoints/app.js` — Mini App RPC endpoint (identity only from
