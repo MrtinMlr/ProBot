@@ -2514,6 +2514,43 @@ await test('miniapp sidebar: hamburger with every bot section; loading never stu
 });
 
 
+await test('bootstrap stays light with many legacy orders (Server error regression)', async () => {
+  // 2026-12-26: Mini App showed bare "Server error". Simulation with
+  // 30 legacy orders (15 pending card, expired) measured 961 KV ops in
+  // one bootstrap: display-number backfill + auto-expire each ran
+  // per-order updateOrder (2 locks each), diagnostics spun on the
+  // per-user lock, watchlist re-fetched all rates. Batched now.
+  const uid = ADMIN_CHAT_ID, now = Date.now();
+  const orders = [], index = [];
+  for (let i = 0; i < 30; i++) {
+    const o = { id: `PB-LEGACY${i}`, userId: uid, username: 'admin', productId: 'chatgpt-plus',
+      nameFa: 'x', nameEn: 'x', priceUsd: 22, priceToman: 6000000,
+      status: i < 15 ? 'pending_payment' : 'paid', activationStatus: i < 15 ? 'not_started' : 'activated',
+      paymentMethod: 'card', cardgozarInvoiceId: i < 15 ? `inv${i}` : null,
+      createdAt: now - (40 - i) * 3600000, expiresAt: now - (16 - i) * 3600000, timeline: [] };
+    orders.unshift(o); index.unshift({ ...o });
+  }
+  __test.store.set(`orders:${uid}`, orders);
+  __test.store.set('admin:orders', index);
+  __test.store.set(`cart:${uid}`, ['chatgpt-plus', 'claude-pro']);
+  let kvOps = 0;
+  const origGet = kv.get, origSet = kv.set;
+  kv.get = async (k) => { kvOps++; return origGet(k); };
+  kv.set = async (k, v, o) => { kvOps++; return origSet(k, v, o); };
+  try {
+    const ctx = { initData: { user: { id: uid, username: 'admin' } } };
+    const boot = await appEndpoint({ action: 'bootstrap' }, ctx);
+    assert.equal(boot.profile.orders.length, 30);
+    assert.deepEqual(boot.profile.orders.map((o) => o.displayNo).sort((a, b) => a - b),
+      Array.from({ length: 30 }, (_, i) => i + 1), 'all legacy orders numbered');
+    assert.ok(boot.profile.orders.every((o) => o.status !== 'pending_payment'), 'stale pending expired');
+    assert.ok(kvOps < 200, `bootstrap KV ops must stay batched, got ${kvOps}`);
+    kvOps = 0;
+    await appEndpoint({ action: 'bootstrap' }, ctx);
+    assert.ok(kvOps < 100, `steady-state bootstrap KV ops, got ${kvOps}`);
+  } finally { kv.get = origGet; kv.set = origSet; }
+});
+
 console.log(`TESTS PASS (${passed})`);
 
 

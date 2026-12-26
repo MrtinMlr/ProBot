@@ -120,6 +120,16 @@ async function allocateDisplayNo() {
 // later number. Per-user records are updated after releasing the seq
 // lock (updateOrder takes the per-user + index locks itself).
 export async function ensureOrderDisplayNumbers() {
+  // Fast path (every profile/bootstrap load): one index read, no lock,
+  // when everything is already numbered. The locked backfill below
+  // used to run on every load and then updateOrder() per legacy order
+  // (per-user lock + index lock each): ~960 KV ops for 30 orders,
+  // which timed the Mini App bootstrap out into "Server error"
+  // (2026-12-26). Backfill writes are batched per user now.
+  try {
+    const idx0 = await kv.get(ADMIN_ORDERS_KEY);
+    if (!Array.isArray(idx0) || !idx0.some((o) => !validDisplayNo(o.displayNo))) return 0;
+  } catch { return 0; }
   const l = await withLock('orders:seq', async () => {
     let idx;
     try { idx = await kv.get(ADMIN_ORDERS_KEY); } catch { return []; }
@@ -155,9 +165,14 @@ export async function ensureOrderDisplayNumbers() {
     return assigned;
   }, { retries: 25 });
   const assigned = l.ok ? l.value : [];
+  const byUser = new Map();
   for (const a of assigned) {
-    if (a.userId != null) await updateOrder(a.userId, a.id, { displayNo: a.displayNo }).catch(() => null);
+    if (a.userId == null) continue;
+    if (!byUser.has(a.userId)) byUser.set(a.userId, []);
+    byUser.get(a.userId).push({ id: a.id, patch: { displayNo: a.displayNo } });
   }
+  for (const [uid, patches] of byUser)
+    await updateOrdersBatch(uid, patches).catch(() => null);
   return assigned.length;
 }
 
@@ -270,11 +285,11 @@ export async function updateOrder(userId, orderId, patch) {
  const l=await withLock(`orders:${userId}`,()=>updateOrderInner(userId,orderId,patch),{retries:25});
  return l.ok?l.value:null;
 }
-async function updateOrderInner(userId, orderId, patch) {
-  let orders; try { orders = await loadOrdersStrict(userId); } catch { return null; }
-  const i = orders.findIndex((o) => o.id === orderId);
-  if (i < 0) return null;
-  if (patch.status && !(ORDER_TRANSITIONS[orders[i].status] ?? []).includes(patch.status)) return orders[i];
+// Apply one patch to one order record in place (shared by the single
+// and batch updaters so transition/immutability rules cannot drift).
+// Returns { order, wasPending } or null when the transition is illegal.
+function applyOrderPatch(orders, i, patch) {
+  if (patch.status && !(ORDER_TRANSITIONS[orders[i].status] ?? []).includes(patch.status)) return null;
   const wasPending = orders[i].status === 'pending_payment';
   const { priceUsd, priceToman, priceTon, productId, userId: _u, usdTomanRate, tonUsdRate, tonTomanRate, productSnapshot, serviceMargin, discount, discountCode, priceLockedAt, rateLocked, displayNo: patchDisplayNo, ...safe } = patch; // price-lock snapshot is immutable
   // Display number is immutable once assigned; backfill may set it once.
@@ -286,6 +301,15 @@ async function updateOrderInner(userId, orderId, patch) {
   if ((safe.status && safe.status !== prev.status) || (safe.activationStatus && safe.activationStatus !== prev.activationStatus) || safe.refundStatus)
     orders[i].timeline = [...(prev.timeline ?? []), { at: Date.now(), event: safe.activationStatus && safe.activationStatus !== prev.activationStatus ? `activation:${safe.activationStatus}` : safe.status ? `status:${safe.status}` : `refund:${safe.refundStatus}`, status: orders[i].status, activationStatus: orders[i].activationStatus ?? null }].slice(-50);
   orders[i].updatedAt = Date.now();
+  return { order: orders[i], wasPending };
+}
+async function updateOrderInner(userId, orderId, patch) {
+  let orders; try { orders = await loadOrdersStrict(userId); } catch { return null; }
+  const i = orders.findIndex((o) => o.id === orderId);
+  if (i < 0) return null;
+  const applied = applyOrderPatch(orders, i, patch);
+  if (!applied) return orders[i];
+  const wasPending = applied.wasPending;
   // Never throw here: a failed write while attaching a payment link
   // used to kill the handler after the invoice was already created.
   if (!await saveOrders(userId, orders, orders[i].id)) return null;
@@ -319,6 +343,48 @@ async function indexOrderInner(order) {
     await kv.set(ADMIN_ORDERS_KEY, pruneByBytes(list, order.id));
     return true;
   } catch { return false; /* index is best-effort; per-user record stays source of truth, rebuildOrderIndex repairs it */ }
+}
+// Batch update: many patches for one user under ONE per-user lock, one
+// save, one index merge. Sweeps (display-number backfill, auto-expire,
+// CardGozar diagnostics) must use this: per-order updateOrder() meant
+// two locks + ~30 KV ops per order and timed bootstrap out.
+export async function updateOrdersBatch(userId, patches) {
+  if (!patches?.length) return [];
+  const l = await withLock(`orders:${userId}`, async () => {
+    let orders; try { orders = await loadOrdersStrict(userId); } catch { return []; }
+    const changed = [];
+    for (const { id, patch } of patches) {
+      const i = orders.findIndex((o) => o.id === id);
+      if (i < 0) continue;
+      const applied = applyOrderPatch(orders, i, patch);
+      if (applied) changed.push(applied);
+    }
+    if (!changed.length) return [];
+    if (!await saveOrders(userId, orders, changed[0].order.id)) return [];
+    const il = await withLock('admin:orders-index', async () => {
+      try {
+        const v = await kv.get(ADMIN_ORDERS_KEY);
+        if (v != null && !Array.isArray(v)) return false;
+        const list = Array.isArray(v) ? v : [];
+        for (const { order } of changed) {
+          const summary = orderSummary(order);
+          const i = list.findIndex((o) => o.id === order.id);
+          if (i >= 0) list[i] = summary; else list.unshift(summary);
+        }
+        await kv.set(ADMIN_ORDERS_KEY, pruneByBytes(list, changed[0].order.id));
+        return true;
+      } catch { return false; }
+    }, { retries: 25 });
+    void il;
+    for (const { order, wasPending } of changed) {
+      if (wasPending && order.status === 'paid' && order.discountCode)
+        await redeemDiscount(order.discountCode, userId, order.id).catch(() => null);
+      if (wasPending && ['cancelled', 'expired'].includes(order.status) && order.discountCode)
+        await releaseDiscount(order.discountCode, order.id).catch(() => null);
+    }
+    return changed.map((c) => c.order);
+  }, { retries: 25 });
+  return l.ok ? l.value : [];
 }
 // Rebuild the admin index from per-user order records (source of truth).
 // Entries for scanned users are replaced wholesale (stale/deleted orders
@@ -394,25 +460,35 @@ export async function deactivateOrder(userId, orderId, { by = 'admin' } = {}) {
 // CardGozar first so a gateway-paid order is not expired unseen.
 export async function expirePendingOrders(userId, orders = null) {
   const list = orders ?? await listOrders(userId);
-  const out = [];
-  for (const o of list) {
-    if (o.status === 'pending_payment' && isExpired(o)) {
-      const updated = await updateOrder(userId, o.id, { status: 'expired', expiredAt: Date.now() }).catch(() => null);
-      out.push(updated ?? { ...o, status: 'expired', expiredAt: Date.now() });
-    } else out.push(o);
-  }
-  return out;
+  const stale = list.filter((o) => o.status === 'pending_payment' && isExpired(o));
+  if (!stale.length) return list;
+  const now = Date.now();
+  const updated = await updateOrdersBatch(userId,
+    stale.map((o) => ({ id: o.id, patch: { status: 'expired', expiredAt: now } }))).catch(() => []);
+  const byId = new Map(updated.map((o) => [o.id, o]));
+  return list.map((o) => byId.get(o.id)
+    ?? (o.status === 'pending_payment' && isExpired(o) ? { ...o, status: 'expired', expiredAt: now } : o));
 }
 export async function expireAllPendingOrders(summaries = []) {
-  let changed = false;
-  const out = [];
-  for (const o of summaries) {
-    if (o.status === 'pending_payment' && isExpired(o)) {
-      const updated = await updateOrder(o.userId, o.id, { status: 'expired', expiredAt: Date.now() }).catch(() => null);
-      out.push(updated ? { ...o, status: 'expired', expiredAt: updated.expiredAt ?? Date.now(), fulfillmentStatus: 'expired' } : o);
-      if (updated) changed = true;
-    } else out.push(o);
+  const stale = summaries.filter((o) => o.status === 'pending_payment' && isExpired(o));
+  if (!stale.length) return { orders: summaries, changed: false };
+  const byUser = new Map();
+  for (const o of stale) {
+    if (!byUser.has(o.userId)) byUser.set(o.userId, []);
+    byUser.get(o.userId).push(o);
   }
+  const done = new Map();
+  for (const [uid, list] of byUser) {
+    const updated = await expirePendingOrders(uid, list).catch(() => list);
+    for (const o of updated) if (o.status === 'expired') done.set(o.id, o);
+  }
+  let changed = false;
+  const out = summaries.map((o) => {
+    const u = done.get(o.id);
+    if (!u) return o;
+    changed = true;
+    return { ...o, status: 'expired', expiredAt: u.expiredAt ?? Date.now(), fulfillmentStatus: 'expired' };
+  });
   return { orders: out, changed };
 }
 export async function getOrderByRef(userId, ref) {

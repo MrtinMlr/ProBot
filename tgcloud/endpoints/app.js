@@ -2,7 +2,7 @@ import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME, CHANNELS } from '../lib/config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES, currentPrices } from '../lib/rates.js';
-import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
@@ -41,7 +41,7 @@ const orderPub = (o) => o && ({
 // buyer may pay then never tap "check" (first real sale 2026-12-25 sat
 // pending while gateway said paid). Sweep pending card orders whenever
 // profile/admin data is loaded; confirm is idempotent.
-async function reconcileCardOrder(order, notifyUser) {
+async function reconcileCardOrder(order, notifyUser, { deferDiag = false } = {}) {
   if (!order || order.status !== 'pending_payment' || !order.cardgozarInvoiceId || !order.priceToman) return order;
   try {
     const verification = await verifyCardGozarInvoice({ invoiceId: order.cardgozarInvoiceId, reference: order.id, amountToman: order.priceToman });
@@ -54,6 +54,9 @@ async function reconcileCardOrder(order, notifyUser) {
     const diag = { at: Date.now(), code: verification?.code ?? confirmed.code ?? 'NOT_PAID', httpStatus: verification?.status ?? null, paid: verification?.paid === true };
     const prev = order.cardgozarVerify;
     if (!prev || prev.code !== diag.code || diag.at - (prev.at ?? 0) > 60000) {
+      // Batch sweep defers the diagnostic write: parallel updateOrder
+      // calls for one user just spin on the same per-user lock.
+      if (deferDiag) return { ...order, cardgozarVerify: diag, _diagDirty: true };
       const saved = await updateOrder(order.userId, order.id, { cardgozarVerify: diag }).catch(() => null);
       if (saved) return saved;
     }
@@ -67,19 +70,34 @@ async function reconcileCardOrders(orders, notifyUser) {
   const pending = [...pendingAll.filter((o) => isExpired(o)), ...pendingAll.filter((o) => !isExpired(o))].slice(0, 10);
   if (!pending.length) return orders;
   const done = new Map();
-  await Promise.all(pending.map(async (o) => { done.set(o.id, await reconcileCardOrder(o, notifyUser)); }));
+  await Promise.all(pending.map(async (o) => { done.set(o.id, await reconcileCardOrder(o, notifyUser, { deferDiag: true })); }));
+  const dirty = [...done.values()].filter((o) => o._diagDirty);
+  if (dirty.length) {
+    const byUser = new Map();
+    for (const o of dirty) {
+      if (!byUser.has(o.userId)) byUser.set(o.userId, []);
+      byUser.get(o.userId).push({ id: o.id, patch: { cardgozarVerify: o.cardgozarVerify } });
+    }
+    for (const [uid, patches] of byUser)
+      await updateOrdersBatch(uid, patches).catch(() => []);
+    for (const o of dirty) delete o._diagDirty;
+  }
   return orders.map((o) => done.get(o.id) ?? o);
 }
 
 async function profile(user) {
   await ensureOrderDisplayNumbers().catch(() => 0);
-  const [wallet, ordersResult, joined, refs, refStats, favorites] = await Promise.all([
+  const [wallet, ordersResult, joined, refs, refStats, favorites, tickets, referralList, referralEvents, referralCodes, spin, myGiftCards] = await Promise.all([
     getWallet(user.id), listOrdersResult(user.id), firstSeen(user),
     referralCount(user.id).catch(() => 0), referralStats(user.id).catch(() => null), getFavoritesResult(user.id),
+    listUserTickets(user.id).catch(() => []), listReferrals(user.id).catch(() => []),
+    listReferralEvents(user.id).catch(() => []), listReferralCodes(user.id).catch(() => []),
+    spinStatus(user.id).catch(() => null), listUserGiftCards(user.id).catch(() => []),
   ]);
   const orders = await expirePendingOrders(user.id, await reconcileCardOrders(ordersResult.orders, user));
   const paid = orders.filter((o) => o.status === 'paid');
   const spent = paid.reduce((s, o) => s + (o.priceToman || 0), 0);
+  const vip = await vipStatus(user.id, spent).catch(() => null);
   return {
     user: { id: user.id, username: user.username ?? null, firstName: user.first_name ?? null },
     isAdmin: user.id === ADMIN_CHAT_ID,
@@ -90,30 +108,29 @@ async function profile(user) {
       serviceStatus: o.status === 'refunded' ? 'refunded' : o.activationStatus === 'activated' ? 'active' : o.activationStatus === 'deactivated' ? 'deactivated' : o.activationStatus === 'failed' ? 'failed' : 'pending_activation',
     })),
     topups: (wallet.topups ?? []).slice(0, 20).map((x) => ({ ...x, tonPaymentUrl: tonPaymentUrl(x), usdtPaymentUrl: usdtPaymentUrl(x) })),
-    orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets: await listUserTickets(user.id).catch(()=>[]),
-    joinedAt: joined, referrals: refs, referralStats: refStats, referralList: await listReferrals(user.id).catch(() => []), referralEvents: await listReferralEvents(user.id).catch(() => []), referralCodes: await listReferralCodes(user.id).catch(() => []),
+    orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets,
+    joinedAt: joined, referrals: refs, referralStats: refStats, referralList, referralEvents, referralCodes,
     loyalty: loyaltyFor(spent), support: SUPPORT_USERNAME,
-    vip: await vipStatus(user.id, spent).catch(() => null), spin: await spinStatus(user.id).catch(() => null), myGiftCards: await listUserGiftCards(user.id).catch(() => []),
+    vip, spin, myGiftCards,
   };
 }
 
 async function cartState(user, rates) {
   const { items: ids, error: cartError } = await getCartResult(user.id);
-  const items = [];
-  for (let index = 0; index < ids.length; index++) {
-    const p = shopProduct(ids[index]);
-    if (!p) continue;
+  const items = (await Promise.all(ids.map(async (id, index) => {
+    const p = shopProduct(id);
+    if (!p) return null;
     // Per-item effective discount + per-item rounding, matching checkout.
     const discount = await effectiveDiscount(user.id, p.id);
     const finalUsd = finalPriceUsd(p, rates?.tonUsd);
     const priceUsd = finalUsd == null
       ? (rates?.usdToman && priceTomanFor(p, rates, discount) ? Math.round(priceTomanFor(p, rates, discount) / rates.usdToman * 100) / 100 : null)
       : Math.round(finalUsd * (1 - discount / 100) * 100) / 100;
-    items.push({ index, ...pub(p, rates), discount, priceUsd,
+    return { index, ...pub(p, rates), discount, priceUsd,
       priceTon: finalPriceTon(p, rates?.tonUsd, discount),
       priceToman: priceTomanFor(p, rates, discount),
-      stars: priceUsd ? starsForUsd(priceUsd) : null });
-  }
+      stars: priceUsd ? starsForUsd(priceUsd) : null };
+  }))).filter(Boolean);
   return {
     error: cartError, items,
     totalUsd: Math.round(items.reduce((s, i) => s + (i.priceUsd || 0), 0) * 100) / 100, totalTon: Math.round(items.reduce((s,i)=>s+(i.priceTon||0),0)*10000)/10000,
@@ -122,12 +139,14 @@ async function cartState(user, rates) {
   };
 }
 
-export default async function (input, ctx) {
+async function handleApp(input, ctx) {
   const user = ctx?.initData?.user;
   if (!user?.id) throw new EndpointError('احراز هویت انجام نشد. مینی‌اپ رو از داخل بات باز کن.', { code: 'UNAUTHORIZED' });
   const action = String(input?.action ?? '');
   const isAdmin = user.id === ADMIN_CHAT_ID;
-  registerKnownUser(user);
+  // Fire-and-forget must never surface as an unhandled rejection that
+  // kills the whole endpoint invocation ("Server error").
+  registerKnownUser(user).catch(() => {});
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
   if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','ton:check','usdt:check','promo:apply','rates','favorite:toggle','order:cancel','cart:add','cart:remove','cart:clear'].includes(action)) {
@@ -154,16 +173,25 @@ export default async function (input, ctx) {
 
   switch (action) {
     case 'bootstrap': {
-      const [prof, cart, sold] = await Promise.all([profile(user), cartState(user, rates), soldCounts()]);
+      const [prof, cart, sold, maintenance, flags, botUsername, lang, watchRaw] = await Promise.all([
+        profile(user), cartState(user, rates), soldCounts(), maintenanceOn(), featureFlags(),
+        getBotUsername().catch(() => 'PromplyBot'), getLang(user).catch(() => 'fa'),
+        getWatchlist(user.id).catch(() => []),
+      ]);
+      // Watchlist prices only when the user actually watches something:
+      // currentPrices() re-fetches every rate source, and paying that
+      // on every bootstrap for an empty list helped time the endpoint
+      // out into "Server error" (2026-12-26).
+      const watchlist = watchRaw.length
+        ? evaluateWatchlist(watchRaw, await currentPrices().catch(() => ({})))
+        : [];
       return {
-        ok: true, maintenance: await maintenanceOn(), usdToman: rate, tonUsd: rates.tonUsd, tonToman: rates.tonToman, flags: await featureFlags(),
+        ok: true, maintenance, usdToman: rate, tonUsd: rates.tonUsd, tonToman: rates.tonToman, flags,
         categories: SHOP_CATEGORIES, groups: SHOP_GROUPS, subcategories: aiHubSubcategories(), telegramSubcategories: TELEGRAM_SUBCATEGORIES,
         popular: popularProducts().map((p) => pub(p, rates, sold, prof.favorites)),
         profile: prof, cart, topupPresets: TOPUP_PRESETS,
-        channels: CHANNELS, botUsername: await getBotUsername().catch(() => 'PromplyBot'),
-        lang: await getLang(user).catch(() => 'fa'),
-        watchlist: evaluateWatchlist(await getWatchlist(user.id).catch(() => []), await currentPrices().catch(() => ({}))),
-        systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }),
+        channels: CHANNELS, botUsername, lang, watchlist,
+        systemStatus: systemStatus({ maintenance, usdToman: rate, flags }),
       };
     }
     case 'catalog': {
@@ -757,5 +785,17 @@ export default async function (input, ctx) {
     }
     default:
       throw new EndpointError('درخواست نامعتبره.', { code: 'BAD_ACTION' });
+  }
+}
+
+// Any unexpected throw must reach the Mini App as a Persian message
+// with a code, not the platform's bare "Server error" (2026-12-26
+// screenshot) which gave Martin nothing to report and us no signal.
+export default async function (input, ctx) {
+  try {
+    return await handleApp(input, ctx);
+  } catch (e) {
+    if (e instanceof EndpointError) throw e;
+    throw new EndpointError('خطای موقت سرور پیش اومد؛ چند ثانیه بعد دوباره تلاش کن. (کد: SERVER_ERROR)', { code: 'SERVER_ERROR' });
   }
 }
