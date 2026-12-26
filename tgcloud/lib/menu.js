@@ -469,15 +469,18 @@ export function shopView(lang = 'fa', recentProducts = []) {
   const rows = [
     [cb(fa?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(fa?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')],
   ];
-  const groups = SHOP_GROUPS;
-  // RTL: the second button in a row renders on the right, so each pair is
-  // reversed to put the first group (AI) on the right (Martin).
-  for (let i = 0; i < groups.length; i += 2)
-    rows.push(groups.slice(i, i + 2).reverse().map((g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary')));
-  // Last viewed (max 2): full-width green rows below the groups, above
-  // cart/favorites.
-  for (const p of (recentProducts ?? []).slice(0, 2))
-    rows.push([cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')]);
+  // Telegram keeps its place inside Social, but also gets a direct
+  // catalog button (Martin, 2026-12-26). Social + Tools sit side by
+  // side in the bottom group row; Tools is labelled coming soon.
+  rows.push([cb(fa?'✈️ تلگرام':'✈️ Telegram', 'shop:cat:telegram', 'primary')]);
+  const groupBtn = (g) => cb(g.id === 'tools' ? (fa ? '🛠️ به‌زودی' : '🛠️ Coming soon') : `${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary');
+  const byId = Object.fromEntries(SHOP_GROUPS.map((g) => [g.id, g]));
+  // RTL: the second button in a row renders on the right.
+  rows.push([byId.virtualnumbers, byId.ai].filter(Boolean).map(groupBtn));
+  rows.push([byId.tools, byId.social].filter(Boolean).map(groupBtn));
+  // Last viewed (max 2): one paired side-by-side row, not two full rows.
+  const recent = (recentProducts ?? []).slice(0, 2);
+  if (recent.length) rows.push(recent.map((p) => cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')));
   rows.push([cb(fa?'🛒 سبد خرید':'🛒 Cart', 'cart'), cb(fa?'❤️ علاقه‌مندی‌ها':'❤️ Favorites', 'favorites')]);
   rows.push([cb(s.menuBtn, 'menu', 'success')]);
   return { photo: CATALOG_BANNER_URL, caption: '', reply_markup: { inline_keyboard: rows } };

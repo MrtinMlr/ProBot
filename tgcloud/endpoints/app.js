@@ -33,7 +33,7 @@ const orderPub = (o) => o && ({
   id: o.id, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, targetWallet: o.targetWallet ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman, priceTon: o.priceTon ?? null,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
-  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
+  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), cardgozarVerify: o.cardgozarVerify ?? null, manualPaidAt: o.manualPaidAt ?? null, tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
 });
 
 // Auto-confirm CardGozar payments: gateway has no webhook to us and the
@@ -46,8 +46,20 @@ async function reconcileCardOrder(order, notifyUser) {
     const verification = await verifyCardGozarInvoice({ invoiceId: order.cardgozarInvoiceId, reference: order.id, amountToman: order.priceToman });
     const confirmed = await confirmCardGozarOrder(order.userId, order, verification);
     if (confirmed.newlyPaid) await notifyPaidOrder(api, confirmed.order ?? order, notifyUser ?? { username: order.username });
-    return confirmed.order ?? order;
-  } catch { return order; }
+    if (confirmed.order?.status === 'paid') return confirmed.order;
+    // Never swallow why a gateway-paid order is still pending (first
+    // sale sat pending with no visible cause): keep a sanitized
+    // diagnostic on the order for the admin panel. No key/secret.
+    const diag = { at: Date.now(), code: verification?.code ?? confirmed.code ?? 'NOT_PAID', httpStatus: verification?.status ?? null, paid: verification?.paid === true };
+    const prev = order.cardgozarVerify;
+    if (!prev || prev.code !== diag.code || diag.at - (prev.at ?? 0) > 60000) {
+      const saved = await updateOrder(order.userId, order.id, { cardgozarVerify: diag }).catch(() => null);
+      if (saved) return saved;
+    }
+    return { ...order, cardgozarVerify: diag };
+  } catch (e) {
+    return { ...order, cardgozarVerify: { at: Date.now(), code: 'RECONCILE_ERROR', httpStatus: null, paid: false } };
+  }
 }
 async function reconcileCardOrders(orders, notifyUser) {
   const pending = orders.filter((o) => o.status === 'pending_payment' && o.cardgozarInvoiceId).slice(0, 5);
@@ -561,7 +573,7 @@ export default async function (input, ctx) {
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
       const [users, indexed, journalRows, queue] = await Promise.all([listKnownUsers(), listAllOrders(2000), listJournal(50), listNotificationQueue(50)]);
-      const pendingCard = indexed.filter((o) => o.status === 'pending_payment' && o.paymentMethod === 'card').slice(0, 5);
+      const pendingCard = indexed.filter((o) => o.status === 'pending_payment').sort((a,b)=>(b.createdAt??0)-(a.createdAt??0)).slice(0, 10);
       for (const summary of pendingCard) {
         const full = await getOrder(summary.userId, summary.id).catch(() => null);
         if (full?.cardgozarInvoiceId) await reconcileCardOrder(full, { username: full.username });
@@ -581,17 +593,35 @@ export default async function (input, ctx) {
       };
     }
     case 'admin:activate':
-    case 'admin:refund': {
+    case 'admin:refund':
+    case 'admin:mark-paid': {
       const orderId = String(input.orderId ?? '');
       const all = await listAllOrders(500);
       const summary = all.find((o) => o.id === orderId);
       if (!summary) throw new EndpointError('سفارش پیدا نشد.');
       const uid = summary.userId;
-      const order = await getOrder(uid, orderId);
+      let order = await getOrder(uid, orderId);
       if (!order) throw new EndpointError('سفارش پیدا نشد.');
+      // A gateway-paid order must not block manual activation: re-verify
+      // with CardGozar first instead of trusting the stored status.
+      if (order.status === 'pending_payment' && order.cardgozarInvoiceId)
+        order = await reconcileCardOrder(order, { username: order.username });
+      if (action === 'admin:mark-paid') {
+        // Explicit admin override for a payment confirmed in the gateway
+        // panel while verify is failing; audited, never automatic.
+        if (order.status === 'paid') return { ok: true, order: orderPub(order), already: true };
+        if (order.status !== 'pending_payment') throw new EndpointError('فقط سفارش در انتظار پرداخت دستی ثبت می‌شه.', { code: 'NOT_PENDING' });
+        const updated = await updateOrder(uid, orderId, { status: 'paid', paidAt: Date.now(), paymentMethod: order.paymentMethod ?? 'card', manualPaidAt: Date.now(), manualPaidBy: user.id });
+        if (updated?.status !== 'paid') throw new EndpointError('ثبت پرداخت دستی انجام نشد. دوباره تلاش کن.', { code: 'UPDATE_FAILED' });
+        await auditLog('order.manual-paid', user.id, { orderId, verifyCode: order.cardgozarVerify?.code ?? null }).catch(() => {});
+        await notifyPaidOrder(api, updated, { username: updated.username }).catch(() => {});
+        return { ok: true, order: orderPub(updated), already: false };
+      }
       if (action === 'admin:activate') {
         const r = await activateOrder(api, uid, order, input.deliveryNote ?? null);
-        if (!r.ok) throw new EndpointError(r.code === 'NOT_PAID' ? 'فقط سفارش پرداخت‌شده فعال می‌شه.' : 'فعال‌سازی ثبت نشد. دوباره تلاش کن.', { code: r.code });
+        if (!r.ok) throw new EndpointError(r.code === 'NOT_PAID'
+          ? `سفارش هنوز پرداخت‌شده ثبت نشده. آخرین استعلام کارت‌گذر: ${order.cardgozarVerify?.code ?? 'نامشخص'}${order.cardgozarVerify?.httpStatus ? ' (HTTP '+order.cardgozarVerify.httpStatus+')' : ''}. اگه توی پنل درگاه پرداخت موفقه، «ثبت پرداخت دستی» رو بزن.`
+          : 'فعال‌سازی ثبت نشد. دوباره تلاش کن.', { code: r.code });
         return { ok: true, order: orderPub(r.order), already: r.already };
       }
       const r = await refundOrder(api, uid, order);

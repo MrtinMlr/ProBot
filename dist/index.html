@@ -2,7 +2,7 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org 'unsafe-inline'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org 'unsafe-inline'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https://telegram.org; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ProBot</title>
 <meta name="theme-color" content="#6366f1">
@@ -440,7 +440,7 @@ function productCard(p){
   <div class="row">${[1,2,3,4,5].map(n=>`<button class="ghost" onclick="rateProduct('${p.id}',${n})">${n}⭐</button>`).join('')}</div></div>`;
 }
 function viewShop(){
-  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},...(S.groups||[]).map(g=>({id:'group:'+g.id,name:g.icon+' '+g.nameFa}))];
+  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},{id:'telegram',name:'✈️ تلگرام'},...(S.groups||[]).map(g=>({id:'group:'+g.id,name:g.id==='tools'?'🛠️ به‌زودی':g.icon+' '+g.nameFa}))];
   const apiMode=cat==='aihub'||String(cat).startsWith('api:');
   const brandCats=group?((S.groups||[]).find(g=>g.id===group)?.brands||[]).map(id=>S.categories.find(c=>c.id===id)).filter(Boolean):[];
   return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن</h2>
@@ -741,8 +741,10 @@ function orderCard(o,admin=false){
   ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" onclick="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" onclick="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='usdt'?`<button class="act" onclick="openUsdtSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🟢 پرداخت تتر</button><button class="ghost" onclick="checkUsdtPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button></div>`}
   ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
   <div class="kv"><span>مقصد فعال‌سازی</span><b dir="ltr" style="word-break:break-all">${o.targetWallet?esc(o.targetWallet):o.targetUsername?'@'+esc(o.targetUsername):'— ثبت نشده'}</b></div>
+  ${o.status==='pending_payment'&&o.cardgozarVerify?`<div class="kv"><span>آخرین استعلام کارت‌گذر</span><b dir="ltr">${esc(o.cardgozarVerify.code||'')}${o.cardgozarVerify.httpStatus?' · HTTP '+o.cardgozarVerify.httpStatus:''}</b></div>`:''}
   <div class="row"><button class="act" onclick="adminConfirm('activate','${o.id}')">فعال‌سازی</button>
-  <button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>`:''}
+  <button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>
+  ${o.status==='pending_payment'?`<div class="row"><button class="ghost" onclick="adminConfirm('mark-paid','${o.id}')">✅ ثبت پرداخت دستی (تأییدشده در درگاه)</button></div>`:''}`:''}
   ${o.deliveryEvidence?`<div class="kv"><span>مدرک تحویل</span><b>${esc(o.deliveryEvidence.note||'فعال‌سازی ثبت شد')}</b></div>`:''}
   ${(o.timeline||[]).length?`<div class="muted">تاریخچه: ${o.timeline.map(x=>esc(x.event)).join(' ← ')}</div>`:''}
   <div class="muted">${new Date(o.createdAt).toLocaleString('fa-IR')}</div></div>`;
@@ -859,8 +861,8 @@ function viewAdmin(){
 async function adminQueue(){ await guard(async()=>{ const r=await call('admin:queue-process'); toast(`صف پیام: ${r.sent} ارسال، ${r.pending} مانده`); adminData=null; await loadAdmin(); }); }
 async function loadAdmin(){ try{ adminData=await call('admin:stats'); }catch(e){ toast(e.message); } render(); }
 function adminConfirm(kind,id){
-  openSheet(`<h3>${kind==='refund'?'بازپرداخت سفارش':'فعال‌سازی سفارش'}</h3>
-  <p class="muted">سفارش <b dir="ltr">${esc(id)}</b> ${kind==='refund'?'بازپرداخت بشه؟ مبلغ فقط در صورت موفقیت واقعی برگشت ثبت می‌شه.':'فعال‌شده ثبت بشه و به مشتری اطلاع داده بشه؟'}</p>
+  openSheet(`<h3>${kind==='refund'?'بازپرداخت سفارش':kind==='mark-paid'?'ثبت پرداخت دستی':'فعال‌سازی سفارش'}</h3>
+  <p class="muted">سفارش <b dir="ltr">${esc(id)}</b> ${kind==='refund'?'بازپرداخت بشه؟ مبلغ فقط در صورت موفقیت واقعی برگشت ثبت می‌شه.':kind==='mark-paid'?'فقط وقتی پرداختش رو توی پنل کارت‌گذر موفق دیدی ثبت کن. پرداخت‌شده ثبت می‌شه و بعد فعال‌سازی ممکن می‌شه.':'فعال‌شده ثبت بشه و به مشتری اطلاع داده بشه؟'}</p>
   <div class="row"><button class="${kind==='refund'?'danger':'act'}" onclick="adminAct('${kind}','${id}')">بله، انجام بده</button>
   <button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
 }

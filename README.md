@@ -9,8 +9,9 @@ Stars payments, live rates, and a Mini App with an admin panel.
 - Persian / English menu with colored buttons and a persistent reply keyboard
 - Catalog of official subscription plans (USD list price + 10% margin; Telegram products priced in TON at the live TON rate,
   Toman at the exact live free-market rate, refreshed about every 90 seconds; no rounding)
-- Payments: Telegram Stars (automatic), wallet balance, and manual
-  card-to-card / USDT / TON / TRX confirmed by admin with `/paid`
+- Payments: Telegram Stars (automatic), wallet balance, CardGozar
+  card-to-card (invoice + verify polling), direct TON and USDT-on-TON
+  (on-chain check). TRX was removed (2026-12-25).
 - Wallet with top-ups, ledger, daily limits, cashback, gift cards, VIP,
   loyalty tiers, referral discount codes (1-20% per referral purchase), daily spin discount, promo codes
   (quota consumed only when an order is actually paid)
@@ -55,9 +56,11 @@ npx tgcloud webhook sync
 ```
 
 GitHub Actions (`.github/workflows/`) runs tests/lint on every push and
-deploys `main` to Telegram Serverless. It needs two repository secrets:
-`TGCLOUD_TOKEN` (the tgcloud CLI token) and `ADMIN_CHAT_ID` (the admin's
-numeric Telegram ID, injected into `tgcloud/lib/config.js` at deploy time).
+deploys `main` to Telegram Serverless. It needs three repository secrets:
+`TGCLOUD_TOKEN` (the tgcloud CLI token), `ADMIN_CHAT_ID` (the admin's
+numeric Telegram ID) and `CARDGOZAR_API_KEY` (must start with `cg_live_`; the
+workflow refuses to deploy otherwise). The latter two are injected into
+`tgcloud/lib/config.js` at deploy time; the committed values stay empty.
 
 ## Configuration
 

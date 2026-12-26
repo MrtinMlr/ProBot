@@ -278,7 +278,7 @@ export async function verifyCardGozarInvoice({ invoiceId, reference, amountToman
   // read a paid invoice as unpaid. is_paid is authoritative when
   // present; otherwise any explicit paid-like status counts.
   const statuses = statusesOf(r.payload);
-  const paidStatuses = ['paid', 'completed', 'complete', 'verified', 'confirmed', 'successful_payment', 'successful', 'success_paid', 'succeeded', 'approved', 'done'];
+  const paidStatuses = ['paid', 'completed', 'complete', 'verified', 'confirmed', 'successful_payment', 'successful', 'success_paid', 'succeeded', 'approved', 'done', 'payment_success', 'successfully_paid', 'paid_successfully', 'settled', 'approved_payment', 'payment_completed', 'transaction_successful'];
   const unpaidStatuses = ['pending', 'pending_payment', 'unpaid', 'failed', 'expired', 'cancelled', 'canceled'];
   const isPaidRaw = r.payload.is_paid ?? r.payload.isPaid ?? (typeof r.payload.paid === 'boolean' ? r.payload.paid : null);
   const paid = isPaidRaw != null

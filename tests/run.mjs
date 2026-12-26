@@ -898,7 +898,7 @@ await test('deep links: brand and product lists, admin /links, no share button',
   assert.doesNotMatch(last('sendMessage')?.text ?? '', /start=list_tg-ton/, '/links is admin-only');
 });
 
-await test('recently viewed: max 2 green full-width in catalog above cart/favorites', async () => {
+await test('recently viewed: max 2 green paired side-by-side in catalog above cart/favorites', async () => {
   const uid = 777;
   assert.deepEqual(await getRecentViewed(uid), []);
   await recordRecentView(uid, 'claude-pro');
@@ -912,13 +912,23 @@ await test('recently viewed: max 2 green full-width in catalog above cart/favori
   const recent = (await getRecentViewed(uid)).map(id=>shopProduct(id)).filter(Boolean);
   const rows = shopView('fa', recent).reply_markup.inline_keyboard;
   const idx = (data) => rows.findIndex(r=>r.some(b=>b.callback_data===data));
-  const ent = idx('shop:group:virtualnumbers'), cart = idx('cart');
+  const ent = idx('shop:group:social'), cart = idx('cart');
   assert.ok(ent >= 0 && cart > ent);
   const recentRows = rows.slice(ent+1, cart);
-  assert.equal(recentRows.length, 2, 'two recent rows between last group and cart/favorites');
-  for (const r of recentRows) { assert.equal(r.length, 1, 'full width'); assert.equal(r[0].style, 'success', 'green'); }
-  assert.deepEqual(recentRows.map(r=>r[0].callback_data),
+  assert.equal(recentRows.length, 1, 'one paired recent row between groups and cart/favorites');
+  assert.equal(recentRows[0].length, 2, 'two recent buttons side by side');
+  for (const b of recentRows[0]) assert.equal(b.style, 'success', 'green');
+  assert.deepEqual(recentRows[0].map(b=>b.callback_data),
     ['shop:product:netflix-standard','shop:product:claude-pro']);
+  // Catalog layout (Martin 2026-12-26): Telegram direct button, Social +
+  // Tools(coming soon) side by side in the bottom group row, Telegram
+  // still inside Social.
+  const flat = rows.flat();
+  assert.ok(flat.some(b=>b.callback_data==='shop:cat:telegram' && /تلگرام/.test(b.text)), 'telegram button in catalog');
+  assert.ok(brandsInGroup('social').some(c=>c.id==='telegram'), 'telegram still inside social');
+  const stRow = rows.find(r=>r.some(b=>b.callback_data==='shop:group:social'));
+  assert.deepEqual(stRow.map(b=>b.callback_data).sort(), ['shop:group:social','shop:group:tools'], 'social+tools side by side');
+  assert.match(stRow.find(b=>b.callback_data==='shop:group:tools').text, /به‌زودی/, 'tools labelled coming soon');
   // handler records a view on product tap
   await callbackHandler({ id:'cbR', data:'shop:product:duolingo-super', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
   assert.equal((await getRecentViewed(uid))[0], 'duolingo-super');
@@ -2308,6 +2318,28 @@ await test('USDT on TON: micro lock, jetton match, replay, bot + miniapp, TRX re
     /ترون/, 'miniapp trx topup rejected');
 });
 
+
+await test('admin: gateway-paid pending order activates after re-verify; manual mark-paid override', async () => {
+  const uid = 4601;
+  const mk = (id) => ({ id, userId: uid, username: 'buyer4601', productId: 'tg-ton-custom-2', nameFa: '2 عدد گرام(تون)', nameEn: 'Gram', priceUsd: null, priceToman: 500000, paymentMethod: 'card', status: 'pending_payment', activationStatus: 'not_started', targetUsername: 'target_user', createdAt: Date.now(), cardgozarInvoiceId: 'ord_'+id });
+  __test.store.set(`orders:${uid}`, [mk('PB-MANUAL1'), mk('PB-MANUAL2')]);
+  __test.store.set('admin:orders', [mk('PB-MANUAL1'), mk('PB-MANUAL2')].map(o=>({id:o.id,userId:uid,username:o.username,productId:o.productId,nameFa:o.nameFa,priceToman:500000,status:'pending_payment',paymentMethod:'card',createdAt:o.createdAt})));
+  const adminCtx = { initData: { user: { id: ADMIN_CHAT_ID, username: 'admin' } } };
+  // Verify keeps failing (e.g. wrong key): activation must say why, and
+  // the diagnostic must be stored instead of silently staying pending.
+  __test.fetchHandler = async () => ({ ok:false, status:401, json: async () => ({ error:'unauthorized' }) });
+  await assert.rejects(appEndpoint({action:'admin:activate',orderId:'PB-MANUAL1'}, adminCtx), /ثبت پرداخت دستی/);
+  assert.ok(['API_ERROR','NOT_CONFIGURED'].includes((await getOrder(uid,'PB-MANUAL1')).cardgozarVerify?.code), 'verify diagnostic stored');
+  // Manual override (payment seen successful in gateway panel), then activate.
+  const marked = await appEndpoint({action:'admin:mark-paid',orderId:'PB-MANUAL1'}, adminCtx);
+  assert.equal(marked.order.status, 'paid'); assert.ok(marked.order.manualPaidAt);
+  const again = await appEndpoint({action:'admin:mark-paid',orderId:'PB-MANUAL1'}, adminCtx);
+  assert.equal(again.already, true, 'mark-paid idempotent');
+  const act = await appEndpoint({action:'admin:activate',orderId:'PB-MANUAL1'}, adminCtx);
+  assert.equal(act.order.activationStatus, 'activated', 'manual activation works after mark-paid');
+  // Non-admin cannot mark paid.
+  await assert.rejects(appEndpoint({action:'admin:mark-paid',orderId:'PB-MANUAL2'}, {initData:{user:{id:uid}}}), /ادمین/);
+});
 
 console.log(`TESTS PASS (${passed})`);
 
