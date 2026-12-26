@@ -2477,9 +2477,40 @@ await test('miniapp header: logo, no rate pill; admin button above loyalty', asy
   const loyaltyAt = profile.indexOf('سطح وفاداری');
   const infoAt = profile.indexOf('شناسه تلگرام');
   assert.ok(infoAt > -1 && adminAt > infoAt && adminAt < loyaltyAt, 'admin button under user info, above loyalty');
-  assert.equal((html.match(/پنل ادمین/g) || []).length, 1, 'exactly one admin button');
+  assert.equal((html.match(/پنل ادمین/g) || []).length, 2, 'admin button in profile and sidebar');
   assert.ok(html.includes("adminConfirm('cancel'") && html.includes("adminConfirm('deactivate'"), 'admin cancel/deactivate buttons');
   assert.ok(html.includes('cancelOrderConfirm'), 'customer cancel button');
+});
+
+
+await test('miniapp sidebar: hamburger with every bot section; loading never stuck', async () => {
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('class="burger"') && html.includes('toggleDrawer(true)'), 'hamburger button');
+  assert.ok(html.includes('id="drawer"') && html.includes('renderSidebar'), 'sidebar drawer');
+  for (const label of ['خانه','فروشگاه / کاتالوگ','سبد خرید','سرویس‌های من','پروفایل','محبوب‌ها','علاقه‌مندی‌ها','تلگرام','به‌زودی','خریدهای من','پیگیری سفارش','یادآوری تمدید','افزایش اعتبار','کیف پول و گردش حساب','کدهای تخفیف','کارت هدیه','گردونه روزانه','VIP','معرفی دوستان','نرخ‌ها','پیگیری قیمت','کلید API','پشتیبانی','تیکت‌های من','راهنما','پرسش‌های متداول','کانال‌های ما','قوانین','درباره پروبات','وضعیت سیستم','تنظیمات و زبان'])
+    assert.ok(html.includes(label), 'sidebar item: ' + label);
+  for (const view of ['viewSupport','viewTickets','viewTrack','viewRenewals','viewPromo','viewGift','viewSpin','viewVip','viewInvite','viewApi','viewWatch','viewInfo','viewHelp','viewFaq','viewChannels','viewTerms','viewAbout','viewStatus','viewSettings'])
+    assert.ok(html.includes('function ' + view), 'view exists: ' + view);
+  // Blank-skeleton fix: nav+sidebar render before bootstrap returns, call
+  // has a timeout, and refresh shows retry instead of hanging forever.
+  assert.ok(html.includes('renderNav(); renderSidebar();'), 'nav/sidebar before bootstrap');
+  assert.ok(html.includes("action==='bootstrap'?20000:25000"), 'bootstrap timeout');
+  assert.ok(html.includes('در حال بارگذاری پروبات'), 'loading label');
+  assert.ok(html.includes('input,textarea,select{width:100%'), 'input css selector intact');
+  // Backend: sidebar data + watchlist/lang actions.
+  const uid = 910001, ctx = { initData: { user: { id: uid, username: 'sideuser', first_name: 'Side' } } };
+  const boot = await appEndpoint({ action: 'bootstrap' }, ctx);
+  assert.ok(Array.isArray(boot.channels) && boot.channels.length >= 2, 'channels in bootstrap');
+  assert.ok(Array.isArray(boot.watchlist), 'watchlist in bootstrap');
+  assert.equal(boot.lang, 'fa');
+  const added = await appEndpoint({ action: 'watch:add', asset: 'TON', target: 1 }, ctx);
+  assert.equal(added.watchlist.length, 1);
+  assert.equal(added.watchlist[0].asset, 'TON');
+  const removed = await appEndpoint({ action: 'watch:remove', asset: 'TON' }, ctx);
+  assert.equal(removed.watchlist.length, 0);
+  const lang = await appEndpoint({ action: 'lang:set', lang: 'en' }, ctx);
+  assert.equal(lang.lang, 'en');
+  await appEndpoint({ action: 'lang:set', lang: 'fa' }, ctx);
 });
 
 

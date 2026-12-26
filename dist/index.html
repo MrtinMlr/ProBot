@@ -55,7 +55,7 @@ header{position:sticky;top:0;z-index:30;padding:calc(8px + env(safe-area-inset-t
   -webkit-backdrop-filter:blur(20px) saturate(1.5);backdrop-filter:blur(20px) saturate(1.5);
   border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:12px;max-width:680px;margin:auto}
-.logo{position:relative;width:62px;height:44px;flex:none;display:grid;place-items:center}
+.logo{position:relative;width:46px;height:46px;flex:none;display:grid;place-items:center}
 .logo img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 6px 14px rgba(147,51,234,.45))}
 .eyebrow{font-family:"Inter",sans-serif;font-size:9.5px;font-weight:800;letter-spacing:.34em;color:var(--link);line-height:1}
 h1{font-size:18.5px;font-weight:900;margin:1px 0 0;line-height:1.35}
@@ -86,6 +86,7 @@ main>*:nth-child(4){animation-delay:.15s}main>*:nth-child(5){animation-delay:.2s
 .hero button.ghost:active{background:rgba(255,255,255,.28)}
 
 /* inputs */
+input,textarea,select{width:100%;border:1px solid var(--line);border-radius:15px;padding:13px 15px;
   background:var(--card);color:var(--text);font:inherit;font-size:14px;outline:none;transition:.2s var(--ease);
   box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text) 4%,transparent)}
 input::placeholder,textarea::placeholder{color:color-mix(in srgb,var(--hint) 78%,transparent)}
@@ -297,13 +298,47 @@ nav button{min-width:0}
 nav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .statgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .chips{max-width:100%}
+
+/* hamburger + sidebar drawer */
+.burger{width:44px;height:44px;flex:none;border:1px solid var(--line);border-radius:14px;background:var(--card);
+  color:var(--text);display:grid;place-items:center;cursor:pointer;padding:0}
+.burger svg{width:22px;height:22px}
+.drawer-back{position:fixed;inset:0;background:rgba(5,8,16,.55);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);
+  z-index:44;opacity:0;pointer-events:none;transition:opacity .25s}
+.drawer-back.show{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;bottom:0;inset-inline-start:0;width:min(320px,86vw);z-index:45;overflow:auto;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--surface) 88%,var(--bg)),var(--bg));
+  border-inline-end:1px solid var(--line);box-shadow:24px 0 60px rgba(0,0,0,.45);
+  transform:translateX(105%);transition:transform .32s var(--ease);
+  padding:calc(14px + env(safe-area-inset-top)) 14px calc(20px + env(safe-area-inset-bottom))}
+html[dir="rtl"] .drawer{transform:translateX(105%)}
+.drawer.show{transform:translateX(0)}
+.drawer-head{display:flex;align-items:center;gap:11px;padding:2px 4px 14px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.drawer-head img{width:42px;height:42px;object-fit:contain}
+.drawer-head b{font-size:16px;font-weight:900;display:block;line-height:1.5}
+.drawer-head small{color:var(--hint);font-size:11.5px}
+.drawer-close{margin-inline-start:auto;width:38px;height:38px;border:1px solid var(--line);border-radius:12px;
+  background:var(--card);color:var(--text);font:inherit;font-size:16px;cursor:pointer}
+.side-sec{color:var(--hint);font-size:11px;font-weight:800;letter-spacing:.06em;margin:16px 6px 7px}
+.side-item{display:flex;align-items:center;gap:11px;width:100%;text-align:start;border:0;background:none;
+  color:var(--text);font:inherit;font-size:14px;font-weight:650;padding:11px 10px;border-radius:14px;cursor:pointer}
+.side-item svg{width:19px;height:19px;color:var(--link);flex:none}
+.side-item:active{background:var(--soft)}
+.side-item.on{background:var(--grad-btn);color:#fff;font-weight:800}
+.side-item.on svg{color:#fff}
+.side-badge{margin-inline-start:auto;background:var(--bad);color:#fff;font-size:10px;font-weight:900;
+  min-width:19px;height:19px;padding:0 5px;border-radius:999px;display:grid;place-items:center}
+.loadbox{text-align:center;color:var(--hint);padding:34px 18px;line-height:2}
 </style>
 </head>
 <body>
 <header><div class="brand">
+  <button class="burger" aria-label="منوی همه بخش‌ها" onclick="toggleDrawer(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
   <div class="logo"><img src="logo.png" alt="پروبات" onerror="this.remove()"></div>
   <div><div class="eyebrow">PROBOT</div><h1>پروبات</h1><div class="sub">فروشگاه اشتراک و ابزار دیجیتال</div></div>
 </div></header>
+<div class="drawer-back" id="drawerBack" onclick="toggleDrawer(false)"></div>
+<aside class="drawer" id="drawer" aria-label="منوی همه بخش‌های پروبات"></aside>
 <main id="app"></main>
 <nav id="nav"></nav>
 <div class="overlay" id="overlay" onclick="if(event.target===this)closeSheet()"><div class="sheet" id="sheet"></div></div>
@@ -345,6 +380,16 @@ const ICONS={
   medal:'<circle cx="12" cy="14.5" r="5.5"/><path d="m8.8 9.8-2.3-6h4L12 8l1.5-4.2h4l-2.3 6"/><path d="m12 11.8 1 2 2.2.3-1.6 1.6.4 2.2-2-1-2 1 .4-2.2-1.6-1.6 2.2-.3 1-2z"/>',
   check:'<path d="m4.5 12.5 5 5 10-11"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.5 2"/>',
+  menu:'<path d="M4 7h16M4 12h16M4 17h10"/>',
+  send:'<path d="M21 3.5 10.8 13.7"/><path d="M21 3.5 14.5 20.5l-3.7-6.8L4 10 21 3.5z"/>',
+  users:'<circle cx="9" cy="8.5" r="3.5"/><path d="M3 20c1.2-3.4 3.6-5 6-5s4.8 1.6 6 5"/><path d="M15.5 5.4a3.5 3.5 0 0 1 0 6.2M17.8 15.4c1.5.7 2.6 2.2 3.2 4.6"/>',
+  tag:'<path d="M3.5 12.5v-9h9L21 12l-8.5 8.5L3.5 12.5z"/><circle cx="8" cy="8" r="1.6"/>',
+  key:'<circle cx="8" cy="15.5" r="4.5"/><path d="m11.2 12.3 8.3-8.3M16.5 7.5l3 3M13.8 10.2l2.2 2.2"/>',
+  eye:'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.2"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8h.01" stroke-width="3"/>',
+  gear:'<circle cx="12" cy="12" r="3.4"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.7 2.6 4 5.7 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.7-4-9s1.3-6.4 4-9z"/>',
+  ticket:'<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.5a2.5 2.5 0 0 0 0 5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.5a2.5 2.5 0 0 0 0-5V8z"/><path d="M13.5 6v2M13.5 11v2M13.5 16v2"/>',
 };
 const icon=(n,cls='')=>`<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||''}</svg>`;
 const PALETTES=[
@@ -370,7 +415,13 @@ function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('sh
 function call(action, data={}){
   return new Promise((resolve,reject)=>{
     if(!tg?.Serverless?.call) return reject(new Error('مینی‌اپ رو از داخل تلگرام باز کن.'));
+    // A hung endpoint must never leave the app on skeletons forever
+    // (2026-12-26 screenshot): time out, surface retry, ignore late reply.
+    let done=false;
+    const timer=setTimeout(()=>{ if(done) return; done=true;
+      reject(new Error('پاسخ سرور طول کشید؛ اینترنتت رو چک کن و دوباره تلاش کن.')); }, action==='bootstrap'?20000:25000);
     tg.Serverless.call('app',{action,...data},(err,res)=>{
+      if(done) return; done=true; clearTimeout(timer);
       if(err) reject(new Error(err.message||'خطا رخ داد.')); else resolve(res);
     });
   });
@@ -390,17 +441,52 @@ function renderNav(){
   const cartCount=S?.cart?.items?.length||0;
   $('#nav').innerHTML=TABS.map(([id,ic,label])=>`<button class="${tab===id?'on':''}" onclick="go('${id}')">${icon(ic)}${id==='cart'&&cartCount?`<span class="navbadge">${fmt(cartCount)}</span>`:''}<span>${label}</span></button>`).join('');
 }
-function go(id){ tab=id; renderNav(); render(); window.scrollTo({top:0}); }
+function go(id){ tab=id; toggleDrawer(false); renderNav(); renderSidebar(); render(); window.scrollTo({top:0}); }
+function goShopCat(id){ tab='shop'; toggleDrawer(false); renderNav(); renderSidebar(); window.scrollTo({top:0}); pickCat(id); }
+function toggleDrawer(open){
+  $('#drawer')?.classList.toggle('show',!!open);
+  $('#drawerBack')?.classList.toggle('show',!!open);
+}
+const SIDE_SECTIONS=[
+  ['اصلی',[['home','home','خانه'],['shop','bag','فروشگاه / کاتالوگ'],['cart','cart','سبد خرید'],['services','spark','سرویس‌های من'],['profile','user','پروفایل']]],
+  ['خرید',[['shopcat:popular','flame','محبوب‌ها'],['shopcat:favorites','heart','علاقه‌مندی‌ها'],['shopcat:telegram','send','تلگرام'],['shopcat:coming','clock','به‌زودی'],['orders','receipt','خریدهای من'],['track','search','پیگیری سفارش'],['renewals','repeat','یادآوری تمدید']]],
+  ['کیف پول و جوایز',[['topup','plus','افزایش اعتبار'],['wallet','wallet','کیف پول و گردش حساب'],['promo','tag','کدهای تخفیف'],['gift','gift','کارت هدیه'],['spin','refresh','گردونه روزانه'],['vip','gem','VIP'],['invite','users','معرفی دوستان']]],
+  ['ابزارها',[['rates','chart','نرخ‌ها'],['watch','eye','پیگیری قیمت'],['api','key','کلید API']]],
+  ['پشتیبانی و اطلاعات',[['support','help','پشتیبانی'],['tickets','ticket','تیکت‌های من'],['help','info','راهنما'],['faq','help','پرسش‌های متداول'],['channels','mega','کانال‌های ما'],['terms','receipt','قوانین'],['about','info','درباره پروبات'],['status','check','وضعیت سیستم'],['settings','gear','تنظیمات و زبان']]],
+];
+function renderSidebar(){
+  const el=$('#drawer'); if(!el) return;
+  const cartCount=S?.cart?.items?.length||0;
+  const openTickets=(S?.profile?.tickets||[]).filter(x=>x.status==='open').length;
+  const item=([id,ic,label])=>{
+    const act=id.startsWith('shopcat:')?`goShopCat('${id.slice(8)}')`:`go('${id}')`;
+    const badge=id==='cart'&&cartCount?`<span class="side-badge">${fmt(cartCount)}</span>`
+      :id==='tickets'&&openTickets?`<span class="side-badge">${fmt(openTickets)}</span>`:'';
+    return `<button class="side-item ${tab===id?'on':''}" onclick="${act}">${icon(ic)}<span>${label}</span>${badge}</button>`;
+  };
+  el.innerHTML=`<div class="drawer-head"><img src="logo.png" alt="" onerror="this.remove()">
+    <div><b>پروبات</b><small>${S?.profile?.user?.username?'@'+esc(S.profile.user.username):'همه بخش‌های پروبات'}</small></div>
+    <button class="drawer-close" aria-label="بستن منو" onclick="toggleDrawer(false)">✕</button></div>
+  ${SIDE_SECTIONS.map(([title,items])=>`<div class="side-sec">${title}</div>${items.map(item).join('')}`).join('')}
+  ${S?.profile?.isAdmin?`<div class="side-sec">مدیریت</div>${item(['admin','sliders','پنل ادمین'])}`:''}`;
+}
 function skeletons(n=6){ return `<div class="grid">${'<div class="skel"></div>'.repeat(n)}</div>`; }
 let refreshSeq=0;
 async function refresh(){
   const seq=++refreshSeq;
-  if(!S) $('#app').innerHTML = skeletons();
-  const fresh = await call('bootstrap');
-  if(seq!==refreshSeq) return;
-  S = fresh;
-  if(cat==='popular') products = S.popular;
-  renderNav(); render();
+  if(!S) $('#app').innerHTML = `<div class="loadbox"><span class="spin"></span><br>در حال بارگذاری پروبات…</div>`+skeletons();
+  try{
+    const fresh = await call('bootstrap');
+    if(seq!==refreshSeq) return;
+    S = fresh;
+    if(cat==='popular') products = S.popular;
+    renderNav(); renderSidebar(); render();
+  }catch(e){
+    if(seq!==refreshSeq) return;
+    if(S){ toast(e.message); return; }
+    $('#app').innerHTML=`<div class="empty"><span class="big">${icon('alert')}</span>${esc(e.message)}<br>
+    <button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">${icon('refresh')} تلاش دوباره</button></div>`;
+  }
 }
 
 const isGram=p=>p.subcategory==='tg-ton';
@@ -823,6 +909,196 @@ function viewProfile(){
   <p class="muted">پشتیبانی: @${esc(p.support)} · رمز اکانتت رو هیچ‌وقت اینجا نفرست.</p>
   <h3 class="sec"><span class="sec-ic">${icon('wallet')}</span>کیف پول</h3>${viewWallet()}`;
 }
+// ---- Sidebar pages: every bot section inside the Mini App ----
+function ticketSection(){
+  const p=S.profile;
+  return `<div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎫 تیکت پشتیبانی</h3>
+  ${(p.tickets||[]).slice(0,10).map(x=>`<div class="kv"><span>${esc(x.id)} · ${x.status==='open'?'🟢 باز':'⚪ بسته'}</span><b>${esc(x.text.slice(0,80))}</b></div>${(x.replies||[]).map(r=>`<p class="muted">💬 ${esc(r.text)}</p>`).join('')}`).join('')||'<p class="muted">هنوز تیکتی ثبت نکردی.</p>'}
+  <textarea id="ticketText" rows="3" placeholder="مشکلت رو بنویس؛ تیکت ثبت می‌شه و پشتیبانی جواب می‌ده…"></textarea>
+  <div class="row"><button class="act" onclick="sendTicket()">ثبت تیکت</button></div>
+  <p class="muted">رمز اکانتت رو هیچ‌وقت اینجا نفرست.</p></div>`;
+}
+function viewSupport(){
+  const p=S.profile;
+  return `<div class="hero"><h2>🆘 پشتیبانی پروبات</h2>
+  <p>یکی از راه‌های زیر رو انتخاب کن؛ تیکت داخل همین صفحه ثبت و پیگیری می‌شه.</p></div>
+  <button class="method" onclick="tg.openTelegramLink('https://t.me/${esc(p.support)}')"><span class="ic">${icon('send')}</span><span><b>پیام به اکانت پشتیبانی</b><small dir="ltr">@${esc(p.support)}</small></span></button>
+  <button class="method" onclick="tg.openTelegramLink('https://t.me/pgapy')"><span class="ic">${icon('users')}</span><span><b>پرسش در گروه</b><small dir="ltr">@pgapy</small></span></button>
+  ${ticketSection()}`;
+}
+function viewTickets(){ return `<h3 class="sec"><span class="sec-ic">${icon('ticket')}</span>تیکت‌های من</h3>${ticketSection()}
+  <div class="row"><button class="ghost" onclick="go('support')">${icon('help')} همه راه‌های پشتیبانی</button></div>`; }
+function viewTrack(){
+  return `<div class="card"><h3 style="margin-top:0">🔎 پیگیری سفارش</h3>
+  <p class="muted">شماره سفارش رو وارد کن؛ مثلاً <b dir="ltr">#1</b></p>
+  <div class="row"><input id="trackRef" placeholder="#1" autocomplete="off"><button class="act" onclick="doTrack()">پیگیری</button></div>
+  <div id="trackOut"></div></div>
+  <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>سفارش‌های من</h3>${viewOrders()}`;
+}
+function doTrack(){
+  const ref=($('#trackRef')?.value||'').trim().replace(/^#/,'');
+  const o=(S.profile.orders||[]).find(x=>String(x.displayNo)===ref||x.id===ref||x.id===('#'+ref));
+  $('#trackOut').innerHTML=o?`<div class="list" style="margin-top:12px">${orderCard(o)}</div>`
+    :'<p class="muted">سفارشی با این شماره توی حسابت پیدا نشد.</p>';
+}
+function viewOrdersPage(){ return `<h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>خریدهای من</h3>${viewOrders()}`; }
+function viewRenewals(){
+  const list=S.profile.renewals||[];
+  return `<h3 class="sec"><span class="sec-ic">${icon('repeat')}</span>یادآوری تمدید</h3>
+  ${list.length?`<div class="list">${list.map(x=>`<div class="card"><div class="kv"><span>${esc(x.nameFa)}</span><b>${x.daysLeft<=0?'منقضی شده':fmt(x.daysLeft)+' روز مانده'}</b></div>
+  <div class="muted">انقضا: ${new Date(x.expiresAt).toLocaleDateString('fa-IR')}</div>
+  ${x.productId?`<div class="row"><button class="act" onclick="addCart('${x.productId}')">${icon('repeat')} تمدید / خرید دوباره</button></div>`:''}</div>`).join('')}</div>`
+  :'<div class="empty"><span class="big">'+icon('repeat')+'</span>اشتراکی نزدیک انقضا (۳۰ روز آینده) نداری.</div>'}`;
+}
+function viewTopup(){ return topupSection(); }
+function viewPromo(){
+  const codes=S.profile.referralCodes||[];
+  return `<h3 class="sec"><span class="sec-ic">${icon('tag')}</span>کدهای تخفیف من</h3>
+  ${codes.length?`<div class="list">${codes.map(c=>`<div class="card"><div class="kv"><span dir="ltr">🏷️ ${esc(c.code)}</span><b>${fmt(c.percent)}٪ · ${c.status==='used'?'⚪ استفاده‌شده':c.expiresAt&&Date.now()>c.expiresAt?'⌛ منقضی‌شده':c.reserved?'🟡 رزرو سفارش در انتظار':'🟢 فعال'}</b></div>
+  ${c.expiresAt?`<div class="muted">اعتبار تا: ${new Date(c.expiresAt).toLocaleDateString('fa-IR')}</div>`:''}</div>`).join('')}</div>`
+  :'<div class="empty"><span class="big">'+icon('tag')+'</span>هنوز کد تخفیفی نداری. با معرفی دوستات، از هر خریدشون یه کد تخفیف ۱ تا ۲۰٪ می‌گیری.</div>'}
+  <p class="muted">موقع خرید، توی صفحه پرداخت «ثبت کد تخفیف» رو بزن و کد رو وارد کن.</p>
+  <div class="row"><button class="ghost" onclick="go('invite')">${icon('users')} معرفی دوستان</button>
+  <button class="ghost" onclick="go('spin')">${icon('refresh')} گردونه روزانه</button></div>`;
+}
+function viewGift(){
+  const p=S.profile;
+  return `<h3 class="sec"><span class="sec-ic">${icon('gift')}</span>کارت هدیه</h3>
+  <div class="card"><div class="kv"><span>موجودی کیف پول</span><b>${p.balance==null?'نامشخص':fmt(p.balance)+' تومان'}</b></div>
+  <div class="row"><input id="giftCode" placeholder="کد کارت هدیه" autocomplete="off"><button class="act" onclick="redeemGift()">ثبت کد</button></div>
+  <p class="muted">مبلغ کارت به کیف پولت اضافه می‌شه؛ هر کد فقط یک‌بار.</p>
+  <h3 style="margin:14px 0 6px">💝 ساخت کارت هدیه از کیف پول</h3>
+  <p class="muted">مبلغ از کیف پولت کم می‌شه و یه کد می‌گیری که بدی به دوستت؛ خودت نمی‌تونی استفاده‌ش کنی.</p>
+  <div class="row">${[200000,500000,1000000,2000000].map(a=>`<button class="ghost" onclick="createGift(${a})">${fmt(a)} تومان</button>`).join('')}</div>
+  <div class="row"><input id="giftCreateAmt" inputmode="numeric" placeholder="مبلغ دلخواه (تومان) — حداقل ۱۰۰٬۰۰۰"><button class="act" onclick="createGift(Number(document.getElementById('giftCreateAmt').value.replace(/[^0-9]/g,'')))">ساخت کارت</button></div>
+  <p class="muted" id="giftCreateOut"></p>
+  ${(p.myGiftCards||[]).slice(0,10).map(c=>`<div class="kv"><span>🎁 ${fmt(c.amountToman)} تومان</span><b>${c.status==='redeemed'?'استفاده شده':c.status==='active'?'فعال':esc(c.status)}</b></div>`).join('')}</div>`;
+}
+function viewSpin(){
+  const sp=S.profile.spin||{};
+  return `<div class="hero"><h2>🎡 گردونه شانس روزانه</h2>
+  <p>${sp.spunToday?(sp.percent>0?`امروز چرخوندی و ${fmt(sp.percent)}٪ تخفیف گرفتی؛ روی خرید بعدی خودکار اعمال می‌شه (بهترین تخفیف حساب می‌شه، جمع نمی‌شن).`:'امروز چرخوندی ولی تخفیفی نیومد. فردا دوباره شانس داری.'):'هر روز یه چرخش رایگان داری؛ تا ۱۵٪ تخفیف روی خرید بعدی.'}</p>
+  ${sp.spunToday?'':'<div class="row"><button class="ghost" onclick="spinGo()">🎡 بچرخون</button></div>'}</div>`;
+}
+function viewVip(){
+  const v=S.profile.vip||{};
+  return `<div class="hero"><h2>💎 VIP پروبات</h2>
+  <p>${v.vip?`VIP تو فعاله${v.expiresAt?' تا '+new Date(v.expiresAt).toLocaleDateString('fa-IR'):''}؛ ${fmt(v.discountPercent||0)}٪ تخفیف خودکار و اولویت فعال‌سازی داری.`:'VIP یعنی تخفیف خودکار روی خریدها و اولویت در فعال‌سازی. با رسیدن به سطح الماس وفاداری (۵۰ میلیون تومان خرید) خودکار فعال می‌شه؛ برای فعال‌سازی دستی با پشتیبانی در تماس باش.'}</p>
+  <div class="row"><button class="ghost" onclick="go('support')">${icon('help')} پشتیبانی</button></div></div>`;
+}
+function viewInvite(){
+  const p=S.profile, link=`https://t.me/${S.botUsername||'PromplyBot'}?start=ref_${p.user.id}`;
+  return `<h3 class="sec"><span class="sec-ic">${icon('users')}</span>معرفی دوستان</h3>
+  <div class="card"><p class="muted">این لینک اختصاصی توئه. برای دوستات بفرست تا مستقیم وارد پروبات بشن:</p>
+  <div class="kv"><span>لینک معرفی</span><b dir="ltr" style="word-break:break-all;font-size:11.5px">${esc(link)}</b></div>
+  <div class="kv"><span>معرفی موفق</span><b>${fmt(p.referrals)} نفر</b></div>
+  ${p.referralStats?`<div class="kv"><span>امروز / ۷ روز / ۳۰ روز</span><b>${fmt(p.referralStats.today)} / ${fmt(p.referralStats.last7)} / ${fmt(p.referralStats.last30)}</b></div>`:''}
+  <div class="row"><button class="act" onclick="tg.openTelegramLink('https://t.me/share/url?url=${encodeURIComponent(link)}&text=ProBot')">${icon('send')} اشتراک‌گذاری لینک</button>
+  <button class="ghost" onclick="copyText('${esc(link)}')">کپی لینک</button></div>
+  <p class="muted">🎁 از هر خرید فعال‌شده رفرال‌هات، بر اساس مبلغ خرید یه کد تخفیف شخصی ۱ تا ۲۰٪ می‌گیری (یک‌بارمصرف، ۹۰ روز اعتبار).</p>
+  ${(p.referralList||[]).slice(0,20).map(r=>{const mine=(p.referralEvents||[]).filter(e=>e.referredUserId===r.id);const total=mine.reduce((a,e)=>a+(e.priceToman||0),0);return `<div class="kv"><span>🆔 ${r.id}${r.username?' · @'+esc(r.username):''}</span><b>${fmt(mine.length)} خرید${total?' · '+fmt(total)+' تومان':''}</b></div>`;}).join('')||'<p class="muted">هنوز رفرالی نداری.</p>'}</div>`;
+}
+function copyText(t){
+  if(navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(()=>toast('کپی شد ✅')).catch(()=>toast(t));
+  else toast(t);
+}
+function viewApi(){
+  return `<div class="card"><h3 style="margin-top:0">🔑 کلید API</h3>
+  <p class="muted">برای حسابت هنوز کلید API صادر نشده. کلیدهای API شرکت‌های هوش مصنوعی رو می‌تونی از فروشگاه بخری:</p>
+  <div class="row"><button class="act" onclick="goShopCat('group:ai')">${icon('key')} خرید کلید API</button></div></div>`;
+}
+function viewWatch(){
+  const list=S.watchlist||[], labels={USD:'🇺🇸 دلار (تومان)',GOLD18:'🥇 گرم ۱۸ (تومان)',BTC:'₿ بیت‌کوین ($)',ETH:'Ξ اتریوم ($)',TON:'💎 تون ($)'};
+  return `<h3 class="sec"><span class="sec-ic">${icon('eye')}</span>پیگیری قیمت</h3>
+  <p class="muted">قیمت هدف رو تعیین کن؛ اینجا وضعیت فعلی رو می‌بینی و اگه به هدف رسیده باشه مشخص می‌شه.</p>
+  ${list.length?`<div class="list">${list.map(w=>`<div class="card"><div class="kv"><span>${labels[w.asset]||esc(w.asset)}</span><b>هدف: ${fmt(w.target)}${w.current!=null?' · الان: '+fmt(w.current):''}${w.hit?' 🎯 به هدف رسید!':''}</b></div>
+  <div class="row"><button class="danger" onclick="watchRemove('${w.asset}')">${icon('trash')} حذف پیگیری</button></div></div>`).join('')}</div>`
+  :'<div class="empty"><span class="big">'+icon('eye')+'</span>هنوز چیزی پیگیری نمی‌کنی.</div>'}
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">➕ پیگیری جدید</h3>
+  <div class="row"><select id="watchAsset">${Object.entries(labels).map(([id,l])=>`<option value="${id}">${l}</option>`).join('')}</select>
+  <input id="watchTarget" inputmode="decimal" placeholder="قیمت هدف"></div>
+  <div class="row"><button class="act" onclick="watchAdd()">ثبت پیگیری</button>
+  <button class="ghost" onclick="refresh()">${icon('refresh')} بررسی قیمت‌ها</button></div></div>`;
+}
+async function watchAdd(){ await guard(async()=>{
+  const asset=$('#watchAsset').value, target=Number(String($('#watchTarget').value).replace(/[^0-9.]/g,''));
+  if(!target) return toast('قیمت هدف رو وارد کن.');
+  const r=await call('watch:add',{asset,target}); S.watchlist=r.watchlist; toast('پیگیری ثبت شد 👀'); render(); }); }
+async function watchRemove(asset){ await guard(async()=>{
+  const r=await call('watch:remove',{asset}); S.watchlist=r.watchlist; toast('حذف شد'); render(); }); }
+function viewRatesPage(){ return `<h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
+  <div class="row"><button class="ghost" onclick="go('watch')">${icon('eye')} پیگیری قیمت</button></div>`; }
+function viewInfo(){
+  return `<div class="card"><h3 style="margin-top:0">ℹ️ اطلاعات</h3>
+  <p class="muted">پروبات؛ فروشگاه محصولات و اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی. از کاتالوگ دسته‌ها رو ببین و از پروفایل خریدها و اعتبارت رو مدیریت کن.</p>
+  <div class="row"><button class="ghost" onclick="go('channels')">${icon('mega')} کانال‌های ما</button>
+  <button class="ghost" onclick="go('help')">${icon('info')} راهنما</button></div>
+  <div class="row"><button class="ghost" onclick="go('faq')">${icon('help')} پرسش‌های متداول</button>
+  <button class="ghost" onclick="go('support')">${icon('help')} پشتیبانی</button></div>
+  <div class="row"><button class="ghost" onclick="go('terms')">📜 قوانین</button>
+  <button class="ghost" onclick="go('about')">${icon('info')} درباره پروبات</button></div>
+  <div class="row"><button class="ghost" onclick="go('status')">${icon('check')} وضعیت سیستم</button>
+  <button class="ghost" onclick="go('settings')">${icon('gear')} تنظیمات</button></div></div>`;
+}
+function viewHelp(){
+  const rows=[['خانه','موجودی، افزایش اعتبار، نرخ‌ها و محبوب‌ها'],['فروشگاه','کاتالوگ، دسته‌ها، جستجو و فیلتر'],['سبد خرید','خرید چند محصول با کیف پول'],['سرویس‌های من','اشتراک‌های فعال و همه سفارش‌ها'],['پروفایل','کیف پول، وفاداری، رفرال، کارت هدیه و تیکت'],['پشتیبانی','اکانت پشتیبانی، گروه و تیکت'],['نرخ‌ها','ارز، طلا، کریپتو و فارکس'],['پیگیری سفارش','با شماره سفارش مثل #1']];
+  return `<div class="card"><h3 style="margin-top:0">ℹ️ راهنمای پروبات</h3>
+  ${rows.map(([a,b])=>`<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
+  <p class="muted">از منوی همبرگری بالای صفحه به همه بخش‌ها دسترسی داری.</p></div>`;
+}
+function viewFaq(){
+  const items=[
+    ['چطور خرید کنم؟','از کاتالوگ محصول رو انتخاب کن، سفارش رو ثبت کن و روش پرداخت رو انتخاب کن. استارز و کیف پول خودکارن؛ کارت‌به‌کارت، تون و تتر هم با دکمه بررسی پرداخت خودکار تأیید می‌شن.'],
+    ['فعال‌سازی چطور انجام می‌شه؟','اشتراک روی اکانت خودت با پرداخت دلاری ما فعال می‌شه. رمزت رو هیچ‌وقت نفرست؛ اگه لازم شد پشتیبانی راهنماییت می‌کنه.'],
+    ['قیمت تومان چطور حساب می‌شه؟','قیمت رسمی دلاری + ۱۰٪ سود با نرخ زنده دلار آزاد و بدون رند. استارز، گرام و پریمیوم قیمت ثابت تومانی دارن.'],
+    ['کیف پول چیه؟','از افزایش اعتبار شارژش کن و بعد مستقیم از موجودی خرید کن.'],
+    ['سفارشم رو چطور پیگیری کنم؟','از بخش پیگیری سفارش با شماره سفارش (مثل #1) یا از سرویس‌های من.'],
+    ['بازپرداخت چطوره؟','اگه فعال‌سازی ممکن نباشه، مبلغ کامل به کیف پول برمی‌گرده. برای درخواست با پشتیبانی در تماس باش.'],
+  ];
+  return `<h3 class="sec"><span class="sec-ic">${icon('help')}</span>پرسش‌های متداول</h3>
+  <div class="list">${items.map(([q,a])=>`<div class="card"><h3 style="margin:0 0 4px">❓ ${q}</h3><p class="muted">${a}</p></div>`).join('')}</div>
+  <div class="row"><button class="ghost" onclick="go('support')">${icon('help')} هنوز سؤال داری؟ پشتیبانی</button></div>`;
+}
+function viewChannels(){
+  const list=S.channels||[];
+  return `<h3 class="sec"><span class="sec-ic">${icon('mega')}</span>کانال‌های ما</h3>
+  ${list.map(c=>`<button class="method" onclick="tg.openTelegramLink('https://t.me/${esc(c.username)}')"><span class="ic">${icon('mega')}</span><span><b>📣 ${esc(c.nameFa)}</b><small dir="ltr">@${esc(c.username)}</small></span></button>`).join('')||'<div class="empty">کانالی ثبت نشده.</div>'}`;
+}
+function viewTerms(){
+  return `<div class="card"><h3 style="margin-top:0">📜 قوانین و شرایط</h3>
+  <p class="muted">• پروبات خدمت فعال‌سازی اشتراک با پرداخت دلاری است؛ قیمت نهایی = قیمت رسمی + ۱۰٪ سود، با نرخ زنده دلار آزاد و بدون رند؛ استارز، گرام و پریمیوم قیمت ثابت تومانی دارند.<br>
+  • فعال‌سازی معمولاً تا ۲۴ ساعت بعد از پرداخت انجام می‌شود.<br>
+  • ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد، مبلغ کامل به کیف پول برمی‌گردد یا استارز برگشت داده می‌شود.<br>
+  • رمز عبور اکانتت را هرگز اینجا نفرست.<br>
+  • کش‌بک فقط اعتبار کیف پول داخل پروبات است و قابل برداشت نقدی نیست. کد تخفیف معرفی شخصی و یک‌بارمصرف است.</p>
+  <div class="row"><button class="ghost" onclick="go('about')">${icon('info')} درباره پروبات</button></div></div>`;
+}
+function viewAbout(){
+  return `<div class="card"><h3 style="margin-top:0">ℹ️ درباره پروبات</h3>
+  <p class="muted">پروبات فروشگاه فعال‌سازی اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی است؛ شفافیت قیمت: قیمت رسمی دلاری + ۱۰٪ کارمزد خدمت، بدون موجودی و فروش اکانت آماده.</p>
+  <div class="kv"><span>پشتیبانی</span><b dir="ltr">@${esc(S.profile.support)}</b></div>
+  <div class="row"><button class="ghost" onclick="go('terms')">📜 قوانین</button>
+  <button class="ghost" onclick="go('support')">${icon('help')} پشتیبانی</button></div></div>`;
+}
+function viewStatus(){
+  const st=S.systemStatus||{};
+  return `<div class="card"><h3 style="margin-top:0">🟢 وضعیت سیستم پروبات</h3>
+  ${(st.services||[]).map(sv=>`<div class="kv"><span>${sv.ok?'🟢':'🔴'} ${esc(sv.fa)}</span><b>${sv.ok?'فعال':'مختل / غیرفعال'}</b></div>`).join('')}
+  ${S.usdToman?`<div class="kv"><span>نرخ دلار آزاد</span><b>${fmt(S.usdToman)} تومان</b></div>`:''}
+  <div class="row"><button class="ghost" onclick="refresh()">${icon('refresh')} بررسی دوباره</button></div></div>`;
+}
+function viewSettings(){
+  const lang=S.lang||'fa';
+  return `<div class="card"><h3 style="margin-top:0">⚙️ تنظیمات</h3>
+  <div class="kv"><span>🌐 زبان</span><b>${lang==='fa'?'فارسی':'English'}</b></div>
+  <p class="muted">زبان بات تلگرام رو از اینجا عوض کن؛ مینی‌اپ فارسی می‌مونه.</p>
+  <div class="row"><button class="act" onclick="setLang('${lang==='fa'?'en':'fa'}')">${lang==='fa'?'Switch bot to English':'تغییر زبان بات به فارسی'}</button></div>
+  <div class="row"><button class="ghost" onclick="go('info')">${icon('info')} اطلاعات</button>
+  <button class="ghost" onclick="go('support')">${icon('help')} پشتیبانی</button></div></div>`;
+}
+async function setLang(lang){ await guard(async()=>{
+  const r=await call('lang:set',{lang}); S.lang=r.lang;
+  toast(lang==='fa'?'زبان بات فارسی شد ✅':'Bot language set to English ✅'); render(); }); }
 function viewAdmin(){
   if(!adminData) return skeletons(4);
   const st=adminData.stats;
@@ -966,10 +1242,14 @@ async function adminExport(kind){ await guard(async()=>{
   const r=await call('admin:export',{kind}); downloadText(r.filename,r.csv,'text/csv;charset=utf-8');
   toast('خروجی CSV دانلود شد 📥'); }); }
 function render(){
-  if(!S) return;
-  const views={home:viewHome,shop:viewShop,cart:viewCart,services:viewServices,profile:viewProfile,admin:viewAdmin};
-  $('#app').innerHTML=views[tab]();
-  if(tab==='home') loadRates(rateCat);
+  if(!S){ $('#app').innerHTML=skeletons(); return; }
+  const views={home:viewHome,shop:viewShop,cart:viewCart,services:viewServices,profile:viewProfile,admin:viewAdmin,
+    support:viewSupport,tickets:viewTickets,track:viewTrack,orders:viewOrdersPage,renewals:viewRenewals,
+    topup:viewTopup,wallet:viewWallet,promo:viewPromo,gift:viewGift,spin:viewSpin,vip:viewVip,invite:viewInvite,
+    api:viewApi,watch:viewWatch,rates:viewRatesPage,info:viewInfo,help:viewHelp,faq:viewFaq,channels:viewChannels,
+    terms:viewTerms,about:viewAbout,status:viewStatus,settings:viewSettings};
+  $('#app').innerHTML=(views[tab]||viewHome)();
+  if(tab==='home'||tab==='rates') loadRates(rateCat);
   if(tab==='admin'&&!adminData) loadAdmin();
 }
 // Live USD: poll the free-market rate every 90 seconds; when it moves,
@@ -994,9 +1274,9 @@ setInterval(async()=>{
     }
   }catch{}
 },90000);
-$('#app').innerHTML=skeletons();
-refresh().catch(e=>{ $('#app').innerHTML=`<div class="empty"><span class="big">${icon('alert')}</span>${esc(e.message)}<br>
-<button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>`; });
+renderNav(); renderSidebar();
+$('#app').innerHTML=`<div class="loadbox"><span class="spin"></span><br>در حال بارگذاری پروبات…</div>`+skeletons();
+refresh();
 </script>
 </body>
 </html>

@@ -1,13 +1,14 @@
 import { api, EndpointError } from 'sdk';
-import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
+import { ADMIN_CHAT_ID, SUPPORT_USERNAME, CHANNELS } from '../lib/config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
-import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
+import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES, currentPrices } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, tonPaymentUrl, verifyTonPayment, confirmTonOrder, confirmTonTopup, usdtMicroForOrder, usdtMicroForTopup, usdtInvoicePatch, usdtPaymentUrl, verifyUsdtPayment, confirmUsdtOrder, confirmUsdtTopup } from '../lib/ton.js';
-import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite } from '../lib/extras.js';
+import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite, getWatchlist, addWatch, removeWatch, evaluateWatchlist } from '../lib/extras.js';
+import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
 import { starsForUsd, navRow } from '../lib/menu.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
@@ -159,6 +160,9 @@ export default async function (input, ctx) {
         categories: SHOP_CATEGORIES, groups: SHOP_GROUPS, subcategories: aiHubSubcategories(), telegramSubcategories: TELEGRAM_SUBCATEGORIES,
         popular: popularProducts().map((p) => pub(p, rates, sold, prof.favorites)),
         profile: prof, cart, topupPresets: TOPUP_PRESETS,
+        channels: CHANNELS, botUsername: await getBotUsername().catch(() => 'PromplyBot'),
+        lang: await getLang(user).catch(() => 'fa'),
+        watchlist: evaluateWatchlist(await getWatchlist(user.id).catch(() => []), await currentPrices().catch(() => ({}))),
         systemStatus: systemStatus({ maintenance: await maintenanceOn(), usdToman: rate, flags: await featureFlags() }),
       };
     }
@@ -576,6 +580,21 @@ export default async function (input, ctx) {
       return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا ۲۴ ساعت. رمز عبور را هرگز نفرست. کش‌بک اعتبار داخل پروبات است و کد تخفیف معرفی شخصی و یک‌بارمصرف است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + ۱۰٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
     case 'profile':
       return { ok: true, profile: await profile(user), cart: await cartState(user, rates) };
+    case 'watch:add': {
+      if (!await featureOn('watchlist')) throw new EndpointError('پیگیری قیمت موقتاً غیرفعاله.');
+      const next = await addWatch(user.id, String(input.asset ?? ''), Number(input.target));
+      if (!next) throw new EndpointError('دارایی یا قیمت هدف معتبر نیست.');
+      return { ok: true, watchlist: evaluateWatchlist(next, await currentPrices().catch(() => ({}))) };
+    }
+    case 'watch:remove': {
+      const next = await removeWatch(user.id, String(input.asset ?? ''));
+      return { ok: true, watchlist: evaluateWatchlist(next, await currentPrices().catch(() => ({}))) };
+    }
+    case 'lang:set': {
+      const lang = input.lang === 'en' ? 'en' : 'fa';
+      await setLang(user.id, lang);
+      return { ok: true, lang };
+    }
 
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
