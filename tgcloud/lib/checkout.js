@@ -221,13 +221,27 @@ async function checkoutSupportInner(user, productIds, rateInput, opts={}) {
 }
 
 // Idempotent activation: notify only on the first transition.
-export async function activateOrder(api,userId,order,deliveryNote=null){const l=await withLock(`order:${order?.id}`,()=>activateOrderInner(api,userId,order,deliveryNote));return l.ok?l.value:{ok:false,code:'LOCKED',order};}
+export async function activateOrder(api,userId,order,deliveryNote=null){const l=await withLock(`order:${order?.id}`,()=>activateOrderInner(api,userId,order,deliveryNote),{ttlMs:20000,staleMs:7000,retries:25});return l.ok?l.value:{ok:false,code:l.code??'LOCKED',order};}
 async function activateOrderInner(api, userId, order, deliveryNote = null) {
   if (!order) return { ok: false, code: 'NOT_FOUND' };
   order = (await getOrder(userId, order.id)) ?? order; // never act on a stale copy
   if (order.activationStatus === 'activated') return { ok: true, order, already: true };
+  // Repair a manual-paid record whose status write was lost/stale:
+  // manualPaidAt is only set by the audited admin override.
+  if (order.status === 'pending_payment' && order.manualPaidAt) {
+    const repaired = await updateOrder(userId, order.id, { status: 'paid', paidAt: order.paidAt ?? order.manualPaidAt });
+    if (repaired?.status === 'paid') order = repaired;
+  }
   if (order.status !== 'paid') return { ok: false, code: 'NOT_PAID', order };
-  const updated = await updateOrder(userId, order.id, { activationStatus: 'activated', activatedAt: Date.now(), deliveryEvidence: { note: deliveryNote ? String(deliveryNote).slice(0,500) : 'Activated on customer account by operator', at: Date.now(), by: 'admin' } });
+  const patch = { activationStatus: 'activated', activatedAt: Date.now(), deliveryEvidence: { note: deliveryNote ? String(deliveryNote).slice(0,500) : 'Activated on customer account by operator', at: Date.now(), by: 'admin' } };
+  let updated = await updateOrder(userId, order.id, patch);
+  if (!updated || updated.activationStatus !== 'activated') {
+    // A null update can mean the write landed but a later index step
+    // failed; re-read before failing, then retry the write once.
+    const fresh = await getOrder(userId, order.id).catch(() => null);
+    if (fresh?.activationStatus === 'activated') updated = fresh;
+    else updated = await updateOrder(userId, order.id, patch);
+  }
   if (!updated || updated.activationStatus !== 'activated') return { ok: false, code: 'UPDATE_FAILED', order };
   const rewards = await grantOrderRewards(updated).catch(() => ({ cashback: 0, referralReward: 0 }));
   await auditLog('order.activate', userId, { orderId: order.id, cashback: rewards.cashback }).catch(() => {});

@@ -621,7 +621,7 @@ export default async function (input, ctx) {
         const r = await activateOrder(api, uid, order, input.deliveryNote ?? null);
         if (!r.ok) throw new EndpointError(r.code === 'NOT_PAID'
           ? `سفارش هنوز پرداخت‌شده ثبت نشده. آخرین استعلام کارت‌گذر: ${order.cardgozarVerify?.code ?? 'نامشخص'}${order.cardgozarVerify?.httpStatus ? ' (HTTP '+order.cardgozarVerify.httpStatus+')' : ''}. اگه توی پنل درگاه پرداخت موفقه، «ثبت پرداخت دستی» رو بزن.`
-          : 'فعال‌سازی ثبت نشد. دوباره تلاش کن.', { code: r.code });
+          : `فعال‌سازی ثبت نشد (${r.code ?? 'UNKNOWN'}). دوباره تلاش کن.`, { code: r.code });
         return { ok: true, order: orderPub(r.order), already: r.already };
       }
       const r = await refundOrder(api, uid, order);

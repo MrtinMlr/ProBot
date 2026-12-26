@@ -2337,6 +2337,15 @@ await test('admin: gateway-paid pending order activates after re-verify; manual 
   assert.equal(again.already, true, 'mark-paid idempotent');
   const act = await appEndpoint({action:'admin:activate',orderId:'PB-MANUAL1'}, adminCtx);
   assert.equal(act.order.activationStatus, 'activated', 'manual activation works after mark-paid');
+  // Regression 2026-12-26: manual paid worked but activation toast
+  // failed. A stale order lock and/or manualPaidAt with pending status
+  // must recover instead of returning generic LOCKED/NOT_PAID.
+  const stuck = await getOrder(uid,'PB-MANUAL2');
+  __test.store.set(`orders:${uid}`, __test.store.get(`orders:${uid}`).map(o=>o.id==='PB-MANUAL2'?{...o,manualPaidAt:Date.now()}:o));
+  __test.store.set('lock:order:PB-MANUAL2',{owner:'stale',acquiredAt:Date.now()-60000,expiresAt:Date.now()+60000});
+  const act2 = await appEndpoint({action:'admin:activate',orderId:'PB-MANUAL2'}, adminCtx);
+  assert.equal(act2.order.status,'paid','manualPaidAt repairs pending status');
+  assert.equal(act2.order.activationStatus,'activated','stale lock does not block activation');
   // Non-admin cannot mark paid.
   await assert.rejects(appEndpoint({action:'admin:mark-paid',orderId:'PB-MANUAL2'}, {initData:{user:{id:uid}}}), /ادمین/);
 });
