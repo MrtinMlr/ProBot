@@ -2486,8 +2486,22 @@ await test('miniapp header: logo, no rate pill; admin button above loyalty', asy
 await test('miniapp sidebar: hamburger with every bot section; loading never stuck', async () => {
   const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('class="burger"') && html.includes('toggleDrawer(true)'), 'hamburger button');
+  // 2026-12-26: hamburger did nothing because html[dir=rtl] .drawer
+  // (specificity 0,2,1) beat .drawer.show (0,2,0); the closed-state RTL
+  // rule must stay gone and .show must win explicitly.
+  assert.ok(!html.includes('html[dir="rtl"] .drawer{transform:translateX(105%)}'), 'no RTL rule overriding drawer.show');
+  assert.ok(html.includes('html[dir="rtl"] .drawer.show'), 'drawer.show wins in RTL');
+  assert.ok(html.includes("!b.classList.contains('burger')"), 'guard never disables hamburger');
+  // Header: logo only, no side texts. Bottom nav: home centered.
+  assert.ok(!html.includes('class="eyebrow"') && !html.includes('فروشگاه اشتراک و ابزار دیجیتال'), 'header logo only');
+  const tabsLine=html.slice(html.indexOf('const TABS='), html.indexOf('];', html.indexOf('const TABS=')));
+  assert.ok(tabsLine.indexOf("'home'")>tabsLine.indexOf("'cart'") && tabsLine.indexOf("'home'")<tabsLine.indexOf("'services'"), 'home tab centered');
+  assert.ok(!html.includes('سرویس‌های من') && html.includes("'سرویس من'"), 'services renamed');
+  // Admin orders: 5 shown + show-more, like the orders/services page.
+  assert.ok(html.includes('adminOrders.slice(0,window._adminOrdersShown||5)'), 'admin orders capped at 5');
+  assert.ok(html.includes('_adminOrdersShown=(window._adminOrdersShown||5)+5'), 'admin show more +5');
   assert.ok(html.includes('id="drawer"') && html.includes('renderSidebar'), 'sidebar drawer');
-  for (const label of ['خانه','فروشگاه / کاتالوگ','سبد خرید','سرویس‌های من','پروفایل','محبوب‌ها','علاقه‌مندی‌ها','تلگرام','به‌زودی','خریدهای من','پیگیری سفارش','یادآوری تمدید','افزایش اعتبار','کیف پول و گردش حساب','کدهای تخفیف','کارت هدیه','گردونه روزانه','VIP','معرفی دوستان','نرخ‌ها','پیگیری قیمت','کلید API','پشتیبانی','تیکت‌های من','راهنما','پرسش‌های متداول','کانال‌های ما','قوانین','درباره پروبات','وضعیت سیستم','تنظیمات و زبان'])
+  for (const label of ['خانه','فروشگاه / کاتالوگ','سبد خرید','سرویس من','پروفایل','محبوب‌ها','علاقه‌مندی‌ها','تلگرام','به‌زودی','خریدهای من','پیگیری سفارش','یادآوری تمدید','افزایش اعتبار','کیف پول و گردش حساب','کدهای تخفیف','کارت هدیه','گردونه روزانه','VIP','معرفی دوستان','نرخ‌ها','پیگیری قیمت','کلید API','پشتیبانی','تیکت‌های من','راهنما','پرسش‌های متداول','کانال‌های ما','قوانین','درباره پروبات','وضعیت سیستم','تنظیمات و زبان'])
     assert.ok(html.includes(label), 'sidebar item: ' + label);
   for (const view of ['viewSupport','viewTickets','viewTrack','viewRenewals','viewPromo','viewGift','viewSpin','viewVip','viewInvite','viewApi','viewWatch','viewInfo','viewHelp','viewFaq','viewChannels','viewTerms','viewAbout','viewStatus','viewSettings'])
     assert.ok(html.includes('function ' + view), 'view exists: ' + view);

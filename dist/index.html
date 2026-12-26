@@ -54,12 +54,10 @@ header{position:sticky;top:0;z-index:30;padding:calc(8px + env(safe-area-inset-t
   background:color-mix(in srgb,var(--bg) 78%,transparent);
   -webkit-backdrop-filter:blur(20px) saturate(1.5);backdrop-filter:blur(20px) saturate(1.5);
   border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:12px;max-width:680px;margin:auto}
-.logo{position:relative;width:46px;height:46px;flex:none;display:grid;place-items:center}
+.brand{position:relative;display:flex;align-items:center;justify-content:center;max-width:680px;margin:auto;min-height:52px}
+.brand .burger{position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);z-index:2;pointer-events:auto}
+.logo{position:relative;width:52px;height:52px;flex:none;display:grid;place-items:center}
 .logo img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 6px 14px rgba(147,51,234,.45))}
-.eyebrow{font-family:"Inter",sans-serif;font-size:9.5px;font-weight:800;letter-spacing:.34em;color:var(--link);line-height:1}
-h1{font-size:18.5px;font-weight:900;margin:1px 0 0;line-height:1.35}
-.sub{color:var(--hint);font-size:11.5px;line-height:1.5}
 
 main{padding:18px 16px 6px;max-width:680px;margin:auto}
 main>*{animation:fadeUp .5s var(--ease) both}
@@ -306,13 +304,14 @@ nav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-wi
 .drawer-back{position:fixed;inset:0;background:rgba(5,8,16,.55);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);
   z-index:44;opacity:0;pointer-events:none;transition:opacity .25s}
 .drawer-back.show{opacity:1;pointer-events:auto}
-.drawer{position:fixed;top:0;bottom:0;inset-inline-start:0;width:min(320px,86vw);z-index:45;overflow:auto;
+.drawer{position:fixed;top:0;bottom:0;right:0;left:auto;width:min(320px,86vw);z-index:45;overflow:auto;
   background:linear-gradient(180deg,color-mix(in srgb,var(--surface) 88%,var(--bg)),var(--bg));
   border-inline-end:1px solid var(--line);box-shadow:24px 0 60px rgba(0,0,0,.45);
-  transform:translateX(105%);transition:transform .32s var(--ease);
+  transform:translateX(105%);visibility:hidden;pointer-events:none;
+  transition:transform .32s var(--ease),visibility 0s linear .32s;
   padding:calc(14px + env(safe-area-inset-top)) 14px calc(20px + env(safe-area-inset-bottom))}
-html[dir="rtl"] .drawer{transform:translateX(105%)}
-.drawer.show{transform:translateX(0)}
+html[dir="rtl"] .drawer.show,.drawer.show{transform:translateX(0);visibility:visible;pointer-events:auto;
+  transition:transform .32s var(--ease)}
 .drawer-head{display:flex;align-items:center;gap:11px;padding:2px 4px 14px;border-bottom:1px solid var(--line);margin-bottom:10px}
 .drawer-head img{width:42px;height:42px;object-fit:contain}
 .drawer-head b{font-size:16px;font-weight:900;display:block;line-height:1.5}
@@ -333,9 +332,8 @@ html[dir="rtl"] .drawer{transform:translateX(105%)}
 </head>
 <body>
 <header><div class="brand">
-  <button class="burger" aria-label="منوی همه بخش‌ها" onclick="toggleDrawer(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+  <button class="burger" id="burgerBtn" aria-expanded="false" aria-label="منوی همه بخش‌ها" onclick="toggleDrawer(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
   <div class="logo"><img src="logo.png" alt="پروبات" onerror="this.remove()"></div>
-  <div><div class="eyebrow">PROBOT</div><h1>پروبات</h1><div class="sub">فروشگاه اشتراک و ابزار دیجیتال</div></div>
 </div></header>
 <div class="drawer-back" id="drawerBack" onclick="toggleDrawer(false)"></div>
 <aside class="drawer" id="drawer" aria-label="منوی همه بخش‌های پروبات"></aside>
@@ -430,25 +428,27 @@ async function guard(fn){
   if(busy) return; busy = true;
   // Restore each button to ITS prior state: unavailable products etc.
   // must stay disabled after the operation finishes.
-  const btns=[...document.querySelectorAll('button')].filter(b=>!b.closest('#nav'));
+  const btns=[...document.querySelectorAll('button')].filter(b=>!b.closest('#nav')&&!b.closest('#drawer')&&!b.classList.contains('burger'));
   const prior=btns.map(b=>b.disabled);
   btns.forEach(b=>b.disabled=true);
   try{ await fn(); }catch(e){ toast(e.message); }
   finally{ busy=false; btns.forEach((b,i)=>{ if(b.isConnected) b.disabled=prior[i]; }); }
 }
-const TABS=[['home','home','خانه'],['shop','bag','فروشگاه'],['cart','cart','سبد'],['services','spark','سرویس‌های من'],['profile','user','پروفایل']];
+const TABS=[['shop','bag','فروشگاه'],['cart','cart','سبد'],['home','home','خانه'],['services','spark','سرویس من'],['profile','user','پروفایل']];
 function renderNav(){
   const cartCount=S?.cart?.items?.length||0;
   $('#nav').innerHTML=TABS.map(([id,ic,label])=>`<button class="${tab===id?'on':''}" onclick="go('${id}')">${icon(ic)}${id==='cart'&&cartCount?`<span class="navbadge">${fmt(cartCount)}</span>`:''}<span>${label}</span></button>`).join('');
 }
-function go(id){ tab=id; toggleDrawer(false); renderNav(); renderSidebar(); render(); window.scrollTo({top:0}); }
+function go(id){ tab=id; if(id==='admin') window._adminOrdersShown=5; toggleDrawer(false); renderNav(); renderSidebar(); render(); window.scrollTo({top:0}); }
 function goShopCat(id){ tab='shop'; toggleDrawer(false); renderNav(); renderSidebar(); window.scrollTo({top:0}); pickCat(id); }
 function toggleDrawer(open){
+  if(open && !$('#drawer')?.innerHTML) renderSidebar();
   $('#drawer')?.classList.toggle('show',!!open);
   $('#drawerBack')?.classList.toggle('show',!!open);
+  $('#burgerBtn')?.setAttribute('aria-expanded',open?'true':'false');
 }
 const SIDE_SECTIONS=[
-  ['اصلی',[['home','home','خانه'],['shop','bag','فروشگاه / کاتالوگ'],['cart','cart','سبد خرید'],['services','spark','سرویس‌های من'],['profile','user','پروفایل']]],
+  ['اصلی',[['home','home','خانه'],['shop','bag','فروشگاه / کاتالوگ'],['cart','cart','سبد خرید'],['services','spark','سرویس من'],['profile','user','پروفایل']]],
   ['خرید',[['shopcat:popular','flame','محبوب‌ها'],['shopcat:favorites','heart','علاقه‌مندی‌ها'],['shopcat:telegram','send','تلگرام'],['shopcat:coming','clock','به‌زودی'],['orders','receipt','خریدهای من'],['track','search','پیگیری سفارش'],['renewals','repeat','یادآوری تمدید']]],
   ['کیف پول و جوایز',[['topup','plus','افزایش اعتبار'],['wallet','wallet','کیف پول و گردش حساب'],['promo','tag','کدهای تخفیف'],['gift','gift','کارت هدیه'],['spin','refresh','گردونه روزانه'],['vip','gem','VIP'],['invite','users','معرفی دوستان']]],
   ['ابزارها',[['rates','chart','نرخ‌ها'],['watch','eye','پیگیری قیمت'],['api','key','کلید API']]],
@@ -524,7 +524,7 @@ function viewShop(){
   return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن</h2>
   <p>پرداخت دلاری توسط ما انجام می‌شه؛ تو فقط پلن رو انتخاب کن و با کیف پول، استارز یا کریپتو پرداخت کن.</p>
   <div class="row"><button class="ghost" onclick="go('profile')">${icon('wallet')} موجودی: ${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</button>
-  <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button></div></div>
+  <button class="ghost" onclick="go('services')">${icon('spark')} سرویس من</button></div></div>
   <div class="searchwrap" id="searchwrap">${icon('search')}<input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"><button class="searchclear" aria-label="پاک کردن جستجو" onclick="clearSearch()">✕</button></div>
   <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id||(c.id==='group:'+group&&brandCats.some(b=>b.id===cat))?'on':''}" onclick="pickCat('${c.id}')">${c.svg?icon(c.svg,'chip-svg'):''} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>
   ${group==='ai'?`<button class="apibtn ${apiMode?'on':''}" onclick="pickApi()">🔑 کلید API</button>`:''}
@@ -643,7 +643,7 @@ async function buy(id,method){ await guard(async()=>{
   else if(r.usdt){ await refresh(); go('services'); openUsdtSheet('order',r.order); }
   else if(r.paymentUrl){tg.openLink(r.paymentUrl);toast('لینک پرداخت باز شد؛ بعد از پرداخت برگرد و بررسی پرداخت رو بزن.');await refresh();go('services');}
   else if(r.order.status==='paid'){ toast('سفارش پرداخت شد ✅'); await refresh(); go('services'); }
-  else if(r.cardgozarError){ toast('لینک پرداخت ساخته نشد؛ از «سرویس‌های من» دوباره بررسی پرداخت رو بزن.'); await refresh(); go('services'); }
+  else if(r.cardgozarError){ toast('لینک پرداخت ساخته نشد؛ از «سرویس من» دوباره بررسی پرداخت رو بزن.'); await refresh(); go('services'); }
   else { toast(`سفارش ${r.order.id} ثبت شد؛ برای پرداخت به پشتیبانی @${r.support} پیام بده.`); await refresh(); go('services'); }
 }); }
 
@@ -653,7 +653,7 @@ function viewHome(){
   return `<div class="hero"><h2>سلام ${esc(p.user.firstName||'')}</h2>
   <p>موجودی کیف پول: <b>${p.balance==null?'نامشخص':fmt(p.balance)+' تومان'}</b> · سرویس فعال: ${fmt(active)}${pending?` · در انتظار فعال‌سازی: ${fmt(pending)}`:''}</p>
   <div class="row"><button class="ghost" onclick="go('shop')">${icon('bag')} فروشگاه</button>
-  <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button>
+  <button class="ghost" onclick="go('services')">${icon('spark')} سرویس من</button>
 </div></div>
   ${topupSection()}
   <h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
@@ -1041,7 +1041,7 @@ function viewInfo(){
   <button class="ghost" onclick="go('settings')">${icon('gear')} تنظیمات</button></div></div>`;
 }
 function viewHelp(){
-  const rows=[['خانه','موجودی، افزایش اعتبار، نرخ‌ها و محبوب‌ها'],['فروشگاه','کاتالوگ، دسته‌ها، جستجو و فیلتر'],['سبد خرید','خرید چند محصول با کیف پول'],['سرویس‌های من','اشتراک‌های فعال و همه سفارش‌ها'],['پروفایل','کیف پول، وفاداری، رفرال، کارت هدیه و تیکت'],['پشتیبانی','اکانت پشتیبانی، گروه و تیکت'],['نرخ‌ها','ارز، طلا، کریپتو و فارکس'],['پیگیری سفارش','با شماره سفارش مثل #1']];
+  const rows=[['خانه','موجودی، افزایش اعتبار، نرخ‌ها و محبوب‌ها'],['فروشگاه','کاتالوگ، دسته‌ها، جستجو و فیلتر'],['سبد خرید','خرید چند محصول با کیف پول'],['سرویس من','اشتراک‌های فعال و همه سفارش‌ها'],['پروفایل','کیف پول، وفاداری، رفرال، کارت هدیه و تیکت'],['پشتیبانی','اکانت پشتیبانی، گروه و تیکت'],['نرخ‌ها','ارز، طلا، کریپتو و فارکس'],['پیگیری سفارش','با شماره سفارش مثل #1']];
   return `<div class="card"><h3 style="margin-top:0">ℹ️ راهنمای پروبات</h3>
   ${rows.map(([a,b])=>`<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
   <p class="muted">از منوی همبرگری بالای صفحه به همه بخش‌ها دسترسی داری.</p></div>`;
@@ -1052,7 +1052,7 @@ function viewFaq(){
     ['فعال‌سازی چطور انجام می‌شه؟','اشتراک روی اکانت خودت با پرداخت دلاری ما فعال می‌شه. رمزت رو هیچ‌وقت نفرست؛ اگه لازم شد پشتیبانی راهنماییت می‌کنه.'],
     ['قیمت تومان چطور حساب می‌شه؟','قیمت رسمی دلاری + ۱۰٪ سود با نرخ زنده دلار آزاد و بدون رند. استارز، گرام و پریمیوم قیمت ثابت تومانی دارن.'],
     ['کیف پول چیه؟','از افزایش اعتبار شارژش کن و بعد مستقیم از موجودی خرید کن.'],
-    ['سفارشم رو چطور پیگیری کنم؟','از بخش پیگیری سفارش با شماره سفارش (مثل #1) یا از سرویس‌های من.'],
+    ['سفارشم رو چطور پیگیری کنم؟','از بخش پیگیری سفارش با شماره سفارش (مثل #1) یا از سرویس من.'],
     ['بازپرداخت چطوره؟','اگه فعال‌سازی ممکن نباشه، مبلغ کامل به کیف پول برمی‌گرده. برای درخواست با پشتیبانی در تماس باش.'],
   ];
   return `<h3 class="sec"><span class="sec-ic">${icon('help')}</span>پرسش‌های متداول</h3>
@@ -1102,6 +1102,8 @@ async function setLang(lang){ await guard(async()=>{
 function viewAdmin(){
   if(!adminData) return skeletons(4);
   const st=adminData.stats;
+  const adminOrders=adminData.orders||[];
+  const shownAdminOrders=adminOrders.slice(0,window._adminOrdersShown||5);
   return `<div class="statgrid">
   <div class="card"><b>${fmt(st.users)}</b>کاربر شناخته‌شده</div><div class="card"><b>${fmt(st.orders)}</b>کل سفارش</div>
   <div class="card"><b>${fmt(st.paid)}</b>پرداخت‌شده</div><div class="card"><b>${fmt(st.pending)}</b>در انتظار پرداخت</div>
@@ -1143,7 +1145,7 @@ function viewAdmin(){
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🧾 لاگ اقدامات</h3>
   ${(adminData.audit||[]).slice(0,15).map(x=>`<div class="kv"><span>${esc(x.action)}</span><b>${new Date(x.at).toLocaleString('fa-IR')}</b></div>`).join('')||'<p class="muted">لاگی نیست.</p>'}</div>
   <h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>آخرین سفارش‌ها</h3>
-  <div class="list">${adminData.orders.map(o=>orderCard(o,true)).join('')||'<div class="empty">سفارشی نیست.</div>'}</div>`;
+  <div class="list">${shownAdminOrders.map(o=>orderCard(o,true)).join('')||'<div class="empty">سفارشی نیست.</div>'}</div>${adminOrders.length>shownAdminOrders.length?`<div class="row"><button class="ghost" onclick="window._adminOrdersShown=(window._adminOrdersShown||5)+5;render()">نمایش بیشتر (${fmt(adminOrders.length-shownAdminOrders.length)} سفارش دیگر)</button></div>`:''}`;
 }
 async function adminQueue(){ await guard(async()=>{ const r=await call('admin:queue-process'); toast(`صف پیام: ${r.sent} ارسال، ${r.pending} مانده`); adminData=null; await loadAdmin(); }); }
 async function loadAdmin(){ try{ adminData=await call('admin:stats'); }catch(e){ toast(e.message); } render(); }
