@@ -50,12 +50,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .ic-star{width:13px;height:13px;color:var(--gold);fill:currentColor;vertical-align:-2px}
 
 /* header */
-header{position:sticky;top:0;z-index:30;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;
+header{position:sticky;top:0;z-index:30;padding:calc(8px + env(safe-area-inset-top)) 16px 8px;
   background:color-mix(in srgb,var(--bg) 78%,transparent);
   -webkit-backdrop-filter:blur(20px) saturate(1.5);backdrop-filter:blur(20px) saturate(1.5);
   border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:12px;max-width:680px;margin:auto}
-.logo{position:relative;width:47px;height:47px;border-radius:15px;background:var(--grad);
+.logo{position:relative;width:42px;height:42px;border-radius:15px;background:var(--grad);
   display:grid;place-items:center;box-shadow:0 12px 26px -10px rgba(99,102,241,.75),inset 0 1px 0 rgba(255,255,255,.45);overflow:hidden}
 .logo::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.35) 48%,transparent 62%);transform:translateX(-120%);animation:shine 4.5s var(--ease) infinite}
 @keyframes shine{55%,100%{transform:translateX(120%)}}
@@ -106,12 +106,17 @@ select{appearance:none;-webkit-appearance:none;padding-inline-end:34px;
   background-repeat:no-repeat;background-position:left 13px center}
 .searchwrap{position:relative}
 .searchwrap>svg{position:absolute;inset-inline-start:15px;top:50%;transform:translateY(-50%);width:19px;height:19px;color:var(--hint);pointer-events:none}
-.searchwrap input{padding-inline-start:45px;border-radius:18px;padding-block:14.5px}
+.searchwrap input{padding-inline-start:45px;padding-inline-end:44px;border-radius:18px;padding-block:14.5px}
+.searchclear{position:absolute;inset-inline-end:8px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:0;border-radius:50%;background:var(--card2);color:var(--hint);font:inherit;font-size:16px;cursor:pointer;display:none;place-items:center}
+.searchwrap.hasq .searchclear{display:grid}
+.resultmeta{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;color:var(--hint);font-size:12.5px}
+.resultmeta button{border:0;background:none;color:var(--link);font:inherit;font-size:12.5px;font-weight:800;cursor:pointer;padding:6px 2px}
+.gramimg{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;display:block;background:var(--card2)}
 
 /* chips & filters */
 .chips{display:flex;gap:8px;overflow-x:auto;padding:14px 2px 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .chips::-webkit-scrollbar{display:none}
-.chip{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;border:1px solid var(--line);
+.chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;white-space:nowrap;border:1px solid var(--line);
   border-radius:999px;padding-block:7px;padding-inline:9px 14px;background:var(--card);color:var(--text);
   font:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:.2s var(--ease)}
 .chip:active{transform:scale(.96)}
@@ -150,7 +155,7 @@ select{appearance:none;-webkit-appearance:none;padding-inline-end:34px;
 .plogo::after{content:"";position:absolute;inset:0;background:linear-gradient(160deg,rgba(255,255,255,.32),transparent 46%)}
 .plogo.sm{width:42px;height:42px;border-radius:13px;font-size:14px}
 .plogo.lg{width:57px;height:57px;border-radius:17px;font-size:19px}
-.fav{width:35px;height:35px;border-radius:50%;border:1px solid var(--line);background:var(--card2);
+.fav{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--card2);
   display:grid;place-items:center;cursor:pointer;color:var(--hint);transition:.2s var(--ease);padding:0}
 .fav svg{width:17px;height:17px}
 .fav:active{transform:scale(.88)}
@@ -364,7 +369,7 @@ const PALETTES=[
 const seedHash=(v)=>{let h=0;for(const c of String(v||''))h=(h*31+c.charCodeAt(0))>>>0;return h;};
 const paletteFor=(seed)=>PALETTES[seedHash(seed)%PALETTES.length];
 function initialsOf(name){
-  const words=String(name||'?').replace(/[^A-Za-z0-9 ]/g,' ').split(/\s+/).filter(Boolean);
+  const words=String(name||'?').replace(/[^A-Za-z0-9\u0600-\u06FF ]/g,' ').split(/\s+/).filter(Boolean);
   if(!words.length) return 'P';
   return (words.length>1?words[0][0]+words[1][0]:words[0].slice(0,2)).toUpperCase();
 }
@@ -422,7 +427,7 @@ function productCard(p){
   <div class="row"><button class="act" ${p.available?'':'disabled'} onclick="openBuy('${p.id}')">خرید</button>
   <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div></div>`;
   if(isGram(p)) return `<div class="card pcard">
-  <img src="gram-banner.jpg" alt="Gram" style="width:100%;border-radius:12px;display:block">
+  <img class="gramimg" src="gram-banner.jpg" alt="گرام(تون)" loading="lazy" onerror="this.remove()">
   <h3>${fmt(p.tonAmount)} عدد گرام(تون)</h3>
   <div class="muted">${esc(p.descriptionFa||'')}</div>
   <div class="price">${fmt(p.priceToman)} <span class="cur">تومان</span></div>
@@ -434,20 +439,20 @@ function productCard(p){
   <div class="pmeta"><span class="dur">${p.apiInputPer1M!=null?`ورودی $${p.apiInputPer1M} · خروجی $${p.apiOutputPer1M} / ۱ میلیون توکن`:p.duration==='year'?'اشتراک یک‌ساله':p.durationMonths===3?'اشتراک سه‌ماهه':p.durationMonths===6?'اشتراک شش‌ماهه':'اشتراک یک‌ماهه'}</span>${(p.badges||[]).map(b=>`<span class="badgechip">${b==='popular'?'🔥 پرفروش':'🆕 جدید'}</span>`).join('')}${p.sold?`<span class="sold">${icon('flame')} ${fmt(p.sold)} فروش موفق</span>`:''}</div>
   <div class="muted">فعال‌سازی تا ${fmt(p.slaHours||24)} ساعت · ضمانت فعال‌سازی${p.rating&&p.rating.count?` · ⭐ ${p.rating.average}/5 (${fmt(p.rating.count)} رأی)`:''}</div>
   <div class="price">${p.available?(p.priceTon!=null?fmtTon(p.priceTon)+' <span class="cur">TON</span>':fmt(p.priceToman)+' <span class="cur">تومان</span>'):'ناموجود'}</div>
-  <div class="usd">${p.priceTon!=null?fmt(p.priceToman)+' تومان · ':''}$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)} استارز<br>قیمت نهایی با ۱۰٪ سود${p.priceTon!=null?' · نرخ زنده تون':''}</div>
+  <div class="usd">${p.priceTon!=null?fmt(p.priceToman)+' تومان · ':''}$${p.priceUsd} · ${icon('star','ic-star')} ${fmt(p.stars)} استارز<br>قیمت نهایی${p.priceTon!=null?' · نرخ زنده تون':''}</div>
   <div class="row"><button class="act" ${p.available?'':'disabled'} onclick="openBuy('${p.id}')">خرید</button>
   <button class="ghost" ${p.available?'':'disabled'} onclick="addCart('${p.id}')">${icon('plus')} سبد</button></div>
-  <div class="row">${[1,2,3,4,5].map(n=>`<button class="ghost" onclick="rateProduct('${p.id}',${n})">${n}⭐</button>`).join('')}</div></div>`;
+</div>`;
 }
 function viewShop(){
-  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},{id:'telegram',name:'✈️ تلگرام'},...(S.groups||[]).map(g=>({id:'group:'+g.id,name:g.id==='tools'?'🛠️ به‌زودی':g.icon+' '+g.nameFa}))];
+  const cats=[{id:'popular',svg:'flame',name:'محبوب‌ها'},{id:'favorites',svg:'heart',name:'علاقه‌مندی‌ها'},{id:'telegram',name:'✈️ تلگرام'},{id:'coming',name:'⏳ به‌زودی'},...(S.groups||[]).map(g=>({id:'group:'+g.id,name:g.icon+' '+g.nameFa}))];
   const apiMode=cat==='aihub'||String(cat).startsWith('api:');
   const brandCats=group?((S.groups||[]).find(g=>g.id===group)?.brands||[]).map(id=>S.categories.find(c=>c.id===id)).filter(Boolean):[];
   return `<div class="hero"><h2>اشتراکت رو همین‌جا فعال کن</h2>
   <p>پرداخت دلاری توسط ما انجام می‌شه؛ تو فقط پلن رو انتخاب کن و با کیف پول، استارز یا کریپتو پرداخت کن.</p>
   <div class="row"><button class="ghost" onclick="go('profile')">${icon('wallet')} موجودی: ${S.profile.balance==null?'نامشخص':fmt(S.profile.balance)+' تومان'}</button>
   <button class="ghost" onclick="go('services')">${icon('spark')} سرویس‌های من</button></div></div>
-  <div class="searchwrap">${icon('search')}<input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"></div>
+  <div class="searchwrap" id="searchwrap">${icon('search')}<input id="q" placeholder="جستجوی محصول… مثلاً کلاد، اسپاتیفای" oninput="search(this.value)"><button class="searchclear" aria-label="پاک کردن جستجو" onclick="clearSearch()">✕</button></div>
   <div class="chips">${cats.map(c=>`<button class="chip ${cat===c.id||(c.id==='group:'+group&&brandCats.some(b=>b.id===cat))?'on':''}" onclick="pickCat('${c.id}')">${c.svg?icon(c.svg,'chip-svg'):''} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>
   ${group==='ai'?`<button class="apibtn ${apiMode?'on':''}" onclick="pickApi()">🔑 کلید API</button>`:''}
   ${brandCats.length?`<div class="chips">${brandCats.map(c=>`<button class="chip ${cat===c.id?'on':''}" onclick="pickBrand('${c.id}')">${initialTile(c.name)} ${esc(c.nameFa||c.name)}</button>`).join('')}</div>`:''}
@@ -461,8 +466,9 @@ function viewShop(){
       <option value="">هر قیمتی</option><option value="10" ${filter.maxUsd==='10'?'selected':''}>تا $۱۰</option><option value="30" ${filter.maxUsd==='30'?'selected':''}>تا $۳۰</option><option value="100" ${filter.maxUsd==='100'?'selected':''}>تا $۱۰۰</option></select>
   </div>
   ${S.maintenance?'<div class="card">فروشگاه موقتاً در حال تعمیره.</div>':''}
-  ${cat==='telegram'?`<div class="card"><img src="gram-banner.jpg" alt="Gram" style="width:100%;border-radius:12px;display:block"><h3>💎 گرام(تون) دلخواه</h3><p class="muted">دونه‌ای ۲۵۰ هزار تومان، حداقل ۱ عدد.</p><div class="row"><input id="gramCustomAmt" inputmode="numeric" placeholder="تعداد گرام(تون) — حداقل ۱"><button class="act" onclick="openGramCustom()">خرید</button></div></div>`:''}
-  <div class="grid">${products.map(productCard).join('')||'<div class="empty"><span class="big">'+icon('search')+'</span>محصولی با این فیلتر پیدا نشد.</div>'}</div>
+  ${cat==='telegram'?`<div class="card"><img class="gramimg" src="gram-banner.jpg" alt="گرام(تون)" loading="lazy" onerror="this.remove()"><h3>💎 گرام(تون) دلخواه</h3><p class="muted">دونه‌ای ۲۵۰ هزار تومان، حداقل ۱ عدد.</p><div class="row"><input id="gramCustomAmt" inputmode="numeric" placeholder="تعداد گرام(تون) — حداقل ۱"><button class="act" onclick="openGramCustom()">خرید</button></div></div>`:''}
+  ${cat==='coming'?comingSoonSection():`<div class="resultmeta"><span>${fmt(products.length)} محصول</span>${(filter.duration||filter.sort||filter.maxUsd)?'<button onclick="clearFilters()">پاک کردن فیلترها</button>':''}</div>
+  <div class="grid">${products.map(productCard).join('')||'<div class="empty"><span class="big">'+icon('search')+'</span>محصولی با این فیلتر پیدا نشد.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="clearFilters()">پاک کردن فیلترها</button></div>'}</div>`}
   <p class="muted">خدمت فعال‌سازی اشتراک: قیمت رسمی + ۱۰٪ سود، با نرخ زنده دلار بازار آزاد و بدون رند؛ محصولات تلگرام با نرخ زنده تون.</p>`;
 }
 let catalogSeq = 0;
@@ -477,8 +483,15 @@ async function pickBrand(id){ cat=id; $('#app').innerHTML=skeletons(4); try{ awa
 async function pickApi(){ cat='aihub'; group='ai'; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
 async function pickApiCompany(id){ cat='api:'+id; group='ai'; $('#app').innerHTML=skeletons(4); try{ await loadCatalog(); }catch(e){ toast(e.message); render(); } }
 async function setFilter(k,v){ filter[k]=v; try{ await loadCatalog(); }catch(e){ toast(e.message); } }
+async function clearFilters(){ filter={duration:'',sort:'',maxUsd:''}; try{ await loadCatalog(); }catch(e){ toast(e.message); } }
+function clearSearch(){ const el=$('#q'); if(el)el.value=''; $('#searchwrap')?.classList.remove('hasq'); loadCatalog().catch(e=>toast(e.message)); }
+function comingSoonSection(){
+  const vn=((S.groups||[]).find(g=>g.id==='virtualnumbers')?.brands||[]).map(id=>S.categories.find(c=>c.id===id)).filter(Boolean);
+  return `<div class="card"><h3>⏳ به‌زودی</h3><p class="muted">شماره مجازی هنوز باز نشده؛ کشورها اینان و به‌زودی اضافه می‌شن. برای خبر شدن، توی بات از همین بخش «وقتی باز شد خبرم کن» رو بزن.</p>
+  <div class="chips">${vn.map(c=>`<span class="chip">${c.icon} ${esc(c.nameFa||c.name)}</span>`).join('')}</div></div>`;
+}
 let searchTimer;
-function search(q){ clearTimeout(searchTimer); const seq=++catalogSeq; searchTimer=setTimeout(async()=>{
+function search(q){ $('#searchwrap')?.classList.toggle('hasq',!!q); clearTimeout(searchTimer); const seq=++catalogSeq; searchTimer=setTimeout(async()=>{
   try{ const r=await call('catalog',{query:q,...filter}); if(seq!==catalogSeq) return; products=r.products; render();
     const el=$('#q'); if(el){ el.value=q; el.focus(); el.setSelectionRange(q.length,q.length); } }
   catch(e){ toast(e.message); } },350); }
@@ -522,6 +535,7 @@ function openBuy(id){
   <button class="ghost" onclick="applyPromo('${p.id}')">اعمال کد</button></div>
   <p class="muted" id="promoMsg"></p>
   ${p.category==='telegram'?`<div class="row"><input id="targetUsername" placeholder="${isGram(p)?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر':'آیدی اکانت مقصد، مثال @username'}" autocomplete="off"></div><div class="row"><button class="method" onclick="useOwnUsername()">✅ برای همین اکانت ${isGram(p)?'ارسال':'فعال'} کن${S.profile.user.username?' (@'+esc(S.profile.user.username)+')':''}</button></div><p class="muted">⚠️ آیدی رو دقیق بررسی کن؛ ${isGram(p)?'ارسال':'فعال‌سازی'} برای همین اکانت انجام می‌شه و آیدی اشتباه یا تغییرش بعد از خرید ممکنه قابل برگشت نباشه.</p>`:''}
+  <div class="kv"><span>امتیاز خریداران</span><span>${[1,2,3,4,5].map(n=>`<button class="ghost" style="padding:4px 9px" onclick="rateProduct('${p.id}',${n})">${n}⭐</button>`).join(' ')}</span></div>
   <p class="muted">روش پرداخت رو انتخاب کن:</p>
   ${METHODS.filter(([m])=>!isGram(p)||!['ton','stars'].includes(m)).map(([m,ic,t,d])=>`<button class="method" data-m="${m}" onclick="buy('${p.id}','${m}')"><span class="ic">${icon(ic)}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
   <div class="row"><button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
@@ -571,7 +585,8 @@ function viewHome(){
   ${topupSection()}
   <h3 class="sec"><span class="sec-ic">${icon('chart')}</span>نرخ‌ها</h3>${viewRates()}
   <h3 class="sec"><span class="sec-ic">${icon('flame')}</span>محبوب‌ها</h3>
-  <div class="grid">${S.popular.slice(0,10).map(productCard).join('')}</div>
+  <div class="grid">${S.popular.slice(0,6).map(productCard).join('')}</div>
+  <div class="row"><button class="ghost" onclick="go('shop')">مشاهده همه محصولات</button></div>
   ${p.orders?.length?`<h3 class="sec"><span class="sec-ic">${icon('receipt')}</span>آخرین سفارش</h3><div class="list">${orderCard(p.orders[0])}</div>`:''}`;
 }
 let serviceFilter='all';

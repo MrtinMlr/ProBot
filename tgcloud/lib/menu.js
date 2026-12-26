@@ -470,10 +470,11 @@ export function shopView(lang = 'fa', recentProducts = []) {
     [cb(fa?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(fa?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')],
   ];
   // Telegram keeps its place inside Social, but also gets a direct
-  // catalog button (Martin, 2026-12-26). Social + Tools sit side by
-  // side in the bottom group row; Tools is labelled coming soon.
-  rows.push([cb(fa?'✈️ تلگرام':'✈️ Telegram', 'shop:cat:telegram', 'primary')]);
-  const groupBtn = (g) => cb(g.id === 'tools' ? (fa ? '🛠️ به‌زودی' : '🛠️ Coming soon') : `${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary');
+  // catalog button (Martin, 2026-12-26). Coming soon is its OWN button
+  // next to Telegram; Tools keeps its own name (Martin corrected the
+  // earlier relabel the same day). Social + Tools side by side below.
+  rows.push([cb(fa?'⏳ به‌زودی':'⏳ Coming soon', 'shop:coming', 'primary'), cb(fa?'✈️ تلگرام':'✈️ Telegram', 'shop:cat:telegram', 'primary')]);
+  const groupBtn = (g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary');
   const byId = Object.fromEntries(SHOP_GROUPS.map((g) => [g.id, g]));
   // RTL: the second button in a row renders on the right.
   rows.push([byId.virtualnumbers, byId.ai].filter(Boolean).map(groupBtn));
@@ -493,6 +494,19 @@ export function shopGroupView(group, lang = 'fa') {
     rows.push(brands.slice(i, i + 2).map((c) => cb(`${c.icon} ${fa ? (FA_CAT[c.id] ?? c.nameFa ?? c.name) : c.name}`, `shop:cat:${c.id}`, 'primary')));
   rows.push(navRow(lang, 'shop'));
   return { text: `${group.icon} ${fa ? group.nameFa : group.name}\n\n${fa ? 'یه برند رو انتخاب کن:' : 'Pick a brand:'}`,
+    reply_markup: { inline_keyboard: rows } };
+}
+
+// Brands with no products yet (virtual numbers today): the separate
+// Coming soon button lands here; each brand opens its notify-me page.
+export function shopComingSoonView(lang = 'fa') {
+  const fa = lang === 'fa';
+  const brands = SHOP_CATEGORIES.filter((c) => c.id !== 'aihub' && !shopProducts(c.id).length);
+  const rows = [];
+  for (let i = 0; i < brands.length; i += 2)
+    rows.push(brands.slice(i, i + 2).map((c) => cb(`${c.icon} ${fa ? (c.nameFa ?? c.name) : c.name}`, `shop:cat:${c.id}`, 'primary')));
+  rows.push(navRow(lang, 'shop'));
+  return { text: fa ? '⏳ به‌زودی\n\nاین بخش‌ها هنوز باز نشدن؛ روی هرکدوم بزنی می‌تونی فعال کنی که وقتی باز شد خبرت کنیم:' : '⏳ Coming soon\n\nThese sections are not open yet; tap one to get notified when it launches:',
     reply_markup: { inline_keyboard: rows } };
 }
 

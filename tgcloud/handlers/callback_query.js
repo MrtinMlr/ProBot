@@ -1,7 +1,7 @@
 import { api } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, profileView, profileGroupView, inviteView, channelsView, supportView,
-  helpView, settingsView, shopView, shopGroupView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, starsCustomPromptView, gramCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
+  helpView, settingsView, shopView, shopGroupView, shopComingSoonView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, starsCustomPromptView, gramCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, tonOrderView, tonTopupView, usdtOrderView, usdtTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
   searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
@@ -821,7 +821,8 @@ export default async function (payload) {
   const sub=/^shop:(?:refresh:)?sub:([a-z0-9]+)$/.exec(data??'');
   const prod=/^shop:(?:refresh:)?product:([a-z0-9_-]+)$/.exec(data??'');
   const grp=/^shop:group:([a-z]+)$/.exec(data??'');
-  if(!view && grp && shopGroup(grp[1])) view=shopGroupView(shopGroup(grp[1]),lang);
+  if(!view && data==='shop:coming') view=shopComingSoonView(lang);
+  else if(!view && grp && shopGroup(grp[1])) view=shopGroupView(shopGroup(grp[1]),lang);
   else if(!view && data==='shop:refresh:aihub') view=await shopAiHubView(lang);
   else if(!view && sub && aiSubcategory(sub[1])) view=await shopProductListView(`🔑 ${lang==='fa'?'کلید API':'API KEYS'} ${lang==='fa'?aiSubcategory(sub[1]).nameFa:aiSubcategory(sub[1]).name}`,shopProducts('aihub',sub[1]),lang,'shop:cat:aihub');
   else if(!view && prod && shopProduct(prod[1])) { await recordRecentView(user.id, prod[1]); view=await shopProductView(shopProduct(prod[1]),lang,await getBotUsername(),(await getFavorites(user.id)).includes(prod[1])); }

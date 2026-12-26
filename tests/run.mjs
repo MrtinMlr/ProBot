@@ -12,7 +12,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopComingSoonView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -920,15 +920,31 @@ await test('recently viewed: max 2 green paired side-by-side in catalog above ca
   for (const b of recentRows[0]) assert.equal(b.style, 'success', 'green');
   assert.deepEqual(recentRows[0].map(b=>b.callback_data),
     ['shop:product:netflix-standard','shop:product:claude-pro']);
-  // Catalog layout (Martin 2026-12-26): Telegram direct button, Social +
-  // Tools(coming soon) side by side in the bottom group row, Telegram
-  // still inside Social.
+  // Catalog layout (Martin 2026-12-26, corrected same day): Telegram
+  // direct button with a SEPARATE Coming soon button beside it; Tools
+  // keeps its own name; Social + Tools side by side; Telegram still
+  // inside Social.
   const flat = rows.flat();
   assert.ok(flat.some(b=>b.callback_data==='shop:cat:telegram' && /تلگرام/.test(b.text)), 'telegram button in catalog');
   assert.ok(brandsInGroup('social').some(c=>c.id==='telegram'), 'telegram still inside social');
+  const tgRow = rows.find(r=>r.some(b=>b.callback_data==='shop:cat:telegram'));
+  assert.deepEqual(tgRow.map(b=>b.callback_data).sort(), ['shop:cat:telegram','shop:coming'], 'coming soon is its own button beside telegram');
+  assert.match(tgRow.find(b=>b.callback_data==='shop:coming').text, /به‌زودی/);
   const stRow = rows.find(r=>r.some(b=>b.callback_data==='shop:group:social'));
   assert.deepEqual(stRow.map(b=>b.callback_data).sort(), ['shop:group:social','shop:group:tools'], 'social+tools side by side');
-  assert.match(stRow.find(b=>b.callback_data==='shop:group:tools').text, /به‌زودی/, 'tools labelled coming soon');
+  assert.match(stRow.find(b=>b.callback_data==='shop:group:tools').text, /ابزارها/, 'tools label restored');
+  assert.doesNotMatch(stRow.find(b=>b.callback_data==='shop:group:tools').text, /به‌زودی/, 'tools is not renamed coming soon');
+  // Coming soon page lists product-less brands (virtual numbers) with
+  // notify pages behind each.
+  const coming = shopComingSoonView('fa');
+  const comingBtns = coming.reply_markup.inline_keyboard.flat();
+  assert.ok(comingBtns.some(b=>b.callback_data==='shop:cat:vn-usa'), 'coming soon lists virtual-number brands');
+  assert.ok(!comingBtns.some(b=>b.callback_data==='shop:cat:chatgpt'), 'live brands not in coming soon');
+  // Mini App: tools chip label back, separate coming chip, decluttered card.
+  const html = (await import('node:fs')).readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
+  assert.ok(!html.includes("g.id==='tools'?'🛠️ به‌زودی'"), 'miniapp tools chip not renamed');
+  assert.ok(html.includes("{id:'coming',name:'⏳ به‌زودی'}"), 'miniapp separate coming soon chip');
+  assert.ok(!html.includes('قیمت نهایی با ۱۰٪ سود'), 'no margin wording on product card');
   // handler records a view on product tap
   await callbackHandler({ id:'cbR', data:'shop:product:duolingo-super', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
   assert.equal((await getRecentViewed(uid))[0], 'duolingo-super');
