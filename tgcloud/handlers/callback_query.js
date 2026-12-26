@@ -15,7 +15,7 @@ import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending } from '../lib/orders.js';
+import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, expirePendingOrders } from '../lib/orders.js';
 import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired, starsForTopupToman } from '../lib/wallet.js';
@@ -53,7 +53,7 @@ async function notifyCardGozarError(kind, record, user, error) {
   try {
     await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
       '⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود', '',
-      `🧾 ${kind === 'order' ? 'سفارش' : 'شارژ'}: ${record.id}`,
+      `🧾 ${kind === 'order' ? 'سفارش' : 'شارژ'}: ${kind === 'order' ? orderLabel(record) : record.id}`,
       `👤 مشتری: ${user.username ? '@' + user.username : user.id}`,
       `❌ خطا: ${error?.code ?? 'UNKNOWN'}${error?.status ? ` (HTTP ${error.status})` : ''}`,
       ...(error?.providerCode ? [`🔎 کد درگاه: ${error.providerCode}`] : []),
@@ -144,7 +144,7 @@ async function notifyCardGozarPaid(kind, record, user) {
   try {
     await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
       kind === 'order' ? '✅ پرداخت کارت‌به‌کارت سفارش تأیید شد' : '✅ پرداخت کارت‌به‌کارت شارژ تأیید شد', '',
-      `🧾 شماره: ${record.id}`,
+      `🧾 شماره: ${kind === 'order' ? orderLabel(record) : record.id}`,
       ...(kind === 'order' ? [`🛍 محصول: ${record.nameFa}`, ...(record.targetWallet?[`👛 کیف پول مقصد: ${record.targetWallet}`]:record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])] : []),
       `💵 مبلغ: ${(kind === 'order' ? record.priceToman : record.amountToman).toLocaleString('en-US')} تومان`,
       `👤 مشتری: ${user.username ? '@' + user.username : (record.username ? '@' + record.username : '—')}`,
@@ -174,7 +174,7 @@ async function attachTonTopup(topup, rates=null){
 async function notifyTonPaid(kind, record, user){
   try{ await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
     kind==='order'?'✅ پرداخت TON سفارش تأیید شد':'✅ پرداخت TON شارژ تأیید شد','',
-    `🧾 شماره: ${record.id}`,
+    `🧾 شماره: ${kind === 'order' ? orderLabel(record) : record.id}`,
     ...(kind==='order'?[`🛍 محصول: ${record.nameFa}`,...(record.targetWallet?[`👛 کیف پول مقصد: ${record.targetWallet}`]:record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])]:[]),
     `💎 مبلغ: ${record.tonAmount ?? ''} TON`,
     `👤 مشتری: ${user.username?'@'+user.username:(record.username?'@'+record.username:'—')}`,
@@ -203,7 +203,7 @@ async function attachUsdtTopup(topup, rates=null){
 async function notifyUsdtPaid(kind, record, user){
   try{ await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
     kind==='order'?'✅ پرداخت تتر (USDT روی TON) سفارش تأیید شد':'✅ پرداخت تتر (USDT روی TON) شارژ تأیید شد','',
-    `🧾 شماره: ${record.id}`,
+    `🧾 شماره: ${kind === 'order' ? orderLabel(record) : record.id}`,
     ...(kind==='order'?[`🛍 محصول: ${record.nameFa}`,...(record.targetWallet?[`👛 کیف پول مقصد: ${record.targetWallet}`]:record.targetUsername?[`👤 اکانت مقصد: @${record.targetUsername}`]:[])]:[]),
     `🟢 مبلغ: ${record.usdtAmount ?? ''} USDT`,
     `👤 مشتری: ${user.username?'@'+user.username:(record.username?'@'+record.username:'—')}`,
@@ -278,7 +278,7 @@ export default async function (payload) {
     'shop:refresh': async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
     credit: async () => addFundsView(lang, await getBalance(user.id)),
-    purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
+    purchases: async () => { await ensureOrderDisplayNumbers().catch(() => 0); const r = await listOrdersResult(user.id); return purchasesView(r.error ? r.orders : await expirePendingOrders(user.id, r.orders), lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
     promo: async () => promoView(lang, await listReferralCodes(user.id)),
     apikey: () => apiKeyView(lang),
@@ -304,7 +304,7 @@ export default async function (payload) {
     'favorites:profile': () => favoritesView(user.id, lang, 'profile'),
     ticket: async () => ticketsView(await listUserTickets(user.id), lang),
     'ticket:new': async () => { await setTicketWaiting(user.id); return ticketPromptView(lang); },
-    renewals: async () => renewalsView(await listOrders(user.id), lang),
+    renewals: async () => { await ensureOrderDisplayNumbers().catch(() => 0); return renewalsView(await listOrders(user.id), lang); },
     spin: async () => spinView(await spinStatus(user.id), lang),
     gift: async () => giftCardView(lang, await getBalance(user.id), await listUserGiftCards(user.id).catch(() => [])),
     'gift:redeem': async () => { await setGiftWaiting(user.id); return giftPromptView(lang); },
@@ -379,7 +379,7 @@ export default async function (payload) {
   const cartRemove=/^cart:remove:(\d+)$/.exec(data);
   const watchAdd=/^watch:add:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
   const watchRemove=/^watch:remove:(USD|GOLD18|BTC|ETH|TON)$/.exec(data);
-  if (purchasesPage) { const r=await listOrdersResult(user.id); view=purchasesView(r.orders, lang, r.error, Number(purchasesPage[1])); }
+  if (purchasesPage) { await ensureOrderDisplayNumbers().catch(() => 0); const r=await listOrdersResult(user.id); view=purchasesView(r.error ? r.orders : await expirePendingOrders(user.id, r.orders), lang, r.error, Number(purchasesPage[1])); }
   else if (topupsPage) { const w=await getWallet(user.id); view=topupsView(w.topups, lang, w.balance, Number(topupsPage[1])); }
   else if (favToggle && shopProduct(favToggle[1])) {
     if (!await featureOn('favorites')) view={text:lang==='fa'?'❤️ علاقه‌مندی‌ها موقتاً غیرفعاله.':'❤️ Favorites are temporarily disabled.',reply_markup:mainMenu(lang)};
@@ -395,7 +395,7 @@ export default async function (payload) {
     else { const r=await addReview(user.id, reviewRate[1], Number(reviewRate[2]));
       view={text:r?(lang==='fa'?`✅ امتیازت ثبت شد. میانگین محصول: ${r.average}/5 (${r.count} رأی)`:`✅ Rating saved. Product average: ${r.average}/5 (${r.count})`):(lang==='fa'?'❌ ثبت امتیاز انجام نشد.':'❌ Could not save rating.'),reply_markup:mainMenu(lang)}; } }
   else if (faqM) view=faqView(lang, Number(faqM[1]));
-  else if (trackM) view=trackOrderView(await getOrder(user.id, trackM[1]), lang);
+  else if (trackM) { await ensureOrderDisplayNumbers().catch(() => 0); const o=await getOrder(user.id, trackM[1]); view=trackOrderView(o ? (await expirePendingOrders(user.id, [o]))[0] : null, lang); }
   else if (cartAdd && isProductAvailable(shopProduct(cartAdd[1]))) { const r=await addToCart(user.id, cartAdd[1]);
     view = r.error ? { text: lang==='fa'?'❌ سبد خرید موقتاً قابل ذخیره نیست. دوباره تلاش کن.':'❌ Cart could not be saved. Try again.', reply_markup:{inline_keyboard:[navRow(lang,'shop')]} }
       : await cartViewFor(user, lang); }
@@ -437,7 +437,7 @@ export default async function (payload) {
         if (method==='support') for (const o of r.orders) await notifyPendingOrder(api, o, user);
         if (method==='wallet') for (const o of r.orders) await notifyPaidOrder(api, o, user);
         await clearCart(user.id);
-        view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`),'',
+        view={ text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${orderLabel(o)} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`),'',
           method==='wallet'?(lang==='fa'?'از کیف پول پرداخت شد و فعال‌سازی شروع می‌شود.':'Paid from wallet; activation will start.'):(lang==='fa'?'شماره سفارش‌ها رو به پشتیبانی بفرست تا پرداخت رو تکمیل کنی.':'Send the order IDs to support to complete payment.')].join('\n'),
           reply_markup:{inline_keyboard:[navRow(lang,'purchases')]}};
       }
@@ -492,7 +492,7 @@ export default async function (payload) {
         order=confirmed.order ?? order;
         if(confirmed.code==='PAID_AFTER_EXPIRY'&&!order.cardgozarExpiredAlertAt){
           await updateOrder(user.id,order.id,{cardgozarExpiredAlertAt:Date.now()});
-          try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n💵 ${order.priceToman.toLocaleString('en-US')} تومان\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
+          try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت سفارش منقضی/لغوشده دریافت شد\n🧾 ${orderLabel(order)}\n💵 ${order.priceToman.toLocaleString('en-US')} تومان\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
         }
         if(confirmed.newlyPaid) await notifyCardGozarPaid('order',order,user);
         view=cardGozarOrderView(order,lang,confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام از کارت‌گذر انجام نشد؛ پرداختت ثبت نشده فرض نمی‌شه. چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ Could not query CardGozar; your payment is not assumed lost. Tap Check payment again shortly.'):(fa?'⏳ کارت‌گذر هنوز پرداختی برای این فاکتور ثبت نکرده. اگه تازه پرداخت کردی، چند دقیقه بعد دوباره بررسی کن.':'⏳ CardGozar has not recorded a payment for this invoice yet. If you just paid, check again in a few minutes.')));
@@ -544,7 +544,7 @@ export default async function (payload) {
           order=confirmed.order ?? order;
           if(confirmed.code==='PAID_AFTER_EXPIRY'&&!order.tonExpiredAlertAt){
             await updateOrder(user.id,order.id,{tonExpiredAlertAt:Date.now()});
-            try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت TON سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
+            try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت TON سفارش منقضی/لغوشده دریافت شد\n🧾 ${orderLabel(order)}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
           }
           if(confirmed.newlyPaid) await notifyTonPaid('order',order,user);
           view=tonOrderView(order,lang,confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام آن‌چین انجام نشد؛ پرداختت ثبت نشده فرض نمی‌شه. چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ On-chain query failed; tap Check payment again shortly.'):(fa?'⏳ هنوز انتقالی با این مبلغ و کامنت روی شبکه TON پیدا نشد. اگه تازه پرداخت کردی، چند ثانیه بعد دوباره بررسی کن و مطمئن شو کامنت دقیقاً شماره سفارشه.':'⏳ No transfer with this amount and comment found on TON yet. Check again shortly.')));
@@ -589,7 +589,7 @@ export default async function (payload) {
           order=confirmed.order ?? order;
           if(confirmed.code==='PAID_AFTER_EXPIRY'&&!order.usdtExpiredAlertAt){
             await updateOrder(user.id,order.id,{usdtExpiredAlertAt:Date.now()});
-            try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت تتر سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
+            try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت تتر سفارش منقضی/لغوشده دریافت شد\n🧾 ${orderLabel(order)}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}
           }
           if(confirmed.newlyPaid) await notifyUsdtPaid('order',order,user);
           view=usdtOrderView(order,lang,confirmed.ok?null:(!verification.ok?(fa?'⚠️ استعلام آن‌چین انجام نشد؛ پرداختت ثبت نشده فرض نمی‌شه. چند ثانیه بعد دوباره «بررسی پرداخت» رو بزن.':'⚠️ On-chain query failed; tap Check payment again shortly.'):(fa?'⏳ هنوز انتقال تتری با این مبلغ و کامنت روی شبکه TON پیدا نشد. اگه تازه پرداخت کردی، چند ثانیه بعد دوباره بررسی کن و مطمئن شو کامنت دقیقاً شماره سفارشه و شبکه TON بوده.':'⏳ No USDT transfer with this amount and comment found on TON yet. Check again shortly.')));
@@ -677,7 +677,7 @@ export default async function (payload) {
       await api.sendInvoice({
         chat_id: chatId,
         title: lang==='fa' ? 'پرداخت با استارز تلگرام' : 'Telegram Stars payment',
-        description: `${lang==='fa'?order.nameFa:order.nameEn} · ${order.id}`,
+        description: `${lang==='fa'?order.nameFa:order.nameEn} · ${orderLabel(order)}`,
         payload: order.id,
         provider_token: '',
         currency: 'XTR',
@@ -685,13 +685,24 @@ export default async function (payload) {
       });
       return;
     }
-    if(starsAct[1]==='cancel' && order && order.status==='pending_payment'){
-      const cancelled=await updateOrder(user.id,order.id,{status:'cancelled',cancelledAt:Date.now()});
-      view=starsStatusView(cancelled,lang);
+    if(starsAct[1]==='cancel' && order){
+      const r=await cancelOrder(user.id,order.id,{by:'customer'});
+      view=starsStatusView(r.order ?? order,lang);
     } else {
       view=starsStatusView(order,lang);
     }
     try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{}
+    return;
+  }
+  const orderCancelM=/^order:cancel:([A-Za-z0-9-]+)$/.exec(data??'');
+  if(orderCancelM){
+    const r=await cancelOrder(user.id,orderCancelM[1],{by:'customer'});
+    const o=r.order ?? await getOrder(user.id,orderCancelM[1]);
+    view=o ? trackOrderView(o,lang) : trackOrderView(null,lang);
+    if(r.ok && !r.already) view={...view,text:(lang==='fa'?'❌ سفارش لغو شد.\n\n':'❌ Order cancelled.\n\n')+view.text};
+    else if(!r.ok && r.code==='NOT_PENDING') view={...view,text:(lang==='fa'?'⚠️ فقط سفارش در انتظار پرداخت قابل لغوه.\n\n':'⚠️ Only pending orders can be cancelled.\n\n')+view.text};
+    else if(!r.ok && r.code==='EXPIRED') view={...view,text:(lang==='fa'?'⌛ این سفارش منقضی شده.\n\n':'⌛ This order expired.\n\n')+view.text};
+    try{await editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}}
     return;
   }
   const tgSelf=/^shop:tgself:(card|wallet|stars|usdt|ton):([a-z0-9_-]+)$/.exec(data??'');

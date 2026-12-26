@@ -1,7 +1,7 @@
 import { kv } from 'sdk';
 import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN_ACCOUNT_AGE_MS, REFERRAL_DAILY_REWARD_CAP, GIFT_CARD_MIN_TOMAN, GIFT_CARD_MAX_TOMAN, SPIN_PRIZES, VIP_DISCOUNT_PERCENT } from './config.js';
 import { creditWallet, debitWallet, debitWalletClawback, refundWallet, getBalance, getWallet, randomId, tehranDayStart } from './wallet.js';
-import { getOrder } from './orders.js';
+import { getOrder, orderLabel } from './orders.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
 import { withLock } from './reliability.js';
@@ -544,7 +544,7 @@ export function orderInvoiceText(order, lang = 'fa') {
   const snap = order.productSnapshot ?? {};
   const lines = [
     fa ? 'فاکتور پروبات' : 'ProBot invoice', '━━━━━━━━━━━━━━━',
-    `${fa ? 'شماره سفارش' : 'Order ID'}: ${order.id}`,
+    `${fa ? 'شماره سفارش' : 'Order ID'}: ${orderLabel(order)}`,
     `${fa ? 'محصول' : 'Product'}: ${fa ? order.nameFa : order.nameEn}`,
     `${fa ? 'قیمت رسمی' : 'Official price'}: $${snap.listPriceUsd ?? '—'}`,
     `${fa ? 'کارمزد خدمت' : 'Service margin'}: ${Math.round((order.serviceMargin ?? 0.2) * 100)}%`,
@@ -575,7 +575,7 @@ export function toCsv(rows = [], columns = []) {
   return [head, ...body].join('\r\n') + '\r\n';
 }
 export const ordersCsv = (orders = []) => toCsv(orders, [
-  { key: 'id', label: 'order_id' }, { key: 'userId', label: 'user_id' }, { key: 'username' },
+  { label: 'order_no', value: (o) => o.displayNo ? `#${o.displayNo}` : '' }, { key: 'id', label: 'order_id' }, { key: 'userId', label: 'user_id' }, { key: 'username' },
   { key: 'productId', label: 'product_id' }, { key: 'nameEn', label: 'product' },
   { key: 'priceUsd', label: 'price_usd' }, { key: 'priceToman', label: 'price_toman' },
   { key: 'status' }, { key: 'activationStatus', label: 'activation_status' },

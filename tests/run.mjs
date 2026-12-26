@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { __test, kv } from './sdk-stub.mjs';
 import { rateCategoryView, fetchJsonWithRetry, getTonUsd, getPricingRates, getUsdToman } from '../tgcloud/lib/rates.js';
 import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, shopGroup, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
@@ -7,7 +8,7 @@ import {
   claimChargeId, getBalance,
   DAILY_TOPUP_LIMIT_TOMAN, DAILY_DEBIT_LIMIT_TOMAN,
 } from '../tgcloud/lib/wallet.js';
-import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts, getOrder, listAllOrders, rebuildOrderIndex } from '../tgcloud/lib/orders.js';
+import { createOrder, orderFulfillmentStatus, updateOrder, listOrdersResult, soldCounts, getOrder, listAllOrders, rebuildOrderIndex, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, getOrderByRef } from '../tgcloud/lib/orders.js';
 import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../tgcloud/lib/checkout.js';
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
@@ -429,9 +430,9 @@ await test('round6: system status, invoice text, CSV export guards', async () =>
   assert.equal(tampered.usdTomanRate, 289500, 'price lock snapshot immutable');
   assert.equal(tampered.discount, 0);
   const inv = orderInvoiceText(order, 'fa');
-  assert.match(inv, /فاکتور پروبات/); assert.match(inv, /289,500/); assert.match(inv, new RegExp(order.id));
+  assert.match(inv, /فاکتور پروبات/); assert.match(inv, /289,500/); assert.match(inv, new RegExp('#' + order.displayNo)); assert.ok(!inv.includes(order.id), 'invoice shows #n, not internal id');
   const csv = ordersCsv([{ id: 'PB-1', userId: 1, username: '=cmd', nameEn: 'a,"b"', priceUsd: 24, status: 'paid', createdAt: Date.now() }]);
-  assert.match(csv, /order_id,user_id/);
+  assert.match(csv, /order_no,order_id,user_id/);
   assert.match(csv, /'=cmd/, 'formula injection guard');
   assert.match(csv, /"a,""b""/);
   assert.match(usersCsv([{ id: 2, username: 'u', firstSeen: Date.now() }]), /user_id,username/);
@@ -583,7 +584,7 @@ await test('round7: admin /paid confirms manual order + topup, direct PB trackin
   await messageHandler({ chat: { id: 106, type: 'private' }, from: { id: 106 }, text: o.id.toLowerCase() });
   const track = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === 106).at(-1);
   assert.match(track.payload.text, /پیگیری سفارش/);
-  assert.match(track.payload.text, new RegExp(o.id));
+  assert.match(track.payload.text, new RegExp('#' + o.displayNo));
 });
 
 
@@ -1852,7 +1853,7 @@ await test('security: expired Stars order/topup payment alerts admin once', asyn
     successful_payment: { invoice_payload: o.id, currency: 'XTR', total_amount: 500, telegram_payment_charge_id: 'ch-expired-order' } };
   await messageHandler(pay);
   await messageHandler(pay); // redelivery: no second admin alert
-  const alerts = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === ADMIN_CHAT_ID && /ثبت نشد/.test(c.payload.text) && c.payload.text.includes(o.id));
+  const alerts = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === ADMIN_CHAT_ID && /ثبت نشد/.test(c.payload.text) && c.payload.text.includes('#' + o.displayNo));
   assert.equal(alerts.length, 1, 'one admin alert for expired order payment');
   const tu = await createTopup({ id: 1903 }, 500000, 100000, 10);
   const w = __test.store.get('wallet:1903');
@@ -2365,6 +2366,122 @@ await test('admin: gateway-paid pending order activates after re-verify; manual 
   // Non-admin cannot mark paid.
   await assert.rejects(appEndpoint({action:'admin:mark-paid',orderId:'PB-MANUAL2'}, {initData:{user:{id:uid}}}), /ادمین/);
 });
+
+
+await test('order numbers: sequential #1 #2, legacy backfill chronological, internal id kept', async () => {
+  const a = await createOrder({ id: 4701 }, shopProduct('claude-pro'), 100000, { paymentMethod: 'card' });
+  const b = await createOrder({ id: 4702 }, shopProduct('chatgpt-plus'), 100000, { paymentMethod: 'card' });
+  assert.equal(a.displayNo, 1); assert.equal(b.displayNo, 2);
+  assert.equal(orderLabel(a), '#1'); assert.match(a.id, /^PB-/);
+  assert.equal((await listAllOrders(10)).find((o) => o.id === b.id).displayNo, 2, 'index carries displayNo');
+  // Immutable once assigned.
+  const hacked = await updateOrder(4701, a.id, { displayNo: 99 });
+  assert.equal(hacked.displayNo, 1);
+  assert.equal((await getOrderByRef(4701, '#1')).id, a.id);
+  assert.equal((await getOrderByRef(4701, '1')).id, a.id);
+  assert.equal((await getOrderByRef(4701, a.id)).displayNo, 1);
+
+  // Legacy orders without numbers backfill oldest-first to #1..#N and
+  // the next new order continues after them, never colliding.
+  __test.reset();
+  const now = Date.now();
+  const legacy = (id, uid, age) => ({ id, userId: uid, productId: 'claude-pro', nameFa: 'کلاد', nameEn: 'Claude', priceUsd: 22, priceToman: 2200000, status: 'paid', activationStatus: 'activated', paymentMethod: 'card', createdAt: now - age });
+  __test.store.set('orders:4711', [legacy('PB-LEG2', 4711, 1000)]);
+  __test.store.set('orders:4712', [legacy('PB-LEG1', 4712, 5000)]);
+  __test.store.set('admin:orders', [
+    { id: 'PB-LEG2', userId: 4711, productId: 'claude-pro', nameFa: 'کلاد', status: 'paid', createdAt: now - 1000 },
+    { id: 'PB-LEG1', userId: 4712, productId: 'claude-pro', nameFa: 'کلاد', status: 'paid', createdAt: now - 5000 },
+  ]);
+  assert.equal(await ensureOrderDisplayNumbers(), 2);
+  assert.equal((await getOrder(4712, 'PB-LEG1')).displayNo, 1, 'oldest legacy is #1');
+  assert.equal((await getOrder(4711, 'PB-LEG2')).displayNo, 2);
+  const c = await createOrder({ id: 4713 }, shopProduct('claude-pro'), 100000, { paymentMethod: 'card' });
+  assert.equal(c.displayNo, 3, 'new order continues sequence');
+  assert.equal(await ensureOrderDisplayNumbers(), 0, 'backfill idempotent');
+});
+
+await test('cancel pending / deactivate paid / auto-expire pending', async () => {
+  const uid = 4721;
+  const pending = await createOrder({ id: uid }, shopProduct('claude-pro'), 100000, { paymentMethod: 'card' });
+  const cancelled = await cancelOrder(uid, pending.id, { by: 'customer' });
+  assert.equal(cancelled.ok, true); assert.equal(cancelled.order.status, 'cancelled');
+  assert.equal((await cancelOrder(uid, pending.id)).already, true, 'cancel idempotent');
+
+  const paidOrder = await createOrder({ id: uid }, shopProduct('chatgpt-plus'), 100000, { paymentMethod: 'wallet' });
+  await updateOrder(uid, paidOrder.id, { status: 'paid', paidAt: Date.now(), activationStatus: 'activated' });
+  assert.equal((await cancelOrder(uid, paidOrder.id)).code, 'NOT_PENDING', 'paid order cannot plain-cancel');
+  const deact = await deactivateOrder(uid, paidOrder.id, { by: 'admin' });
+  assert.equal(deact.ok, true); assert.equal(deact.order.activationStatus, 'deactivated');
+  assert.equal(deact.order.status, 'paid', 'deactivate keeps payment');
+  assert.equal(orderFulfillmentStatus(deact.order), 'deactivated');
+  assert.match(statusLabel('deactivated', 'fa'), /غیرفعال/);
+  assert.equal((await deactivateOrder(uid, pending.id)).code, 'NOT_PAID');
+
+  const stale = await createOrder({ id: uid }, shopProduct('claude-pro'), 100000, { paymentMethod: 'usdt' });
+  const rec = __test.store.get(`orders:${uid}`).map((o) => o.id === stale.id
+    ? { ...o, createdAt: Date.now() - 25 * 3600000, expiresAt: Date.now() - 1000 } : o);
+  __test.store.set(`orders:${uid}`, rec);
+  const listed = await expirePendingOrders(uid);
+  assert.equal(listed.find((o) => o.id === stale.id).status, 'expired', 'expiry persisted on load');
+  assert.equal((await getOrder(uid, stale.id)).status, 'expired');
+  assert.equal((await cancelOrder(uid, stale.id)).code, 'EXPIRED');
+  // Tracking view shows #n and a cancel button only while pending.
+  const fresh = await createOrder({ id: uid }, shopProduct('claude-pro'), 100000, { paymentMethod: 'card' });
+  const view = trackOrderView(fresh, 'fa');
+  assert.match(view.text, new RegExp('#' + fresh.displayNo));
+  assert.ok(JSON.stringify(view.reply_markup).includes(`order:cancel:${fresh.id}`), 'pending track has cancel');
+  const paidView = trackOrderView({ ...fresh, status: 'paid', activationStatus: 'deactivated' }, 'fa');
+  assert.ok(!JSON.stringify(paidView.reply_markup).includes('order:cancel:'), 'paid track has no cancel');
+  assert.match(paidView.text, /غیرفعال/);
+});
+
+await test('miniapp order cancel + admin cancel/deactivate + profile expiry', async () => {
+  const uid = 4731;
+  const ctx = { initData: { user: { id: uid, username: 'buyer4731' } } };
+  const adminCtx = { initData: { user: { id: ADMIN_CHAT_ID, username: 'admin' } } };
+  const created = await appEndpoint({ action: 'order:create', productId: 'tg-stars-50', method: 'usdt', targetUsername: 'target_user' }, ctx);
+  assert.equal(created.order.displayNo, 1);
+  const cancelled = await appEndpoint({ action: 'order:cancel', orderId: created.order.id }, ctx);
+  assert.equal(cancelled.order.status, 'cancelled');
+  assert.equal(cancelled.profile.orders[0].displayNo, 1);
+
+  const second = await appEndpoint({ action: 'order:create', productId: 'tg-stars-50', method: 'usdt', targetUsername: 'target_user' }, ctx);
+  assert.equal(second.order.displayNo, 2);
+  const adminCancelled = await appEndpoint({ action: 'admin:cancel', orderId: '#2' }, adminCtx);
+  assert.equal(adminCancelled.order.status, 'cancelled', 'admin cancels by #n');
+
+  const third = await createOrder({ id: uid }, shopProduct('claude-pro'), 100000, { paymentMethod: 'wallet' });
+  await updateOrder(uid, third.id, { status: 'paid', paidAt: Date.now(), activationStatus: 'activated' });
+  await assert.rejects(appEndpoint({ action: 'order:cancel', orderId: third.id }, ctx), /در انتظار پرداخت/);
+  const deact = await appEndpoint({ action: 'admin:deactivate', orderId: '#' + third.displayNo }, adminCtx);
+  assert.equal(deact.order.activationStatus, 'deactivated');
+  assert.equal(deact.order.fulfillmentStatus, 'deactivated');
+  const stats = await appEndpoint({ action: 'admin:stats' }, adminCtx);
+  assert.equal(stats.orders.find((o) => o.id === third.id).displayNo, third.displayNo);
+
+  // Stale pending order expires when the profile loads.
+  const stale = await createOrder({ id: uid }, shopProduct('chatgpt-plus'), 100000, { paymentMethod: 'card' });
+  __test.store.set(`orders:${uid}`, __test.store.get(`orders:${uid}`).map((o) => o.id === stale.id
+    ? { ...o, createdAt: Date.now() - 25 * 3600000, expiresAt: Date.now() - 1000 } : o));
+  const prof = await appEndpoint({ action: 'profile' }, ctx);
+  assert.equal(prof.profile.orders.find((o) => o.id === stale.id).status, 'expired');
+});
+
+await test('miniapp header: logo, no rate pill; admin button above loyalty', async () => {
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('src="logo.png"'), 'PB logo in header');
+  assert.ok(!html.includes('ratePill') && !html.includes('ratepill'), 'no rate pill markup/css/js');
+  assert.ok(!html.includes('دلار آزاد</small>'), 'no free-dollar header label');
+  const profile = html.slice(html.indexOf('function viewProfile()'));
+  const adminAt = profile.indexOf('پنل ادمین');
+  const loyaltyAt = profile.indexOf('سطح وفاداری');
+  const infoAt = profile.indexOf('شناسه تلگرام');
+  assert.ok(infoAt > -1 && adminAt > infoAt && adminAt < loyaltyAt, 'admin button under user info, above loyalty');
+  assert.equal((html.match(/پنل ادمین/g) || []).length, 1, 'exactly one admin button');
+  assert.ok(html.includes("adminConfirm('cancel'") && html.includes("adminConfirm('deactivate'"), 'admin cancel/deactivate buttons');
+  assert.ok(html.includes('cancelOrderConfirm'), 'customer cancel button');
+});
+
 
 console.log(`TESTS PASS (${passed})`);
 

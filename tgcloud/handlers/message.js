@@ -9,7 +9,7 @@ import {
 import { ratesView } from '../lib/rates.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending } from '../lib/orders.js';
+import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, getOrderByRef, findOrderSummaryByRef } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonInvoicePatch, usdtMicroForOrder, usdtInvoicePatch } from '../lib/ton.js';
@@ -102,7 +102,7 @@ export default async function (payload) {
     if (order?.status === 'paid' && payment.telegram_payment_charge_id
         && order.telegramPaymentChargeId !== payment.telegram_payment_charge_id) {
       const fa = lang === 'fa';
-      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ پرداخت تکراری سفارش\n🧾 ${order.id}\n🛍 ${order.nameFa}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بازپرداخت دستی استارز.` }); } catch {}
+      try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ پرداخت تکراری سفارش\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بازپرداخت دستی استارز.` }); } catch {}
       return send({ text: fa ? '⚠️ این سفارش قبلاً پرداخت شده و پرداخت دوم ثبت نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This order was already paid; the second payment was not recorded. Contact support for a Stars refund.', reply_markup: mainMenu(lang) });
     }
     const expectedStars = order ? (order.stars ?? starsForUsd(order.priceUsd)) : null;
@@ -121,7 +121,7 @@ export default async function (payload) {
       if (order.telegramPaymentChargeId !== payment.telegram_payment_charge_id
           && await claimChargeId(payment.telegram_payment_charge_id, order.id)) {
         await updateOrder(user.id, order.id, { telegramPaymentChargeId: payment.telegram_payment_charge_id ?? null });
-        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز سفارش ثبت نشد (منقضی/ناهماهنگ)\n🧾 ${order.id}\n🛍 ${order.nameFa}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}${user.username ? ' @' + user.username : ''}\n🔖 charge: ${payment.telegram_payment_charge_id ?? '—'}\nنیازمند بررسی و بازپرداخت دستی استارز.` }); } catch {}
+        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز سفارش ثبت نشد (منقضی/ناهماهنگ)\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}${user.username ? ' @' + user.username : ''}\n🔖 charge: ${payment.telegram_payment_charge_id ?? '—'}\nنیازمند بررسی و بازپرداخت دستی استارز.` }); } catch {}
       }
       return send({ text: fa ? '❌ پرداخت با فاکتور مطابقت نداشت و سفارش پرداخت‌شده ثبت نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; the order was not marked paid. Admin was alerted; contact support.', reply_markup: mainMenu(lang) });
     }
@@ -136,7 +136,7 @@ export default async function (payload) {
       });
       if (!order || order.status !== 'paid') {
         const fa = lang === 'fa';
-        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز ثبت نشد\n🧾 ${beforeId}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بررسی دستی.` }); } catch {}
+        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز ثبت نشد\n🧾 ${orderLabel(order)}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بررسی دستی.` }); } catch {}
         return send({ text: fa ? '⚠️ پرداخت استارز دریافت شد ولی ثبت سفارش انجام نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but the order could not be recorded. Admin was alerted; contact support.', reply_markup: mainMenu(lang) });
       }
       // Admin notification: successful Stars payment only, once per order.
@@ -145,7 +145,7 @@ export default async function (payload) {
           await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
             '⭐ پرداخت موفق استارز',
             '',
-            `🧾 شماره سفارش: ${order.id}`,
+            `🧾 شماره سفارش: ${orderLabel(order)}`,
             `🛍 محصول: ${order.nameFa}`,
             ...(order.targetWallet?[`👛 کیف پول مقصد: ${order.targetWallet}`]:order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
             `⭐ مبلغ: ${payment.total_amount} Stars`,
@@ -189,7 +189,7 @@ export default async function (payload) {
     rates: () => ratesView(lang),
     shop: async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
-    purchases: async () => { const r = await listOrdersResult(user.id); return purchasesView(r.orders, lang, r.error); },
+    purchases: async () => { await ensureOrderDisplayNumbers().catch(() => 0); const r = await listOrdersResult(user.id); return purchasesView(r.error ? r.orders : await expirePendingOrders(user.id, r.orders), lang, r.error); },
     topups: async () => { const w = await getWallet(user.id); return topupsView(w.topups, lang, w.balance); },
     promo: async () => promoView(lang, await listReferralCodes(user.id)),
     apikey: () => apiKeyView(lang),
@@ -214,7 +214,7 @@ export default async function (payload) {
     terms: () => termsView(lang), about: () => aboutView(lang),
     favorites: () => favoritesView(user.id, lang),
     ticket: async () => ticketsView(await listUserTickets(user.id), lang),
-    renewals: async () => renewalsView(await listOrders(user.id), lang),
+    renewals: async () => { await ensureOrderDisplayNumbers().catch(() => 0); return renewalsView(await listOrders(user.id), lang); },
     spin: async () => spinView(await spinStatus(user.id), lang),
     gift: async () => giftCardView(lang, await getBalance(user.id), await listUserGiftCards(user.id).catch(() => [])),
     'gift:create': async () => giftCreateView(lang, await getBalance(user.id)),
@@ -238,16 +238,19 @@ export default async function (payload) {
   };
   if (command === '/invoice') {
     const id = text.split(/\s+/)[1];
-    if (!id) return send({ text: lang==='fa' ? 'استفاده: /invoice ORDER_ID' : 'Usage: /invoice ORDER_ID' });
-    const order = await getOrder(user.id, id);
+    if (!id) return send({ text: lang==='fa' ? 'استفاده: /invoice #1' : 'Usage: /invoice #1' });
+    await ensureOrderDisplayNumbers().catch(() => 0);
+    const order = await getOrderByRef(user.id, id);
     return send(invoiceTextView(order ? orderInvoiceText(order, lang) : null, id, lang));
   }
   if (command === '/track') {
     const id = text.split(/\s+/)[1];
     if (!id) { await setSearchWaiting(user.id); return send(trackPromptView(lang)); }
-    return send(trackOrderView(await getOrder(user.id, id.toUpperCase()), lang));
+    await ensureOrderDisplayNumbers().catch(() => 0);
+    const found = await getOrderByRef(user.id, id);
+    return send(trackOrderView(found ? (await expirePendingOrders(user.id, [found]))[0] : null, lang));
   }
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex' || command === '/links')) {
+  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/cancel' || command === '/deactivate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex' || command === '/links')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
@@ -295,37 +298,53 @@ export default async function (payload) {
         try { await api.sendMessage({ chat_id: uid, text: `✅ پرداختت تأیید شد و کیف پولت شارژ شد.\n🧾 ${topup.id}\n💵 ${topup.amountToman.toLocaleString('en-US')} تومان\n👛 موجودی: ${r.balance.toLocaleString('en-US')} تومان` }); } catch {}
         return send({ text: `✅ شارژ ${topup.id} تأیید و کیف پول کاربر ${uid} شارژ شد.` });
       }
-      const all = await listAllOrders(500);
-      const summary = all.find((o) => o.id === targetId.toUpperCase());
+      await ensureOrderDisplayNumbers().catch(() => 0);
+      const all = await listAllOrders(2000);
+      const summary = findOrderSummaryByRef(all, targetId);
       const uid = Number(uidRaw) || summary?.userId;
-      if (!uid) return send({ text: 'سفارش پیدا نشد. شناسه کاربر رو هم بده: /paid ORDER_ID USER_ID' });
-      const order = await getOrder(uid, targetId.toUpperCase());
+      if (!uid || !summary) return send({ text: 'سفارش پیدا نشد. مثال: /paid #1' });
+      const order = await getOrder(uid, summary.id);
       if (!order) return send({ text: 'سفارش پیدا نشد.' });
-      if (order.status === 'paid') return send({ text: `ℹ️ سفارش ${order.id} قبلاً پرداخت‌شده بود.` });
-      if (order.status !== 'pending_payment') return send({ text: `❌ سفارش ${order.id} وضعیت ${order.status} داره و قابل تأیید نیست.` });
+      if (order.status === 'paid') return send({ text: `ℹ️ سفارش ${orderLabel(order)} قبلاً پرداخت‌شده بود.` });
+      if (order.status !== 'pending_payment') return send({ text: `❌ سفارش ${orderLabel(order)} وضعیت ${order.status} داره و قابل تأیید نیست.` });
       if (order.paymentMethod === 'stars') return send({ text: '❌ سفارش استارزی فقط با پرداخت خودکار استارز تأیید می‌شه، نه دستی.' });
       const updated = await updateOrder(uid, order.id, { status: 'paid', paidAt: Date.now(), paymentMethod: order.paymentMethod ?? 'manual' });
       if (!updated || updated.status !== 'paid') return send({ text: '❌ ثبت پرداخت انجام نشد.' });
       await auditLog('order.paid.manual', user.id, { orderId: order.id, uid, method: updated.paymentMethod }).catch(() => {});
-      try { await api.sendMessage({ chat_id: uid, text: `✅ پرداختت تأیید شد و سفارشت ثبت شد. فعال‌سازی شروع می‌شود.\n🧾 ${order.id}\n🛍 ${order.nameFa}` }); } catch {}
-      return send({ text: `✅ پرداخت سفارش ${order.id} تأیید شد. برای فعال‌سازی: /activate ${order.id}` });
+      try { await api.sendMessage({ chat_id: uid, text: `✅ پرداختت تأیید شد و سفارشت ثبت شد. فعال‌سازی شروع می‌شود.\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}` }); } catch {}
+      return send({ text: `✅ پرداخت سفارش ${orderLabel(order)} تأیید شد. برای فعال‌سازی: /activate ${orderLabel(order)}` });
     }
-    if (command === '/refund' || command === '/activate') {
+    if (command === '/refund' || command === '/activate' || command === '/cancel' || command === '/deactivate') {
       const [orderId, uidRaw] = arg.split(/\s+/);
-      const all = await listAllOrders(500);
-      const summary = all.find((o) => o.id === orderId);
+      await ensureOrderDisplayNumbers().catch(() => 0);
+      const all = await listAllOrders(2000);
+      const summary = orderId ? findOrderSummaryByRef(all, orderId) : null;
       const uid = Number(uidRaw) || summary?.userId;
-      if (!orderId || !uid) return send({ text: `استفاده: ${command} ORDER_ID [USER_ID]` });
-      const order = await getOrder(uid, orderId);
+      if (!orderId || !uid || !summary) return send({ text: `استفاده: ${command} #1` });
+      const order = await getOrder(uid, summary.id);
       if (!order) return send({ text: 'سفارش پیدا نشد.' });
       if (command === '/activate') {
         const r = await activateOrder(api, uid, order);
         if (!r.ok) return send({ text: `❌ فعال‌سازی انجام نشد (${r.code}). وضعیت سفارش: ${order.status}` });
-        return send({ text: r.already ? `ℹ️ سفارش ${orderId} قبلاً فعال شده بود؛ اعلان تکراری ارسال نشد.` : `✅ فعال‌سازی ${orderId} ثبت شد.` });
+        return send({ text: r.already ? `ℹ️ سفارش ${orderLabel(order)} قبلاً فعال شده بود؛ اعلان تکراری ارسال نشد.` : `✅ فعال‌سازی ${orderLabel(order)} ثبت شد.` });
+      }
+      if (command === '/cancel') {
+        const r = await cancelOrder(uid, order.id, { by: 'admin' });
+        if (!r.ok) return send({ text: r.code === 'EXPIRED' ? `⌛ سفارش ${orderLabel(order)} منقضی شده.` : r.code === 'NOT_PENDING' ? `❌ فقط سفارش در انتظار پرداخت لغو می‌شه؛ برای ${orderLabel(order)} از /deactivate یا /refund استفاده کن.` : `❌ لغو انجام نشد (${r.code}).` });
+        await auditLog('order.cancel', user.id, { orderId: order.id, displayNo: r.order.displayNo ?? null }).catch(() => {});
+        if (!r.already) { try { await api.sendMessage({ chat_id: uid, text: '❌ سفارش ' + orderLabel(r.order) + ' لغو شد.\n🛍 ' + r.order.nameFa }); } catch {} }
+        return send({ text: r.already ? `ℹ️ سفارش ${orderLabel(order)} قبلاً لغو شده بود.` : `❌ سفارش ${orderLabel(order)} لغو شد.` });
+      }
+      if (command === '/deactivate') {
+        const r = await deactivateOrder(uid, order.id, { by: 'admin' });
+        if (!r.ok) return send({ text: r.code === 'NOT_PAID' ? `❌ فقط سفارش پرداخت‌شده غیرفعال می‌شه؛ برای ${orderLabel(order)} از /cancel استفاده کن.` : `❌ غیرفعال‌سازی انجام نشد (${r.code}).` });
+        await auditLog('order.deactivate', user.id, { orderId: order.id, displayNo: r.order.displayNo ?? null }).catch(() => {});
+        if (!r.already) { try { await api.sendMessage({ chat_id: uid, text: '⛔ سفارش ' + orderLabel(r.order) + ' غیرفعال شد. برای بررسی با پشتیبانی در تماس باش.\n🛍 ' + r.order.nameFa }); } catch {} }
+        return send({ text: r.already ? `ℹ️ سفارش ${orderLabel(order)} قبلاً غیرفعال بود.` : `⛔ سفارش ${orderLabel(order)} غیرفعال شد.` });
       }
       const r = await refundOrder(api, uid, order);
       if (!r.ok) return send({ text: `❌ بازپرداخت انجام نشد (${r.code}). سفارش هنوز پرداخت‌شده است و می‌توانی دوباره تلاش کنی.` });
-      return send({ text: r.already ? `ℹ️ سفارش ${orderId} قبلاً بازپرداخت شده بود؛ مبلغ دوباره برنگشت.` : `↩️ بازپرداخت ${orderId} انجام شد (${r.method === 'stars' ? 'استارز' : 'کیف پول'}).` });
+      return send({ text: r.already ? `ℹ️ سفارش ${orderLabel(order)} قبلاً بازپرداخت شده بود؛ مبلغ دوباره برنگشت.` : `↩️ بازپرداخت ${orderLabel(order)} انجام شد (${r.method === 'stars' ? 'استارز' : 'کیف پول'}).` });
     }
     if (command === '/note' || command === '/notes') {
       const [uidRaw, ...rest] = arg.split(/\s+/); const uid = Number(uidRaw);
@@ -428,10 +447,12 @@ export default async function (payload) {
         ...SHOP_CATEGORIES.map(c=>`${c.icon} ${c.nameFa}: ${link(`brand_${c.id}`)}`)];
       return send({ text: lines.join('\n') });
     }
-    const [all, users] = await Promise.all([listAllOrders(500), listKnownUsers()]);
+    await ensureOrderDisplayNumbers().catch(() => 0);
+    const [indexedAll, users] = await Promise.all([listAllOrders(2000), listKnownUsers()]);
+    const all = (await expireAllPendingOrders(indexedAll)).orders;
     if (command === '/orders' || arg === 'orders') {
       const lines = ['🧾 آخرین سفارش‌ها', ''];
-      for (const o of all.slice(0, 20)) lines.push(`${o.id} · ${o.nameFa} · ${o.priceToman ? o.priceToman.toLocaleString('en-US') + ' تومان' : '$' + o.priceUsd} · ${o.status} · کاربر ${o.userId}${o.username ? ' @' + o.username : ''} · مقصد: ${o.targetWallet ?? (o.targetUsername ? '@' + o.targetUsername : '—')}`);
+      for (const o of all.slice(0, 20)) lines.push(`${orderLabel(o)} · ${o.nameFa} · ${o.priceToman ? o.priceToman.toLocaleString('en-US') + ' تومان' : '$' + o.priceUsd} · ${o.status} · کاربر ${o.userId}${o.username ? ' @' + o.username : ''} · مقصد: ${o.targetWallet ?? (o.targetUsername ? '@' + o.targetUsername : '—')}`);
       if (!all.length) lines.push('سفارشی ثبت نشده.');
       return send({ text: lines.join('\n') });
     }
@@ -443,7 +464,7 @@ export default async function (payload) {
       `⏳ در انتظار پرداخت: ${all.filter((o) => o.status === 'pending_payment').length}`,
       `↩️ بازپرداخت‌شده: ${all.filter((o) => o.status === 'refunded').length}`,
       `💵 مجموع فروش پرداخت‌شده: $${paid.reduce((a, o) => a + (o.priceUsd ?? 0), 0).toFixed(2)}`,
-      '', 'دستورها: /orders · /paid ORDER_ID · /broadcast متن · /refund ORDER_ID · /activate ORDER_ID · /maintenance on|off · /walletlock USER_ID on|off · /giftcard AMOUNT · /vipgrant USER_ID DAYS · /export orders|users'].join('\n') });
+      '', 'دستورها: /orders · /paid #1 · /broadcast متن · /refund #1 · /activate #1 · /cancel #1 · /deactivate #1 · /maintenance on|off · /walletlock USER_ID on|off · /giftcard AMOUNT · /vipgrant USER_ID DAYS · /export orders|users'].join('\n') });
   }
   if (!isAdmin && (command==='/cart' && !await featureOn('cart')))
     return send({text:lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.',reply_markup:mainMenu(lang)});
@@ -522,7 +543,7 @@ export default async function (payload) {
         if(method==='cart:wallet') for(const o of r.orders) await notifyPaidOrder(api,o,user);
         else for(const o of r.orders) await notifyPendingOrder(api,o,user);
         await clearCart(user.id);
-        return send({text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${o.id} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`)].join('\n'),reply_markup:mainMenu(lang)});
+        return send({text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${orderLabel(o)} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`)].join('\n'),reply_markup:mainMenu(lang)});
       }
       const rate=isFixedTomanProduct(product) && method!=='usdt' && !(isPremiumProduct(product) && ['ton','stars'].includes(method)) ? null : await getPricingRates();
       if(isPremiumProduct(product) && ((method==='stars'||method==='usdt') && !rate?.usdToman || method==='ton' && !rate?.tonToman))
@@ -696,7 +717,7 @@ export default async function (payload) {
   if (!command.startsWith('/') && !action && promptIs('search') && await getSearchWaiting(user.id)) {
     if(!await plainLimit('search',30,60000))return;
     await clearAllWaiting(user.id);
-    if (/^PB-/i.test(text)) return send(trackOrderView(await getOrder(user.id, text), lang));
+    if (/^PB-/i.test(text) || /^#?\d+$/.test(text)) { await ensureOrderDisplayNumbers().catch(() => 0); const found = await getOrderByRef(user.id, text); return send(trackOrderView(found ? (await expirePendingOrders(user.id, [found]))[0] : null, lang)); }
     return runSearch(text);
   }
   if (command === '/stop') {
@@ -739,8 +760,11 @@ export default async function (payload) {
     return menu();
   }
   // Direct order-id tracking, only when no prompt captured the text above.
-  if (!command.startsWith('/') && !action && /^PB-[A-Za-z0-9-]+$/i.test(text))
-    return send(trackOrderView(await getOrder(user.id, text.toUpperCase()), lang));
+  if (!command.startsWith('/') && !action && (/^PB-[A-Za-z0-9-]+$/i.test(text) || /^#\d+$/.test(text))) {
+    await ensureOrderDisplayNumbers().catch(() => 0);
+    const found = await getOrderByRef(user.id, text);
+    return send(trackOrderView(found ? (await expirePendingOrders(user.id, [found]))[0] : null, lang));
+  }
   // No prompt is active (e.g. after /start or leaving a section): plain
   // text in a private chat is a product search by default.
   if (payload.chat.type === 'private' && text && !command.startsWith('/') && !action) {

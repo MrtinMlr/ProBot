@@ -68,17 +68,98 @@ async function loadOrdersStrict(userId) {
 
 // Canonical lifecycle mapping. Payment status and activation status stay
 // separate in storage; this derived status is what users/admins should see.
-export const ORDER_FULFILLMENT_STATUSES = ['pending_payment', 'processing', 'fulfilled', 'failed', 'cancelled', 'expired', 'refunded'];
+export const ORDER_FULFILLMENT_STATUSES = ['pending_payment', 'processing', 'fulfilled', 'failed', 'cancelled', 'expired', 'refunded', 'deactivated'];
 export function orderFulfillmentStatus(order) {
   if (!order) return null;
   if (order.status === 'paid') {
     if (order.activationStatus === 'activated') return 'fulfilled';
+    if (order.activationStatus === 'deactivated') return 'deactivated';
     if (order.activationStatus === 'failed') return 'failed';
     return 'processing';
   }
   return ORDER_FULFILLMENT_STATUSES.includes(order.status) ? order.status : 'pending_payment';
 }
 export const withFulfillmentStatus = (order) => order ? { ...order, fulfillmentStatus: orderFulfillmentStatus(order) } : order;
+
+// Human order number (#1, #2, ...). The long internal id stays the
+// payment reference/comment/payload/callback key; displayNo is only
+// what people see and type. KV has no CAS, so allocation is best-effort
+// under a lock, exactly like every other lock in this codebase.
+const ORDER_SEQ_KEY = 'orders:seq';
+const ADMIN_ORDERS_KEY = 'admin:orders';
+export const validDisplayNo = (v) => Number.isInteger(v) && v > 0 ? v : null;
+export const orderLabel = (order) => validDisplayNo(order?.displayNo) ? `#${order.displayNo}` : (order?.id ?? '—');
+export const parseOrderRef = (ref) => {
+  const x = String(ref ?? '').trim();
+  const m = /^#?(\d+)$/.exec(x);
+  return m ? { displayNo: Number(m[1]) } : { id: x.toUpperCase() };
+};
+async function allocateDisplayNo() {
+  const l = await withLock('orders:seq', async () => {
+    let cur = null;
+    try { cur = await kv.get(ORDER_SEQ_KEY); } catch { cur = null; }
+    let base = validDisplayNo(cur) ?? 0;
+    if (!base) {
+      // First allocation after deploy: reserve the whole existing
+      // indexed range so legacy orders backfill to #1..#N in
+      // chronological order instead of colliding with new orders.
+      try {
+        const idx = await kv.get(ADMIN_ORDERS_KEY);
+        if (Array.isArray(idx)) base = Math.max(idx.length, ...idx.map((o) => validDisplayNo(o.displayNo) ?? 0));
+      } catch { /* counter still advances from 0 */ }
+    }
+    const next = base + 1;
+    try { await kv.set(ORDER_SEQ_KEY, next); } catch { return null; }
+    return next;
+  }, { retries: 25 });
+  return l.ok ? l.value : null;
+}
+// Backfill display numbers for orders created before numbering existed.
+// Chronological over the admin index; smallest unused numbers first so
+// legacy orders become #1, #2, ... even if a new order already took a
+// later number. Per-user records are updated after releasing the seq
+// lock (updateOrder takes the per-user + index locks itself).
+export async function ensureOrderDisplayNumbers() {
+  const l = await withLock('orders:seq', async () => {
+    let idx;
+    try { idx = await kv.get(ADMIN_ORDERS_KEY); } catch { return []; }
+    if (!Array.isArray(idx) || !idx.length) return [];
+    const used = new Set(idx.map((o) => validDisplayNo(o.displayNo)).filter(Boolean));
+    let counter = 0;
+    try { counter = validDisplayNo(await kv.get(ORDER_SEQ_KEY)) ?? 0; } catch { counter = 0; }
+    let ceiling = Math.max(counter, idx.length, ...used);
+    const missing = idx.filter((o) => !validDisplayNo(o.displayNo))
+      .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || String(a.id).localeCompare(String(b.id)));
+    if (!missing.length) return [];
+    const assigned = [];
+    let candidate = 1;
+    for (const o of missing) {
+      while (used.has(candidate)) candidate += 1;
+      if (candidate > ceiling) ceiling = candidate;
+      o.displayNo = candidate; used.add(candidate); assigned.push({ userId: o.userId, id: o.id, displayNo: candidate });
+      candidate += 1;
+    }
+    // Persist the numbered index under its own lock so a concurrent
+    // indexOrder write is not overwritten by this stale copy: re-read
+    // and merge numbers by id.
+    const il = await withLock('admin:orders-index', async () => {
+      const fresh = await kv.get(ADMIN_ORDERS_KEY);
+      if (!Array.isArray(fresh)) return false;
+      const byId = new Map(assigned.map((a) => [a.id, a.displayNo]));
+      for (const o of fresh) if (!validDisplayNo(o.displayNo) && byId.has(o.id)) o.displayNo = byId.get(o.id);
+      await kv.set(ADMIN_ORDERS_KEY, pruneByBytes(fresh));
+      return true;
+    }, { retries: 25 });
+    if (!il.ok) return [];
+    try { await kv.set(ORDER_SEQ_KEY, ceiling); } catch { /* numbers still saved on records */ }
+    return assigned;
+  }, { retries: 25 });
+  const assigned = l.ok ? l.value : [];
+  for (const a of assigned) {
+    if (a.userId != null) await updateOrder(a.userId, a.id, { displayNo: a.displayNo }).catch(() => null);
+  }
+  return assigned.length;
+}
 
 // Per-user orders lock (best-effort, KV has no CAS): concurrent creates/
 // updates for one user serialize locally and merge on fresh reads instead
@@ -137,6 +218,7 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   // same code cannot discount a second pending order. Released if this
   // order is cancelled/expires, consumed only when it is paid.
   if (order.discountCode && !await reserveDiscount(order.discountCode, user.id, order.id)) return null;
+  order.displayNo = await allocateDisplayNo();
   orders.unshift(order);
   if (!await saveOrders(user.id, orders, order.id)) {
     if (order.discountCode) await releaseDiscount(order.discountCode, order.id);
@@ -194,7 +276,9 @@ async function updateOrderInner(userId, orderId, patch) {
   if (i < 0) return null;
   if (patch.status && !(ORDER_TRANSITIONS[orders[i].status] ?? []).includes(patch.status)) return orders[i];
   const wasPending = orders[i].status === 'pending_payment';
-  const { priceUsd, priceToman, priceTon, productId, userId: _u, usdTomanRate, tonUsdRate, tonTomanRate, productSnapshot, serviceMargin, discount, discountCode, priceLockedAt, rateLocked, ...safe } = patch; // price-lock snapshot is immutable
+  const { priceUsd, priceToman, priceTon, productId, userId: _u, usdTomanRate, tonUsdRate, tonTomanRate, productSnapshot, serviceMargin, discount, discountCode, priceLockedAt, rateLocked, displayNo: patchDisplayNo, ...safe } = patch; // price-lock snapshot is immutable
+  // Display number is immutable once assigned; backfill may set it once.
+  if (!validDisplayNo(orders[i].displayNo) && validDisplayNo(patchDisplayNo)) safe.displayNo = patchDisplayNo;
   // Stars amount is locked once the invoice exists; never rewrite it.
   if (orders[i].stars && safe.stars && safe.stars !== orders[i].stars) delete safe.stars;
   const prev = orders[i];
@@ -215,15 +299,15 @@ async function updateOrderInner(userId, orderId, patch) {
 }
 
 // ---- Global order index for admin (summary only, newest first) ----
-const ADMIN_ORDERS_KEY = 'admin:orders';
 export async function indexOrder(order) {
   const l=await withLock('admin:orders-index',()=>indexOrderInner(order),{retries:25});
   return l.ok;
 }
-const orderSummary = (order) => ({ id: order.id, userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
+const orderSummary = (order) => ({ id: order.id, displayNo: validDisplayNo(order.displayNo), userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
   nameFa: order.nameFa, nameEn: order.nameEn, targetUsername: order.targetUsername ?? null, targetWallet: order.targetWallet ?? null, priceUsd: order.priceUsd, priceToman: order.priceToman, priceTon: order.priceTon ?? null,
   status: order.status, activationStatus: order.activationStatus ?? null, timeline: order.timeline ?? [], deliveryEvidence: order.deliveryEvidence ?? null, refundStatus: order.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(order),
-  paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null });
+  paymentMethod: order.paymentMethod ?? null, createdAt: order.createdAt, paidAt: order.paidAt ?? null,
+  cancelledAt: order.cancelledAt ?? null, expiredAt: order.expiredAt ?? null, deactivatedAt: order.deactivatedAt ?? null });
 async function indexOrderInner(order) {
   try {
     const v = await kv.get(ADMIN_ORDERS_KEY);
@@ -274,6 +358,74 @@ export async function soldCounts() {
   for (const o of all) if (o.status === 'paid' && o.productId) counts[o.productId] = (counts[o.productId] ?? 0) + 1;
   return counts;
 }
+
+
+// ---- Order lifecycle: cancel (pending), deactivate (paid), auto-expire ----
+// Cancelling a paid order is never a plain status flip (money moved):
+// paid orders are deactivated (service off, payment kept) or refunded
+// through refundOrder. Pending orders past the 24h TTL expire; a late
+// payment on a cancelled/expired order still alerts admin through the
+// existing PAID_AFTER_EXPIRY paths in the payment confirmers.
+export async function cancelOrder(userId, orderId, { by = 'customer' } = {}) {
+  const order = await getOrder(userId, orderId);
+  if (!order) return { ok: false, code: 'NOT_FOUND' };
+  if (order.status === 'cancelled') return { ok: true, order, already: true };
+  if (order.status === 'expired') return { ok: false, code: 'EXPIRED', order };
+  if (order.status === 'pending_payment' && isExpired(order)) {
+    const expired = await updateOrder(userId, orderId, { status: 'expired', expiredAt: Date.now() });
+    return { ok: false, code: 'EXPIRED', order: expired ?? order };
+  }
+  if (order.status !== 'pending_payment') return { ok: false, code: 'NOT_PENDING', order };
+  const updated = await updateOrder(userId, orderId, { status: 'cancelled', cancelledAt: Date.now(), cancelledBy: by });
+  return updated?.status === 'cancelled' ? { ok: true, order: updated, already: false }
+    : { ok: false, code: 'UPDATE_FAILED', order: updated ?? order };
+}
+export async function deactivateOrder(userId, orderId, { by = 'admin' } = {}) {
+  const order = await getOrder(userId, orderId);
+  if (!order) return { ok: false, code: 'NOT_FOUND' };
+  if (order.status !== 'paid') return { ok: false, code: 'NOT_PAID', order };
+  if (order.activationStatus === 'deactivated') return { ok: true, order, already: true };
+  const updated = await updateOrder(userId, orderId, { activationStatus: 'deactivated', deactivatedAt: Date.now(), deactivatedBy: by });
+  return updated?.activationStatus === 'deactivated' ? { ok: true, order: updated, already: false }
+    : { ok: false, code: 'UPDATE_FAILED', order: updated ?? order };
+}
+// No timers exist in serverless: expiry is persisted opportunistically
+// whenever orders are loaded for display/admin. Callers reconcile
+// CardGozar first so a gateway-paid order is not expired unseen.
+export async function expirePendingOrders(userId, orders = null) {
+  const list = orders ?? await listOrders(userId);
+  const out = [];
+  for (const o of list) {
+    if (o.status === 'pending_payment' && isExpired(o)) {
+      const updated = await updateOrder(userId, o.id, { status: 'expired', expiredAt: Date.now() }).catch(() => null);
+      out.push(updated ?? { ...o, status: 'expired', expiredAt: Date.now() });
+    } else out.push(o);
+  }
+  return out;
+}
+export async function expireAllPendingOrders(summaries = []) {
+  let changed = false;
+  const out = [];
+  for (const o of summaries) {
+    if (o.status === 'pending_payment' && isExpired(o)) {
+      const updated = await updateOrder(o.userId, o.id, { status: 'expired', expiredAt: Date.now() }).catch(() => null);
+      out.push(updated ? { ...o, status: 'expired', expiredAt: updated.expiredAt ?? Date.now(), fulfillmentStatus: 'expired' } : o);
+      if (updated) changed = true;
+    } else out.push(o);
+  }
+  return { orders: out, changed };
+}
+export async function getOrderByRef(userId, ref) {
+  const parsed = parseOrderRef(ref);
+  const orders = await listOrders(userId);
+  return parsed.displayNo ? orders.find((o) => o.displayNo === parsed.displayNo) ?? null
+    : orders.find((o) => o.id === parsed.id) ?? null;
+}
+export const findOrderSummaryByRef = (summaries, ref) => {
+  const parsed = parseOrderRef(ref);
+  return parsed.displayNo ? summaries.find((o) => o.displayNo === parsed.displayNo) ?? null
+    : summaries.find((o) => o.id === parsed.id) ?? null;
+};
 
 export function normalizeTelegramUsername(v){const x=String(v??'').trim().replace(/^@/,'');return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(x)?x:null;}
 // Gram destination may be a TON wallet address instead of a username.

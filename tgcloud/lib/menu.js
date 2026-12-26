@@ -1,6 +1,6 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL, GRAM_BANNER_URL } from './config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isGramProduct, isStarsProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
-import { orderFulfillmentStatus, soldCounts } from './orders.js';
+import { orderFulfillmentStatus, soldCounts, orderLabel } from './orders.js';
 import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
 import { paginate, productReviews, renewalReminders } from './features.js';
@@ -35,7 +35,7 @@ export const STRINGS = {
     orderBtn: '🛒 ثبت سفارش', orderConfirmBtn: '✅ تأیید سفارش', orderCancelBtn: '❌ انصراف',
     orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.',
     orderCreatedTitle: '✅ سفارش ثبت شد', orderId: 'شماره سفارش', orderStatus: 'وضعیت',
-    statusPending: '⏳ در انتظار پرداخت', statusPaid: '✅ پرداخت‌شده', statusCancelled: '❌ لغوشده', statusRefunded: '↩️ بازپرداخت‌شده', statusExpired: '⌛ منقضی‌شده', statusProcessing: '⚙️ در حال انجام', statusFulfilled: '✅ انجام‌شده', statusFailed: '❌ ناموفق',
+    statusPending: '⏳ در انتظار پرداخت', statusPaid: '✅ پرداخت‌شده', statusCancelled: '❌ لغوشده', statusRefunded: '↩️ بازپرداخت‌شده', statusExpired: '⌛ منقضی‌شده', statusProcessing: '⚙️ در حال انجام', statusFulfilled: '✅ انجام‌شده', statusFailed: '❌ ناموفق', statusDeactivated: '⛔ غیرفعال‌شده',
     orderPayNote: (id) => `برای پرداخت، شماره سفارش ${id} رو به پشتیبانی @${SUPPORT_USERNAME} بفرست.\nرمز عبور یا اطلاعات ورود اکانتت رو اینجا نفرست.`,
     orderConfirmNote: 'با تأیید، سفارش با وضعیت «در انتظار پرداخت» ثبت می‌شه و برای پرداخت به پشتیبانی راهنمایی می‌شی.',
     topupsTitle: '💳 شارژها', topupsEmpty: 'هنوز شارژی ثبت نشده.',
@@ -77,7 +77,7 @@ export const STRINGS = {
     orderBtn: '🛒 Place order', orderConfirmBtn: '✅ Confirm order', orderCancelBtn: '❌ Cancel',
     orderConfirmTitle: '🛒 Confirm order', feeNote: 'Final price includes our 10% service fee.',
     orderCreatedTitle: '✅ Order placed', orderId: 'Order ID', orderStatus: 'Status',
-    statusPending: '⏳ Pending payment', statusPaid: '✅ Paid', statusCancelled: '❌ Cancelled', statusRefunded: '↩️ Refunded', statusExpired: '⌛ Expired', statusProcessing: '⚙️ Processing', statusFulfilled: '✅ Fulfilled', statusFailed: '❌ Failed',
+    statusPending: '⏳ Pending payment', statusPaid: '✅ Paid', statusCancelled: '❌ Cancelled', statusRefunded: '↩️ Refunded', statusExpired: '⌛ Expired', statusProcessing: '⚙️ Processing', statusFulfilled: '✅ Fulfilled', statusFailed: '❌ Failed', statusDeactivated: '⛔ Deactivated',
     orderPayNote: (id) => `To pay, send order ID ${id} to support @${SUPPORT_USERNAME}.\nDo not send your account password or login details here.`,
     orderConfirmNote: 'Confirming creates the order as pending payment and points you to support for payment.',
     topupsTitle: '💳 Top-ups', topupsEmpty: 'No top-ups yet.',
@@ -270,11 +270,11 @@ export function purchasesView(allOrders = [], lang = 'fa', error = false, page =
   if (!orders.length) return simpleView(s.purchasesTitle, s.purchasesEmpty, lang);
   const lines = [s.purchasesTitle, ''];
   for (const o of orders) {
-    lines.push(`🧾 ${o.id}`, `⭐ ${fa ? o.nameFa : o.nameEn}`,
+    lines.push(`🧾 ${orderLabel(o)}`, `⭐ ${fa ? o.nameFa : o.nameEn}`,
       `⭐ ${fa ? 'قیمت' : 'Price'}: $${money(o.priceUsd)}${o.priceToman ? ` · ${money(o.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
       `⭐ ${s.orderStatus}: ${statusLabel(orderFulfillmentStatus(o), lang)}`, '');
   }
-  const rows = orders.map((o) => [cb(`🔎 ${o.id}`, `track:${o.id}`, 'primary')]);
+  const rows = orders.map((o) => [cb(`🔎 ${orderLabel(o)}`, `track:${o.id}`, 'primary')]);
   if (pg.totalPages > 1) rows.push([...(pg.hasPrev ? [cb(fa?'⬅️ قبلی':'⬅️ Prev', `purchases:${pg.page-1}`)] : []), cb(`${pg.page+1}/${pg.totalPages}`, 'noop'), ...(pg.hasNext ? [cb(fa?'بعدی ➡️':'Next ➡️', `purchases:${pg.page+1}`)] : [])]);
   rows.push(navRow(lang, 'profile'));
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: rows } };
@@ -455,10 +455,10 @@ export async function orderConfirmView(p, lang = 'fa') {
 }
 export function orderCreatedView(order, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang);
-  const text = [s.orderCreatedTitle, '', `🧾 ${s.orderId}: ${order.id}`,
+  const text = [s.orderCreatedTitle, '', `🧾 ${s.orderId}: ${orderLabel(order)}`,
     `⭐ ${fa ? order.nameFa : order.nameEn}`,
     `⭐ ${fa ? 'قیمت نهایی' : 'Final price'}: ${order.priceTon?`${tonText(order.priceTon)} · `:''}$${money(order.priceUsd)}${order.priceToman ? ` · ${money(order.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
-    `⭐ ${s.orderStatus}: ${s.statusPending}`, '', s.orderPayNote(order.id)].join('\n');
+    `⭐ ${s.orderStatus}: ${s.statusPending}`, '', s.orderPayNote(orderLabel(order))].join('\n');
   return { text, reply_markup: { inline_keyboard: [
     [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
     navRow(lang, 'purchases'),
@@ -605,7 +605,7 @@ export function telegramTargetPromptView(p,lang='fa',method=null,ownUsername=nul
   navRow(lang,`shop:order:${p.id}`)]}};}
 export function paymentSuccessView(order,lang='fa'){const fa=lang==='fa';return{text:[
  fa?'✅ پرداخت با موفقیت انجام شد!':'✅ Payment successful!','',
- `🧾 ${fa?'شماره سفارش':'Order ID'}: ${order.id}`,
+ `🧾 ${fa?'شماره سفارش':'Order ID'}: ${orderLabel(order)}`,
  `📦 ${fa?order.nameFa:order.nameEn}`,
  ...(order.targetWallet?[`👛 ${fa?'کیف پول مقصد':'Target wallet'}: ${order.targetWallet}`]:order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[]),
  ...(order.priceToman?[`💵 ${fa?'مبلغ':'Amount'}: ${money(order.priceToman,0)} ${fa?'تومان':'Toman'}`]:[]),'',
@@ -625,7 +625,7 @@ export function paymentInstructionsView(order, method, lang='fa'){
     ? (fa?'موجودی کیف پولت کافی نیست؛ اول از «افزایش اعتبار» شارژ کن یا یه روش دیگه انتخاب کن.':'Your wallet balance is insufficient; top up first or pick another method.')
     : (fa?`برای تکمیل پرداخت با «${m?m.fa:method}»، شماره سفارش رو به پشتیبانی @${SUPPORT_USERNAME} بفرست تا اطلاعات پرداخت رو بگیری.\nرمز عبور یا اطلاعات ورود اکانتت رو اینجا نفرست.`
          :`To complete payment via ${m?m.en:method}, send your order ID to support @${SUPPORT_USERNAME} for payment details.\nDo not send your account password or login details here.`);
-  const text=[s.orderCreatedTitle,'',`🧾 ${s.orderId}: ${order.id}`,
+  const text=[s.orderCreatedTitle,'',`🧾 ${s.orderId}: ${orderLabel(order)}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
     `⭐ ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${order.priceToman?`${money(order.priceToman,0)} ${fa?'تومان':'Toman'} · `:''}$${money(order.priceUsd)}`,
     ...(method==='stars'?[`⭐ ${fa?'استارز تقریبی':'Approx. Stars'}: ${starsApprox(order.priceUsd)} ⭐`]:[]),
@@ -633,11 +633,19 @@ export function paymentInstructionsView(order, method, lang='fa'){
   const dead=order.status!=='paid'&&(order.status==='cancelled'||order.status==='expired'||(order.expiresAt&&order.expiresAt<Date.now()));
   return {text,reply_markup:{inline_keyboard:[
     ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(!dead?cancelOrderRow(order,lang):[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'purchases'),
   ]}};
 }
 
+
+// Pending orders can be cancelled by the customer from every payment
+// screen and from tracking (Martin, 2026-12-26). Paid orders never get
+// a cancel button here: money moved, so only admin deactivate/refund.
+const cancelOrderRow = (order, lang = 'fa') => order?.status === 'pending_payment'
+  && !(order.expiresAt && order.expiresAt < Date.now())
+  ? [[cb(lang === 'fa' ? '❌ لغو سفارش' : '❌ Cancel order', `order:cancel:${order.id}`, 'danger')]] : [];
 
 // ---- CardGozar card-to-card invoice / polling status ----
 // No URL global in the serverless sandbox; reuse the regex parser.
@@ -648,7 +656,7 @@ export function cardGozarOrderView(order, lang='fa', note=null){
   const paid=order?.status==='paid';
   const dead=!paid&&(order?.status==='cancelled'||order?.status==='expired'||(order?.expiresAt&&order.expiresAt<Date.now()));
   const text=[fa?'💳 پرداخت کارت‌به‌کارت':'💳 Card-to-card payment','━━━━━━━━━━━━━━━','',
-    `🧾 ${s.orderId}: ${order.id}`,
+    `🧾 ${s.orderId}: ${orderLabel(order)}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
     ...(order.targetWallet?[`👛 ${fa?'کیف پول مقصد':'Target wallet'}: ${order.targetWallet}`]:order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[]),
     `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${money(order.priceToman,0)} ${fa?'تومان':'Toman'}`,
@@ -666,6 +674,7 @@ export function cardGozarOrderView(order, lang='fa', note=null){
     ...(!dead && !paid && order.paymentMethod==='ton'?[[cb(fa?'🔵 پرداخت و بررسی TON':'🔵 Pay & check TON',`ton:check:order:${order.id}`,'primary')]]:[]),
     ...(!dead && !paid && order.paymentMethod==='usdt'?[[cb(fa?'🟢 پرداخت و بررسی تتر':'🟢 Pay & check USDT',`usdt:check:order:${order.id}`,'primary')]]:[]),
     ...(!dead && !paid && !allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 ساخت لینک پرداخت':'🔄 Create payment link',`card:create:order:${order.id}`,'success')]]:[]),
+    ...(!dead&&!paid?cancelOrderRow(order,lang):[]),
     ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
     navRow(lang,'purchases'),
   ]}};
@@ -710,7 +719,7 @@ export function tonOrderView(order, lang='fa', note=null){
   const dead=!paid&&(order?.status==='cancelled'||order?.status==='expired'||(order?.expiresAt&&order.expiresAt<Date.now()));
   const url=tonPaymentUrl(order);
   const text=[fa?'🔵 پرداخت با تون (TON)':'🔵 Pay with TON','━━━━━━━━━━━━━━━','',
-    `🧾 ${s.orderId}: ${order.id}`,
+    `🧾 ${s.orderId}: ${orderLabel(order)}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
     ...(order.targetWallet?[`👛 ${fa?'کیف پول مقصد':'Target wallet'}: ${order.targetWallet}`]:order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[]),
     ...tonLines(order,fa),
@@ -725,6 +734,7 @@ export function tonOrderView(order, lang='fa', note=null){
     ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(!dead&&!paid&&url?[[{text:fa?'🔵 پرداخت با ولت TON':'🔵 Pay with TON wallet',url,style:'success'}]]:[]),
     ...(!dead&&!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`ton:check:order:${order.id}`,'primary')]]:[]),
+    ...(!dead&&!paid?cancelOrderRow(order,lang):[]),
     ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
     navRow(lang,'purchases'),
   ]}};
@@ -767,7 +777,7 @@ export function usdtOrderView(order, lang='fa', note=null){
   const dead=!paid&&(order?.status==='cancelled'||order?.status==='expired'||(order?.expiresAt&&order.expiresAt<Date.now()));
   const url=usdtPaymentUrl(order);
   const text=[fa?'🟢 پرداخت با تتر روی TON':'🟢 Pay with USDT on TON','━━━━━━━━━━━━━━━','',
-    `🧾 ${s.orderId}: ${order.id}`,
+    `🧾 ${s.orderId}: ${orderLabel(order)}`,
     `⭐ ${fa?order.nameFa:order.nameEn}`,
     ...(order.targetWallet?[`👛 ${fa?'کیف پول مقصد':'Target wallet'}: ${order.targetWallet}`]:order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[]),
     ...usdtLines(order,fa),
@@ -782,6 +792,7 @@ export function usdtOrderView(order, lang='fa', note=null){
     ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(!dead&&!paid&&url?[[{text:fa?'🟢 پرداخت با ولت TON':'🟢 Pay with TON wallet',url,style:'success'}]]:[]),
     ...(!dead&&!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`usdt:check:order:${order.id}`,'primary')]]:[]),
+    ...(!dead&&!paid?cancelOrderRow(order,lang):[]),
     ...(paid?supportRows(lang):[[{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}]]),
     navRow(lang,'purchases'),
   ]}};
@@ -816,7 +827,7 @@ export function starsInvoiceView(order, lang='fa'){
   const text=[fa?'🧾 فاکتور پرداخت با استارز تلگرام (Telegram Stars)':'🧾 Telegram Stars payment invoice',
     '━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن':'Plan'}: ${fa?order.nameFa:order.nameEn}`,
-    `🧾 ${fa?'شماره سفارش':'Order ID'}: ${order.id}`,
+    `🧾 ${fa?'شماره سفارش':'Order ID'}: ${orderLabel(order)}`,
     `⭐ ${fa?'تعداد استارز':'Stars'}: ${stars} Stars`,'',
     fa?'💡 بلافاصله پس از پرداخت استارز در تلگرام، سفارش ثبت و فعال‌سازی شروع می‌شود.':'💡 Right after you pay with Stars in Telegram, your order is confirmed and activation starts.','',
     fa?'👇 برای پرداخت روی دکمه زیر کلیک کنید:':'👇 Tap the button below to pay:'].join('\n');
@@ -831,9 +842,9 @@ export function starsStatusView(order, lang='fa'){
   const fa=lang==='fa', s=t(lang);
   const status = !order ? (fa?'سفارش پیدا نشد.':'Order not found.')
     : order.status==='paid' ? s.statusPaid
-    : order.status==='cancelled' ? s.statusCancelled : s.statusPending;
+    : order.status==='cancelled' ? s.statusCancelled : order.status==='expired' ? s.statusExpired : s.statusPending;
   const text=[fa?'⭐ وضعیت پرداخت استارز':'⭐ Stars payment status','',
-    ...(order?[`🧾 ${s.orderId}: ${order.id}`,`⭐ ${fa?order.nameFa:order.nameEn}`,...(order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[])]:[]),
+    ...(order?[`🧾 ${s.orderId}: ${orderLabel(order)}`,`⭐ ${fa?order.nameFa:order.nameEn}`,...(order.targetUsername?[`👤 ${fa?'اکانت مقصد':'Target account'}: @${order.targetUsername}`]:[])]:[]),
     `⭐ ${s.orderStatus}: ${status}`].join('\n');
   const dead=order&&order.status!=='paid'&&(order.status==='cancelled'||order.status==='expired'||(order.expiresAt&&order.expiresAt<Date.now()));
   return {text,reply_markup:{inline_keyboard:[
@@ -848,12 +859,12 @@ export const statusLabel = (status, lang = 'fa') => {
   const s = t(lang);
   return { pending_payment: s.statusPending, paid: s.statusPaid, processing: s.statusProcessing,
     fulfilled: s.statusFulfilled, failed: s.statusFailed, cancelled: s.statusCancelled,
-    refunded: s.statusRefunded, expired: s.statusExpired }[status] ?? status;
+    refunded: s.statusRefunded, expired: s.statusExpired, deactivated: s.statusDeactivated }[status] ?? status;
 };
 export const activationLabel = (status, lang = 'fa') => {
   const fa = lang === 'fa';
   return { not_started: fa ? 'شروع نشده' : 'Not started', activating: fa ? 'در حال فعال‌سازی' : 'Activating',
-    activated: fa ? '✅ فعال شد' : '✅ Activated', failed: fa ? '❌ ناموفق' : '❌ Failed' }[status] ?? (fa ? 'شروع نشده' : 'Not started');
+    activated: fa ? '✅ فعال شد' : '✅ Activated', failed: fa ? '❌ ناموفق' : '❌ Failed', deactivated: fa ? '⛔ غیرفعال‌شده' : '⛔ Deactivated' }[status] ?? (fa ? 'شروع نشده' : 'Not started');
 };
 export const SEARCH_MIN_CHARS = 3;
 export const SEARCH_PAGE_SIZE = 10;
@@ -892,7 +903,7 @@ export function trackOrderView(order, lang = 'fa') {
   if (!order) return { text: fa ? '🔎 سفارشی با این شماره پیدا نشد. شماره سفارش رو درست بفرست.' : '🔎 No order found with that ID.',
     reply_markup: { inline_keyboard: [navRow(lang, 'purchases')] } };
   const lines = [fa ? '🔎 پیگیری سفارش' : '🔎 Order tracking', '',
-    `🧾 ${s.orderId}: ${order.id}`,
+    `🧾 ${s.orderId}: ${orderLabel(order)}`,
     `⭐ ${fa ? order.nameFa : order.nameEn}`,
     `💵 ${fa ? 'مبلغ' : 'Amount'}: $${money(order.priceUsd)}${order.priceToman ? ` · ${money(order.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
     `⭐ ${s.orderStatus}: ${statusLabel(orderFulfillmentStatus(order), lang)}`,
@@ -902,17 +913,19 @@ export function trackOrderView(order, lang = 'fa') {
     ...(order.paidAt ? [`✅ ${fa ? 'تاریخ پرداخت' : 'Paid'}: ${new Date(order.paidAt).toISOString().slice(0, 10)}`] : []),
     '', order.status === 'paid' && order.activationStatus !== 'activated'
       ? (fa ? `فعال‌سازی در حال انجامه؛ اگه طول کشید با پشتیبانی @${SUPPORT_USERNAME} در تماس باش و شماره سفارش رو بفرست.` : `Activation is in progress; if it takes long, contact support @${SUPPORT_USERNAME} with your order ID.`)
-      : order.status === 'pending_payment' ? (fa ? 'برای تکمیل پرداخت از «خریدهای من» یا پشتیبانی اقدام کن.' : 'Complete payment from My purchases or via support.') : ''];
+      : order.activationStatus === 'deactivated' ? (fa ? 'این سفارش غیرفعال شده؛ برای بررسی با پشتیبانی در تماس باش.' : 'This order was deactivated; contact support.')
+      : order.status === 'pending_payment' ? (fa ? 'برای تکمیل پرداخت از «خریدهای من» یا پشتیبانی اقدام کن، یا همین‌جا لغوش کن.' : 'Complete payment from My purchases or via support, or cancel it here.') : ''];
   const pendingCheck = order.status === 'pending_payment' && ['card', 'ton', 'usdt'].includes(order.paymentMethod)
     ? [[cb(fa ? '🔄 بررسی پرداخت' : '🔄 Check payment', `${order.paymentMethod}:check:order:${order.id}`, 'primary')]] : [];
   return { text: lines.join('\n').trim(), reply_markup: { inline_keyboard: [
     ...pendingCheck,
+    ...cancelOrderRow(order, lang),
     [{ text: s.supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
     navRow(lang, 'purchases')] } };
 }
 export function trackPromptView(lang = 'fa') {
   const fa = lang === 'fa';
-  return { text: fa ? '🔎 شماره سفارش رو بفرست (مثلاً PB-...):' : '🔎 Send your order ID (e.g. PB-...):',
+  return { text: fa ? '🔎 شماره سفارش رو بفرست (مثلاً #1):' : '🔎 Send your order number (e.g. #1):',
     reply_markup: { inline_keyboard: [navRow(lang, 'purchases')] } };
 }
 const FAQ = {

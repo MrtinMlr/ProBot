@@ -1,4 +1,4 @@
-import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord, normalizeTonWallet } from './orders.js';
+import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord, normalizeTonWallet, orderLabel } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
 import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, validateDiscountForUser } from './shop.js';
@@ -52,14 +52,14 @@ export async function notifyPendingOrder(api, order, user = {}) {
   try {
     await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: [
       '🧾 سفارش جدید در انتظار پرداخت دستی', '',
-      `🧾 شماره سفارش: ${order.id}`,
+      `🧾 شماره سفارش: ${orderLabel(order)}`,
       `🛍 محصول: ${order.nameFa}`,
       ...(order.targetWallet?[`👛 کیف پول مقصد: ${order.targetWallet}`]:order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
       `💵 مبلغ: ${order.priceTon ? `${order.priceTon} TON · ` : ''}$${order.priceUsd}${order.priceToman ? ` · ${order.priceToman.toLocaleString('en-US')} تومان` : ''}`,
       `💳 روش پرداخت: ${order.paymentMethod ?? '—'}`,
       `👤 مشتری: ${user.username ? '@' + user.username : (order.username ? '@' + order.username : (user.first_name ?? '—'))}`,
       `🆔 شناسه مشتری: ${order.userId}`,
-      '', `بعد از دریافت پول: /paid ${order.id}`,
+      '', `بعد از دریافت پول: /paid ${orderLabel(order)}`,
     ].join('\n') });
   } catch { /* admin unreachable must not break checkout */ }
 }
@@ -233,7 +233,7 @@ async function activateOrderInner(api, userId, order, deliveryNote = null) {
     if (repaired?.status === 'paid') order = repaired;
   }
   if (order.status !== 'paid') return { ok: false, code: 'NOT_PAID', order };
-  const patch = { activationStatus: 'activated', activatedAt: Date.now(), deliveryEvidence: { note: deliveryNote ? String(deliveryNote).slice(0,500) : 'Activated on customer account by operator', at: Date.now(), by: 'admin' } };
+  const patch = { activationStatus: 'activated', activatedAt: Date.now(), deactivatedAt: null, deactivatedBy: null, deliveryEvidence: { note: deliveryNote ? String(deliveryNote).slice(0,500) : 'Activated on customer account by operator', at: Date.now(), by: 'admin' } };
   let updated = await updateOrder(userId, order.id, patch);
   if (!updated || updated.activationStatus !== 'activated') {
     // A null update can mean the write landed but a later index step
@@ -246,7 +246,7 @@ async function activateOrderInner(api, userId, order, deliveryNote = null) {
   const rewards = await grantOrderRewards(updated).catch(() => ({ cashback: 0, referralReward: 0 }));
   await auditLog('order.activate', userId, { orderId: order.id, cashback: rewards.cashback }).catch(() => {});
   try {
-    await enqueueNotification(userId, `✅ سفارشت فعال شد!\n🧾 ${order.id}\n🛍 ${order.nameFa}${rewards.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}`, `activate:${order.id}`);
+    await enqueueNotification(userId, `✅ سفارشت فعال شد!\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}${rewards.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}`, `activate:${order.id}`);
     if (rewards.referrerId && rewards.referralCode && !rewards.referralAlreadyIssued)
       await api.sendMessage({ chat_id: rewards.referrerId, text: `🎁 پاداش معرفی!\nیکی از رفرال‌هات خرید کرد و کد تخفیف ${rewards.referralPercent}٪ گرفتی:\n\n🏷️ ${rewards.referralCode}\n\nاین کد فقط برای خودته، یک‌بار قابل استفاده‌ست و ۹۰ روز اعتبار داره. موقع خرید توی بخش «ثبت کد تخفیف» واردش کن.` });
   } catch { /* customer unreachable; activation itself succeeded */ }
@@ -330,8 +330,8 @@ async function refundOrderInner(api, userId, order) {
     await api.sendMessage({
       chat_id: userId,
       text: method === 'stars'
-        ? `↩️ استارز سفارشت برگشت.\n🧾 ${order.id}\n🛍 ${order.nameFa}`
-        : `↩️ مبلغ سفارشت به کیف پولت برگشت.\n🧾 ${order.id}\n🛍 ${order.nameFa}`,
+        ? `↩️ استارز سفارشت برگشت.\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}`
+        : `↩️ مبلغ سفارشت به کیف پولت برگشت.\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}`,
     });
   } catch { /* customer unreachable; refund itself succeeded */ }
   await auditLog('order.refund', userId, { orderId: order.id, method }).catch(() => {});
@@ -339,7 +339,7 @@ async function refundOrderInner(api, userId, order) {
 }
 
 export async function notifyPaidOrder(api,order,user={}){if(!order||order.status!=='paid')return;try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:[
- '✅ پرداخت موفق سفارش','',`🧾 شماره سفارش: ${order.id}`,`🛍 محصول: ${order.nameFa}`,
+ '✅ پرداخت موفق سفارش','',`🧾 شماره سفارش: ${orderLabel(order)}`,`🛍 محصول: ${order.nameFa}`,
  ...(order.targetWallet?[`👛 کیف پول مقصد: ${order.targetWallet}`]:order.targetUsername?[`👤 اکانت مقصد: @${order.targetUsername}`]:[]),
  `💵 مبلغ: ${order.priceToman?order.priceToman.toLocaleString('en-US')+' تومان':''}${order.priceUsd?' · $'+order.priceUsd:''}`,
  `💳 روش پرداخت: ${order.paymentMethod??'—'}`,

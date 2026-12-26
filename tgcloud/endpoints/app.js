@@ -2,7 +2,7 @@ import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from '../lib/config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, rateCategoryView, RATE_CATEGORIES } from '../lib/rates.js';
-import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending } from '../lib/orders.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
@@ -30,10 +30,10 @@ const pub = (p, rates, sold = {}, favorites = []) => ({
   stars: (finalPriceUsd(p, rates?.tonUsd) ?? (rates?.usdToman && priceTomanFor(p, rates) ? priceTomanFor(p, rates) / rates.usdToman : null)) ? starsForUsd(finalPriceUsd(p, rates?.tonUsd) ?? priceTomanFor(p, rates) / rates.usdToman) : null, apiCompany: p.apiCompany ?? null, apiInputPer1M: p.apiInputPer1M ?? null, apiOutputPer1M: p.apiOutputPer1M ?? null, sold: sold[p.id] ?? 0, available: isProductAvailable(p), favorite: favorites.includes(p.id), duration: (p.durationMonths ?? 1) >= 12 ? 'year' : 'month', durationMonths: p.durationMonths ?? null, slaHours: p.slaHours ?? 24, badges: p.badges ?? [], warrantyFa: p.warrantyFa, formatFa: p.formatFa, rating: p._rating ?? null,
 });
 const orderPub = (o) => o && ({
-  id: o.id, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, targetWallet: o.targetWallet ?? null, productId: o.productId ?? null,
+  id: o.id, displayNo: o.displayNo ?? null, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, targetWallet: o.targetWallet ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, priceUsd: o.priceUsd, priceToman: o.priceToman, priceTon: o.priceTon ?? null,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
-  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), cardgozarVerify: o.cardgozarVerify ?? null, manualPaidAt: o.manualPaidAt ?? null, tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
+  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), cardgozarVerify: o.cardgozarVerify ?? null, manualPaidAt: o.manualPaidAt ?? null, tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cancelledAt: o.cancelledAt ?? null, expiredAt: o.expiredAt ?? null, deactivatedAt: o.deactivatedAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
 });
 
 // Auto-confirm CardGozar payments: gateway has no webhook to us and the
@@ -62,7 +62,8 @@ async function reconcileCardOrder(order, notifyUser) {
   }
 }
 async function reconcileCardOrders(orders, notifyUser) {
-  const pending = orders.filter((o) => o.status === 'pending_payment' && o.cardgozarInvoiceId).slice(0, 5);
+  const pendingAll = orders.filter((o) => o.status === 'pending_payment' && o.cardgozarInvoiceId);
+  const pending = [...pendingAll.filter((o) => isExpired(o)), ...pendingAll.filter((o) => !isExpired(o))].slice(0, 10);
   if (!pending.length) return orders;
   const done = new Map();
   await Promise.all(pending.map(async (o) => { done.set(o.id, await reconcileCardOrder(o, notifyUser)); }));
@@ -70,11 +71,12 @@ async function reconcileCardOrders(orders, notifyUser) {
 }
 
 async function profile(user) {
+  await ensureOrderDisplayNumbers().catch(() => 0);
   const [wallet, ordersResult, joined, refs, refStats, favorites] = await Promise.all([
     getWallet(user.id), listOrdersResult(user.id), firstSeen(user),
     referralCount(user.id).catch(() => 0), referralStats(user.id).catch(() => null), getFavoritesResult(user.id),
   ]);
-  const orders = await reconcileCardOrders(ordersResult.orders, user);
+  const orders = await expirePendingOrders(user.id, await reconcileCardOrders(ordersResult.orders, user));
   const paid = orders.filter((o) => o.status === 'paid');
   const spent = paid.reduce((s, o) => s + (o.priceToman || 0), 0);
   return {
@@ -84,7 +86,7 @@ async function profile(user) {
     // My Services: digital subscriptions derived from real orders only.
     services: orders.filter((o) => ['paid','refunded'].includes(o.status)).map((o) => ({
       ...orderPub(o),
-      serviceStatus: o.status === 'refunded' ? 'refunded' : o.activationStatus === 'activated' ? 'active' : o.activationStatus === 'failed' ? 'failed' : 'pending_activation',
+      serviceStatus: o.status === 'refunded' ? 'refunded' : o.activationStatus === 'activated' ? 'active' : o.activationStatus === 'deactivated' ? 'deactivated' : o.activationStatus === 'failed' ? 'failed' : 'pending_activation',
     })),
     topups: (wallet.topups ?? []).slice(0, 20).map((x) => ({ ...x, tonPaymentUrl: tonPaymentUrl(x), usdtPaymentUrl: usdtPaymentUrl(x) })),
     orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets: await listUserTickets(user.id).catch(()=>[]),
@@ -127,7 +129,7 @@ export default async function (input, ctx) {
   registerKnownUser(user);
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
-  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','ton:check','usdt:check','promo:apply','rates','favorite:toggle','cart:add','cart:remove','cart:clear'].includes(action)) {
+  if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','ton:check','usdt:check','promo:apply','rates','favorite:toggle','order:cancel','cart:add','cart:remove','cart:clear'].includes(action)) {
     const rl = await rateLimit(user.id, 'miniapp-sensitive', 20, 60000);
     if (!rl.ok) throw new EndpointError('کمی آروم‌تر؛ چند ثانیه بعد دوباره تلاش کن.', { code: 'RATE_LIMITED' });
   }
@@ -300,7 +302,7 @@ export default async function (input, ctx) {
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
         // Invoice creation failed: keep the real provider reason for the
         // admin instead of silently pretending support is the flow.
-        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 سفارش: ${order.id}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
+        try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 سفارش: ${orderLabel(order)}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
         await updateOrder(user.id, order.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() } });
         return { ok: true, order: orderPub(order), cardgozar: true, cardgozarError: inv.code };
       }
@@ -331,6 +333,11 @@ export default async function (input, ctx) {
         return { ok: true, order: orderPub(order), invoiceLink, stars };
       }
       return { ok: true, order: orderPub(order), support: SUPPORT_USERNAME };
+    }
+    case 'order:cancel': {
+      const r = await cancelOrder(user.id, String(input.orderId ?? ''), { by: 'customer' });
+      if (!r.ok) throw new EndpointError(r.code === 'EXPIRED' ? 'این سفارش منقضی شده و دیگه قابل پرداخت نیست.' : r.code === 'NOT_PENDING' ? 'فقط سفارش در انتظار پرداخت قابل لغوه؛ سفارش پرداخت‌شده رو پشتیبانی بررسی می‌کنه.' : 'لغو سفارش انجام نشد. دوباره تلاش کن.', { code: r.code });
+      return { ok: true, order: orderPub(r.order), already: r.already, profile: await profile(user) };
     }
     case 'wallet:topup': {
       const amount = Number(input.amount);
@@ -412,7 +419,7 @@ export default async function (input, ctx) {
         const confirmed = await confirmCardGozarOrder(user.id, order, verification);
         if(confirmed.newlyPaid)await notifyPaidOrder(api,confirmed.order??order,user);
         if(confirmed.code==='PAID_AFTER_EXPIRY'&&!order.cardgozarExpiredAlertAt){await updateOrder(user.id,order.id,{cardgozarExpiredAlertAt:Date.now()});
-          try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}}
+          try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:`🚨 پرداخت کارت‌به‌کارت سفارش منقضی/لغوشده دریافت شد\n🧾 ${orderLabel(order)}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.`});}catch{}}
         return { ok: true, paid: confirmed.order?.status === 'paid', code:confirmed.code??verification.code??null, verified: verification.ok, order: orderPub(confirmed.order ?? order), profile: await profile(user) };
       }
       const topup = await getTopup(user.id, id);
@@ -455,7 +462,7 @@ export default async function (input, ctx) {
         if (confirmed.newlyPaid) await notifyPaidOrder(api, confirmed.order ?? order, user);
         if (confirmed.code === 'PAID_AFTER_EXPIRY' && !order.tonExpiredAlertAt) {
           await updateOrder(user.id, order.id, { tonExpiredAlertAt: Date.now() });
-          try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت TON سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.` }); } catch {}
+          try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت TON سفارش منقضی/لغوشده دریافت شد\n🧾 ${orderLabel(order)}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.` }); } catch {}
         }
         return { ok: true, paid: confirmed.order?.status === 'paid', code: confirmed.code ?? verification.code ?? null, verified: verification.ok, order: orderPub(confirmed.order ?? order), tonPaymentUrl: tonPaymentUrl(confirmed.order ?? order), profile: await profile(user) };
       }
@@ -493,7 +500,7 @@ export default async function (input, ctx) {
         if (confirmed.newlyPaid) await notifyPaidOrder(api, confirmed.order ?? order, user);
         if (confirmed.code === 'PAID_AFTER_EXPIRY' && !order.usdtExpiredAlertAt) {
           await updateOrder(user.id, order.id, { usdtExpiredAlertAt: Date.now() });
-          try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت تتر سفارش منقضی/لغوشده دریافت شد\n🧾 ${order.id}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.` }); } catch {}
+          try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت تتر سفارش منقضی/لغوشده دریافت شد\n🧾 ${orderLabel(order)}\n🆔 مشتری: ${user.id}\nنیازمند بررسی و بازپرداخت دستی.` }); } catch {}
         }
         return { ok: true, paid: confirmed.order?.status === 'paid', code: confirmed.code ?? verification.code ?? null, verified: verification.ok, order: orderPub(confirmed.order ?? order), usdtPaymentUrl: usdtPaymentUrl(confirmed.order ?? order), profile: await profile(user) };
       }
@@ -563,7 +570,7 @@ export default async function (input, ctx) {
     case 'invoice:get': {
       const order = await getOrder(user.id, String(input.orderId ?? ''));
       if (!order) throw new EndpointError('سفارش پیدا نشد.');
-      return { ok: true, filename: `probot-invoice-${order.id}.txt`, text: orderInvoiceText(order, 'fa') };
+      return { ok: true, filename: `probot-invoice-${order.displayNo ? order.displayNo : order.id}.txt`, text: orderInvoiceText(order, 'fa') };
     }
     case 'terms':
       return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا ۲۴ ساعت. رمز عبور را هرگز نفرست. کش‌بک اعتبار داخل پروبات است و کد تخفیف معرفی شخصی و یک‌بارمصرف است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + ۱۰٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
@@ -572,13 +579,16 @@ export default async function (input, ctx) {
 
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
+      await ensureOrderDisplayNumbers().catch(() => 0);
       const [users, indexed, journalRows, queue] = await Promise.all([listKnownUsers(), listAllOrders(2000), listJournal(50), listNotificationQueue(50)]);
-      const pendingCard = indexed.filter((o) => o.status === 'pending_payment').sort((a,b)=>(b.createdAt??0)-(a.createdAt??0)).slice(0, 10);
+      const pendingAll = indexed.filter((o) => o.status === 'pending_payment');
+      const pendingCard = [...pendingAll.filter((o) => isExpired(o)), ...pendingAll.filter((o) => !isExpired(o)).sort((a,b)=>(b.createdAt??0)-(a.createdAt??0))].slice(0, 10);
       for (const summary of pendingCard) {
         const full = await getOrder(summary.userId, summary.id).catch(() => null);
         if (full?.cardgozarInvoiceId) await reconcileCardOrder(full, { username: full.username });
       }
-      const orders = pendingCard.length ? await listAllOrders(2000) : indexed;
+      const reconciled = pendingCard.length ? await listAllOrders(2000) : indexed;
+      const orders = (await expireAllPendingOrders(reconciled)).orders;
       const paid = orders.filter((o) => o.status === 'paid');
       return {
         ok: true, maintenance: await maintenanceOn(),
@@ -594,26 +604,42 @@ export default async function (input, ctx) {
     }
     case 'admin:activate':
     case 'admin:refund':
+    case 'admin:cancel':
+    case 'admin:deactivate':
     case 'admin:mark-paid': {
       const orderId = String(input.orderId ?? '');
-      const all = await listAllOrders(500);
-      const summary = all.find((o) => o.id === orderId);
+      const all = await listAllOrders(2000);
+      const summary = findOrderSummaryByRef(all, orderId);
       if (!summary) throw new EndpointError('سفارش پیدا نشد.');
       const uid = summary.userId;
-      let order = await getOrder(uid, orderId);
+      let order = await getOrder(uid, summary.id);
       if (!order) throw new EndpointError('سفارش پیدا نشد.');
       // A gateway-paid order must not block manual activation: re-verify
       // with CardGozar first instead of trusting the stored status.
       if (order.status === 'pending_payment' && order.cardgozarInvoiceId)
         order = await reconcileCardOrder(order, { username: order.username });
+      if (action === 'admin:cancel') {
+        const r = await cancelOrder(uid, summary.id, { by: 'admin' });
+        if (!r.ok) throw new EndpointError(r.code === 'EXPIRED' ? 'این سفارش منقضی شده.' : r.code === 'NOT_PENDING' ? 'فقط سفارش در انتظار پرداخت لغو می‌شه؛ برای سفارش پرداخت‌شده غیرفعال‌سازی یا بازپرداخت رو بزن.' : 'لغو سفارش انجام نشد. دوباره تلاش کن.', { code: r.code });
+        await auditLog('order.cancel', user.id, { orderId: summary.id, displayNo: r.order.displayNo ?? null }).catch(() => {});
+        if (!r.already) { try { await api.sendMessage({ chat_id: uid, text: '❌ سفارش ' + orderLabel(r.order) + ' لغو شد.\n🛍 ' + r.order.nameFa }); } catch {} }
+        return { ok: true, order: orderPub(r.order), already: r.already };
+      }
+      if (action === 'admin:deactivate') {
+        const r = await deactivateOrder(uid, summary.id, { by: 'admin' });
+        if (!r.ok) throw new EndpointError(r.code === 'NOT_PAID' ? 'فقط سفارش پرداخت‌شده غیرفعال می‌شه؛ سفارش در انتظار پرداخت رو لغو کن.' : 'غیرفعال‌سازی انجام نشد. دوباره تلاش کن.', { code: r.code });
+        await auditLog('order.deactivate', user.id, { orderId: summary.id, displayNo: r.order.displayNo ?? null }).catch(() => {});
+        if (!r.already) { try { await api.sendMessage({ chat_id: uid, text: '⛔ سفارش ' + orderLabel(r.order) + ' غیرفعال شد. برای بررسی با پشتیبانی در تماس باش.\n🛍 ' + r.order.nameFa }); } catch {} }
+        return { ok: true, order: orderPub(r.order), already: r.already };
+      }
       if (action === 'admin:mark-paid') {
         // Explicit admin override for a payment confirmed in the gateway
         // panel while verify is failing; audited, never automatic.
         if (order.status === 'paid') return { ok: true, order: orderPub(order), already: true };
         if (order.status !== 'pending_payment') throw new EndpointError('فقط سفارش در انتظار پرداخت دستی ثبت می‌شه.', { code: 'NOT_PENDING' });
-        const updated = await updateOrder(uid, orderId, { status: 'paid', paidAt: Date.now(), paymentMethod: order.paymentMethod ?? 'card', manualPaidAt: Date.now(), manualPaidBy: user.id });
+        const updated = await updateOrder(uid, summary.id, { status: 'paid', paidAt: Date.now(), paymentMethod: order.paymentMethod ?? 'card', manualPaidAt: Date.now(), manualPaidBy: user.id });
         if (updated?.status !== 'paid') throw new EndpointError('ثبت پرداخت دستی انجام نشد. دوباره تلاش کن.', { code: 'UPDATE_FAILED' });
-        await auditLog('order.manual-paid', user.id, { orderId, verifyCode: order.cardgozarVerify?.code ?? null }).catch(() => {});
+        await auditLog('order.manual-paid', user.id, { orderId: summary.id, verifyCode: order.cardgozarVerify?.code ?? null }).catch(() => {});
         await notifyPaidOrder(api, updated, { username: updated.username }).catch(() => {});
         return { ok: true, order: orderPub(updated), already: false };
       }

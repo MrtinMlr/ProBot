@@ -55,21 +55,11 @@ header{position:sticky;top:0;z-index:30;padding:calc(8px + env(safe-area-inset-t
   -webkit-backdrop-filter:blur(20px) saturate(1.5);backdrop-filter:blur(20px) saturate(1.5);
   border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:12px;max-width:680px;margin:auto}
-.logo{position:relative;width:42px;height:42px;border-radius:15px;background:var(--grad);
-  display:grid;place-items:center;box-shadow:0 12px 26px -10px rgba(99,102,241,.75),inset 0 1px 0 rgba(255,255,255,.45);overflow:hidden}
-.logo::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.35) 48%,transparent 62%);transform:translateX(-120%);animation:shine 4.5s var(--ease) infinite}
-@keyframes shine{55%,100%{transform:translateX(120%)}}
-.logo svg{width:25px;height:25px;fill:#fff;filter:drop-shadow(0 2px 5px rgba(0,0,0,.3))}
+.logo{position:relative;width:62px;height:44px;flex:none;display:grid;place-items:center}
+.logo img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 6px 14px rgba(147,51,234,.45))}
 .eyebrow{font-family:"Inter",sans-serif;font-size:9.5px;font-weight:800;letter-spacing:.34em;color:var(--link);line-height:1}
 h1{font-size:18.5px;font-weight:900;margin:1px 0 0;line-height:1.35}
 .sub{color:var(--hint);font-size:11.5px;line-height:1.5}
-.ratepill{margin-inline-start:auto;display:flex;align-items:center;gap:9px;background:var(--card);
-  border:1px solid var(--line);border-radius:16px;padding:7px 13px;box-shadow:var(--shadow-sm);
-  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
-.ratepill .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(34,197,94,.5);animation:pulse 2.2s infinite}
-@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
-.ratepill small{display:block;font-size:10px;color:var(--hint);line-height:1.4}
-.ratepill b{display:block;font-size:13.5px;font-weight:800;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 main{padding:18px 16px 6px;max-width:680px;margin:auto}
 main>*{animation:fadeUp .5s var(--ease) both}
@@ -96,7 +86,6 @@ main>*:nth-child(4){animation-delay:.15s}main>*:nth-child(5){animation-delay:.2s
 .hero button.ghost:active{background:rgba(255,255,255,.28)}
 
 /* inputs */
-input,textarea,select{width:100%;padding:13.5px 16px;border:1px solid var(--line);border-radius:16px;
   background:var(--card);color:var(--text);font:inherit;font-size:14px;outline:none;transition:.2s var(--ease);
   box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text) 4%,transparent)}
 input::placeholder,textarea::placeholder{color:color-mix(in srgb,var(--hint) 78%,transparent)}
@@ -304,7 +293,6 @@ main,.card,.pcard,.hero,.sheet{min-width:0}
 .muted,p,pre{overflow-wrap:anywhere}
 .price{overflow-wrap:anywhere}
 .brand>*{min-width:0}
-.ratepill{flex:none}
 nav button{min-width:0}
 nav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .statgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -313,9 +301,8 @@ nav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-wi
 </head>
 <body>
 <header><div class="brand">
-  <div class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.2 1.8 4.6 13.4h6.2L9.3 22.2l8.7-11.7h-6.3l1.5-8.7z"/></svg></div>
+  <div class="logo"><img src="logo.png" alt="پروبات" onerror="this.remove()"></div>
   <div><div class="eyebrow">PROBOT</div><h1>پروبات</h1><div class="sub">فروشگاه اشتراک و ابزار دیجیتال</div></div>
-  <div class="ratepill"><span class="dot"></span><span><small>دلار آزاد</small><b id="ratePill">…</b></span></div>
 </div></header>
 <main id="app"></main>
 <nav id="nav"></nav>
@@ -327,6 +314,7 @@ tg?.ready(); tg?.expand();
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('fa-IR');
 const fmtTon=(v)=>v==null?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:4});
+const orderNo=(o)=>o?.displayNo?'#'+o.displayNo:(o?.id||'—');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const ICONS={
@@ -411,7 +399,6 @@ async function refresh(){
   const fresh = await call('bootstrap');
   if(seq!==refreshSeq) return;
   S = fresh;
-  $('#ratePill').textContent = S.usdToman ? fmt(S.usdToman)+' تومان' : '—';
   if(cat==='popular') products = S.popular;
   renderNav(); render();
 }
@@ -596,12 +583,12 @@ function viewServices(){
   if(p.ordersError) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سرویس‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   const all=p.services||[];
   const filters=[['all','همه'],['active','فعال'],['pending_activation','در انتظار فعال‌سازی'],['ended','پایان‌یافته']];
-  const list=all.filter(x=>serviceFilter==='all'||x.serviceStatus===serviceFilter||(serviceFilter==='ended'&&['refunded','failed'].includes(x.serviceStatus)));
-  const stLabel={active:'فعال',pending_activation:'در انتظار فعال‌سازی',refunded:'بازپرداخت‌شده',failed:'ناموفق'};
+  const list=all.filter(x=>serviceFilter==='all'||x.serviceStatus===serviceFilter||(serviceFilter==='ended'&&['refunded','failed','deactivated'].includes(x.serviceStatus)));
+  const stLabel={active:'فعال',pending_activation:'در انتظار فعال‌سازی',refunded:'بازپرداخت‌شده',failed:'ناموفق',deactivated:'غیرفعال‌شده'};
   return `<div class="chips">${filters.map(([id,l])=>`<button class="chip ${serviceFilter===id?'on':''}" onclick="setServiceFilter('${id}')">${l}</button>`).join('')}</div>
   ${list.length?`<div class="list">${list.map(o=>`<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
     <div class="kv"><span>وضعیت سرویس</span><span class="badge ${o.serviceStatus==='active'?'ok':o.serviceStatus==='pending_activation'?'wait':'bad'}">${stLabel[o.serviceStatus]||esc(o.serviceStatus)}</span></div>
-    <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
+    <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(orderNo(o))}</b></div>
     <div class="kv"><span>مبلغ</span><b>${o.priceTon!=null?fmtTon(o.priceTon)+' TON · ':''}${fmt(o.priceToman)} تومان${o.priceUsd!=null?' · $'+o.priceUsd:''}</b></div>
     <div class="muted">خرید: ${new Date(o.createdAt).toLocaleString('fa-IR')}${o.paidAt?' · پرداخت: '+new Date(o.paidAt).toLocaleString('fa-IR'):''}</div>
     <div class="row">${o.productId?`<button class="act" onclick="addCart('${o.productId}')">${icon('repeat')} تمدید / خرید دوباره</button>`:''}
@@ -695,13 +682,13 @@ async function topup(amount,method){ await guard(async()=>{
 
 const STATUS={pending_payment:['در انتظار پرداخت','wait'],processing:['در حال فعال‌سازی','wait'],
   fulfilled:['فعال شده','ok'],paid:['پرداخت‌شده','ok'],cancelled:['لغوشده','bad'],
-  refunded:['بازپرداخت‌شده','bad'],expired:['منقضی‌شده','bad'],failed:['ناموفق','bad']};
+  refunded:['بازپرداخت‌شده','bad'],expired:['منقضی‌شده','bad'],failed:['ناموفق','bad'],deactivated:['غیرفعال‌شده','bad']};
 
 function openTonSheet(kind,rec){
   if(!rec) return;
   const amount=rec.tonAmount||'—', comment=rec.tonComment||rec.id, addr=rec.tonPaymentAddress||'';
   openSheet(`<h3>🔵 پرداخت با تون (TON)</h3>
-  <div class="kv"><span>${kind==='order'?'شماره سفارش':'شماره شارژ'}</span><b dir="ltr">${esc(rec.id)}</b></div>
+  <div class="kv"><span>${kind==='order'?'شماره سفارش':'شماره شارژ'}</span><b dir="ltr">${esc(kind==='order'?orderNo(rec):rec.id)}</b></div>
   <div class="kv"><span>مبلغ دقیق</span><b dir="ltr">${esc(amount)} TON</b></div>
   <div class="kv"><span>آدرس ولت</span><b dir="ltr" style="word-break:break-all;font-size:11px">${esc(addr)}</b></div>
   <div class="kv"><span>کامنت انتقال</span><b dir="ltr">${esc(comment)}</b></div>
@@ -722,7 +709,7 @@ function openUsdtSheet(kind,rec){
   if(!rec) return;
   const amount=rec.usdtAmount||'—', comment=rec.usdtComment||rec.id, addr=rec.usdtPaymentAddress||'';
   openSheet(`<h3>🟢 پرداخت با تتر روی TON</h3>
-  <div class="kv"><span>${kind==='order'?'شماره سفارش':'شماره شارژ'}</span><b dir="ltr">${esc(rec.id)}</b></div>
+  <div class="kv"><span>${kind==='order'?'شماره سفارش':'شماره شارژ'}</span><b dir="ltr">${esc(kind==='order'?orderNo(rec):rec.id)}</b></div>
   <div class="kv"><span>مبلغ دقیق</span><b dir="ltr">${esc(amount)} USDT</b></div>
   <div class="kv"><span>آدرس ولت (فقط شبکه TON)</span><b dir="ltr" style="word-break:break-all;font-size:11px">${esc(addr)}</b></div>
   <div class="kv"><span>کامنت انتقال</span><b dir="ltr">${esc(comment)}</b></div>
@@ -747,23 +734,32 @@ async function checkCardPayment(id,kind='order'){ await guard(async()=>{
 function orderCard(o,admin=false){
   const st=STATUS[o.fulfillmentStatus||o.status]||[o.status,''];
   return `<div class="card"><div class="card-head">${plogo(o,'sm')}<h3>${esc(o.nameFa)}</h3></div>
-  <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(o.id)}</b></div>
+  <div class="kv"><span>شماره سفارش</span><b dir="ltr">${esc(orderNo(o))}</b></div>
   <div class="kv"><span>مبلغ</span><b>${o.priceTon!=null?fmtTon(o.priceTon)+' TON · ':''}${fmt(o.priceToman)} تومان${o.priceUsd!=null?' · $'+o.priceUsd:''}</b></div>
   ${(o.targetWallet||o.targetUsername)?`<div class="kv"><span>مقصد</span><b dir="ltr" style="word-break:break-all">${o.targetWallet?esc(o.targetWallet):'@'+esc(o.targetUsername)}</b></div>`:''}
   ${o.discount?`<div class="kv"><span>تخفیف اعمال‌شده</span><b>${fmt(o.discount)}٪</b></div>`:''}
   <div class="kv"><span>وضعیت</span><span class="badge ${st[1]}">${st[0]}</span></div>
   ${o.refundStatus&&o.refundStatus!=='succeeded'?`<div class="kv"><span>بازپرداخت</span><span class="badge wait">${o.refundStatus==='failed'?'ناموفق — قابل تلاش دوباره':'در حال انجام'}</span></div>`:''}
-  ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" onclick="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" onclick="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='usdt'?`<button class="act" onclick="openUsdtSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🟢 پرداخت تتر</button><button class="ghost" onclick="checkUsdtPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button></div>`}
+  ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" onclick="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" onclick="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='ton'?`<button class="act" onclick="openTonSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🔵 پرداخت TON</button><button class="ghost" onclick="checkTonPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='usdt'?`<button class="act" onclick="openUsdtSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🟢 پرداخت تتر</button><button class="ghost" onclick="checkUsdtPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" onclick="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button>${o.status==='pending_payment'?`<button class="danger" onclick="cancelOrderConfirm('${o.id}')">❌ لغو سفارش</button>`:''}</div>`}
   ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
   <div class="kv"><span>مقصد فعال‌سازی</span><b dir="ltr" style="word-break:break-all">${o.targetWallet?esc(o.targetWallet):o.targetUsername?'@'+esc(o.targetUsername):'— ثبت نشده'}</b></div>
   ${o.status==='pending_payment'&&o.cardgozarVerify?`<div class="kv"><span>آخرین استعلام کارت‌گذر</span><b dir="ltr">${esc(o.cardgozarVerify.code||'')}${o.cardgozarVerify.httpStatus?' · HTTP '+o.cardgozarVerify.httpStatus:''}</b></div>`:''}
-  <div class="row"><button class="act" onclick="adminConfirm('activate','${o.id}')">فعال‌سازی</button>
-  <button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>
-  ${o.status==='pending_payment'?`<div class="row"><button class="ghost" onclick="adminConfirm('mark-paid','${o.id}')">✅ ثبت پرداخت دستی (تأییدشده در درگاه)</button></div>`:''}`:''}
+  ${o.status==='paid'?`<div class="row">${o.activationStatus!=='activated'?`<button class="act" onclick="adminConfirm('activate','${o.id}')">${o.activationStatus==='deactivated'?'فعال‌سازی مجدد':'فعال‌سازی'}</button>`:''}${o.activationStatus!=='deactivated'?`<button class="danger" onclick="adminConfirm('deactivate','${o.id}')">⛔ غیرفعال‌سازی</button>`:''}<button class="danger" onclick="adminConfirm('refund','${o.id}')">بازپرداخت</button></div>`:''}
+  ${o.status==='pending_payment'?`<div class="row"><button class="ghost" onclick="adminConfirm('mark-paid','${o.id}')">✅ ثبت پرداخت دستی (تأییدشده در درگاه)</button><button class="danger" onclick="adminConfirm('cancel','${o.id}')">❌ لغو سفارش</button></div>`:''}`:''}
   ${o.deliveryEvidence?`<div class="kv"><span>مدرک تحویل</span><b>${esc(o.deliveryEvidence.note||'فعال‌سازی ثبت شد')}</b></div>`:''}
   ${(o.timeline||[]).length?`<div class="muted">تاریخچه: ${o.timeline.map(x=>esc(x.event)).join(' ← ')}</div>`:''}
   <div class="muted">${new Date(o.createdAt).toLocaleString('fa-IR')}</div></div>`;
 }
+function cancelOrderConfirm(id){
+  const o=(S.profile.orders||[]).find(x=>x.id===id);
+  openSheet(`<h3>لغو سفارش ${esc(orderNo(o))}</h3>
+  <p class="muted">این سفارش در انتظار پرداخته و لغوش می‌کنی؟ بعد از لغو دیگه قابل پرداخت نیست؛ اگه بعداً پرداختش کنی، مبلغ نیازمند بررسی و بازپرداخت دستی می‌شه.</p>
+  <div class="row"><button class="danger" onclick="doCancelOrder('${id}')">بله، لغو کن</button>
+  <button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
+}
+async function doCancelOrder(id){ await guard(async()=>{
+  await call('order:cancel',{orderId:id}); closeSheet();
+  toast('سفارش لغو شد ❌'); await refresh(); }); }
 function viewOrders(){
   if(S.profile.ordersError) return '<div class="empty"><span class="big">'+icon('alert')+'</span>سفارش‌ها موقتاً قابل خواندن نیستن.<br><button class="act" style="margin-top:14px;padding:12px 26px" onclick="refresh()">تلاش دوباره</button></div>';
   const o=S.profile.orders;
@@ -800,6 +796,7 @@ function viewProfile(){
   <div class="kv"><span>علاقه‌مندی‌ها</span><b>${fmt((p.favorites||[]).length)} محصول</b></div>
   <div class="kv"><span>معرفی موفق</span><b>${fmt(p.referrals)}</b></div>
   <div class="kv"><span>عضویت</span><b>${p.joinedAt?new Date(p.joinedAt).toLocaleDateString('fa-IR'):'—'}</b></div></div>
+  ${p.isAdmin?'<div class="row" style="margin-top:12px"><button class="act" onclick="go(\'admin\')">'+icon('sliders')+' پنل ادمین</button></div>':''}
   <div class="card" style="margin-top:12px"><h3 style="margin:0;display:flex;align-items:center;gap:8px">${icon('medal')} سطح وفاداری: ${esc(l.fa)}</h3>
   <p class="muted">${l.bonusPercent?`تخفیف ${fmt(l.bonusPercent)}٪ روی همه خریدها به‌صورت خودکار اعمال می‌شه.`:'با خرید بیشتر، تخفیف خودکار روی سفارش‌ها می‌گیری.'}
   ${l.next?`<br>تا سطح ${esc(l.next.fa)}: ${fmt(l.toNext)} تومان خرید دیگر (${fmt(l.next.bonusPercent)}٪ تخفیف)`:'<br>بالاترین سطح رو داری'}</p>
@@ -824,7 +821,6 @@ function viewProfile(){
   <textarea id="ticketText" rows="2" placeholder="مشکلت رو بنویس…"></textarea>
   <div class="row"><button class="act" onclick="sendTicket()">ثبت تیکت</button></div></div>
   <p class="muted">پشتیبانی: @${esc(p.support)} · رمز اکانتت رو هیچ‌وقت اینجا نفرست.</p>
-  ${p.isAdmin?'<div class="row"><button class="act" onclick="go(\'admin\')">'+icon('sliders')+' پنل ادمین</button></div>':''}
   <h3 class="sec"><span class="sec-ic">${icon('wallet')}</span>کیف پول</h3>${viewWallet()}`;
 }
 function viewAdmin(){
@@ -876,9 +872,12 @@ function viewAdmin(){
 async function adminQueue(){ await guard(async()=>{ const r=await call('admin:queue-process'); toast(`صف پیام: ${r.sent} ارسال، ${r.pending} مانده`); adminData=null; await loadAdmin(); }); }
 async function loadAdmin(){ try{ adminData=await call('admin:stats'); }catch(e){ toast(e.message); } render(); }
 function adminConfirm(kind,id){
-  openSheet(`<h3>${kind==='refund'?'بازپرداخت سفارش':kind==='mark-paid'?'ثبت پرداخت دستی':'فعال‌سازی سفارش'}</h3>
-  <p class="muted">سفارش <b dir="ltr">${esc(id)}</b> ${kind==='refund'?'بازپرداخت بشه؟ مبلغ فقط در صورت موفقیت واقعی برگشت ثبت می‌شه.':kind==='mark-paid'?'فقط وقتی پرداختش رو توی پنل کارت‌گذر موفق دیدی ثبت کن. پرداخت‌شده ثبت می‌شه و بعد فعال‌سازی ممکن می‌شه.':'فعال‌شده ثبت بشه و به مشتری اطلاع داده بشه؟'}</p>
-  <div class="row"><button class="${kind==='refund'?'danger':'act'}" onclick="adminAct('${kind}','${id}')">بله، انجام بده</button>
+  const o=(adminData?.orders||[]).find(x=>x.id===id);
+  const titles={refund:'بازپرداخت سفارش','mark-paid':'ثبت پرداخت دستی',activate:'فعال‌سازی سفارش',cancel:'لغو سفارش',deactivate:'غیرفعال‌سازی سفارش'};
+  const bodies={refund:'بازپرداخت بشه؟ مبلغ فقط در صورت موفقیت واقعی برگشت ثبت می‌شه.','mark-paid':'فقط وقتی پرداختش رو توی پنل کارت‌گذر موفق دیدی ثبت کن. پرداخت‌شده ثبت می‌شه و بعد فعال‌سازی ممکن می‌شه.',activate:'فعال‌شده ثبت بشه و به مشتری اطلاع داده بشه؟',cancel:'لغو بشه؟ سفارش در انتظار پرداخته و بعد از لغو قابل پرداخت نیست؛ به مشتری اطلاع داده می‌شه.',deactivate:'غیرفعال بشه؟ پرداخت و مبلغ سفارش دست نمی‌خوره، فقط سرویس غیرفعال ثبت می‌شه و به مشتری اطلاع داده می‌شه. برای برگشت پول «بازپرداخت» رو بزن.'};
+  openSheet(`<h3>${titles[kind]||'سفارش'}</h3>
+  <p class="muted">سفارش <b dir="ltr">${esc(orderNo(o))}</b> ${bodies[kind]||''}</p>
+  <div class="row"><button class="${['refund','cancel','deactivate'].includes(kind)?'danger':'act'}" onclick="adminAct('${kind}','${id}')">بله، انجام بده</button>
   <button class="ghost" onclick="closeSheet()">انصراف</button></div>`);
 }
 async function adminAct(kind,id){ await guard(async()=>{
@@ -974,7 +973,7 @@ function render(){
   if(tab==='admin'&&!adminData) loadAdmin();
 }
 // Live USD: poll the free-market rate every 90 seconds; when it moves,
-// update the pill and re-price products in place (never while busy,
+// re-price products in place (never while busy,
 // hidden, or a sheet is open).
 setInterval(async()=>{
   if(!S||busy||document.hidden||document.querySelector('#overlay.show')) return;
@@ -982,7 +981,6 @@ setInterval(async()=>{
     const r=await call('rate');
     if((r.usdToman&&r.usdToman!==S.usdToman)||(r.tonUsd&&r.tonUsd!==S.tonUsd)){
       S.usdToman=r.usdToman||S.usdToman; S.tonUsd=r.tonUsd||S.tonUsd; S.tonToman=r.tonToman||S.tonToman;
-      $('#ratePill').textContent=fmt(S.usdToman)+' تومان';
       const reprice=(p)=>{ if(!p||p.pricing==='toman') return; // Stars/Gram/Premium: fixed Toman, never repriced
         if(p.pricing==='ton'){ // rate-priced Telegram items: TON amount moves with the live rate
           if(p.tonAmount&&p.subcategory!=='tg-ton'){ p.priceTon=Math.round(p.tonAmount*1.1*(1-(p.discount||0)/100)*10000)/10000; p.priceUsd=S.tonUsd?Math.round(p.priceTon*S.tonUsd*100)/100:p.priceUsd; }
