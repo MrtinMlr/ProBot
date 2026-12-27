@@ -257,7 +257,7 @@ export default async function (payload) {
     catch { return view?.photo ? api.sendPhoto({ chat_id: chatId, ...view }) : api.sendMessage({ chat_id: chatId, ...view }); }
   };
   const user = payload.from ?? {};
-  registerKnownUser(user);
+  await registerKnownUser(user).catch(() => {});
   // Independent KV checks in parallel: sequential awaits stacked a
   // round-trip per check onto every single tap.
   let [lang, blacklisted] = await Promise.all([

@@ -1,6 +1,6 @@
 import { kv } from 'sdk';
 import { MAINTENANCE_MODE } from './config.js';
-import { withLock } from './reliability.js';
+import { withLock, pruneToBytes } from './reliability.js';
 import { setInputState } from './inputstate.js';
 
 // Extra user state in kv: cart, favorites, price watchlist, known-user
@@ -93,7 +93,7 @@ export async function registerKnownUser(user) {
     const entry={id:user.id,username:user.username??null,lastSeen:Date.now()};
     if(i>=0){if(Date.now()-(list[i].lastSeen??0)<3600000)return true;list[i]={...list[i],...entry};}
     else list.unshift({...entry,firstSeen:Date.now()});
-    await kv.set(KNOWN_KEY,list.slice(0,5000));return true;
+    await kv.set(KNOWN_KEY,pruneToBytes(list.slice(0,5000)));return true;
   },{retries:25});
   return l.ok&&l.value===true;
 }

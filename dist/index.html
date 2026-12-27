@@ -1140,7 +1140,7 @@ function viewAdmin(){
   <div class="row"><input id="discCode" placeholder="کد (مثل FIRST10)" style="direction:ltr;text-align:left"><input id="discPercent" inputmode="numeric" placeholder="درصد (مثل 10)"></div>
   <div class="row"><input id="discDays" inputmode="numeric" placeholder="اعتبار روز (30)"><input id="discMax" inputmode="numeric" placeholder="سقف استفاده (1)"><button class="act" onclick="adminDiscount()">ساخت کد تخفیف</button></div>
   <p class="muted" id="discOut"></p>
-  ${(adminData.discountCodes||[]).slice(0,10).map(x=>`<div class="kv"><span>🏷️ ${esc(x.code)} · ${x.percent}٪</span><b>استفاده ${x.uses||0}${x.maxUses?'/'+x.maxUses:''}</b></div>`).join('')}
+  ${(adminData.discountCodes||[]).slice(0,10).map(x=>`<div class="kv"><span>🏷️ ${esc(x.code)} · ${x.percent}٪</span><b>استفاده ${x.uses||0}${x.maxUses?'/'+x.maxUses:''}</b><button class="btn danger" onclick="adminDiscountDelete('${esc(x.code)}')">🗑 حذف</button></div>`).join('')}
   </div>
   <div class="card" style="margin-top:12px"><h3 style="margin-top:0">🎁 کارت هدیه / 💎 VIP / 📥 خروجی</h3>
   <div class="row"><input id="giftAmt" inputmode="numeric" placeholder="مبلغ کارت هدیه (تومان)"><button class="act" onclick="adminGift()">ساخت کارت</button></div>
@@ -1242,6 +1242,7 @@ async function createGift(amount){ await guard(async()=>{
   const el=$('#giftCreateOut');
   if(el) el.textContent=`🎁 کد کارت هدیه: ${r.code} (${fmt(r.amountToman)} تومان) — این کد رو به دوستت بده؛ فقط همین یک‌بار نشون داده می‌شه.`;
   toast('کارت هدیه ساخته شد 🎁'); }); }
+async function adminDiscountDelete(code){if(!confirm('کد تخفیف '+code+' حذف بشه؟'))return;const r=await call('admin:discount-delete',{code});adminData.discountCodes=r.discountCodes;render();toast('کد تخفیف حذف شد')}
 async function adminDiscount(){const code=document.getElementById('discCode').value.trim(),percent=+document.getElementById('discPercent').value,days=+document.getElementById('discDays').value||30,maxUses=+document.getElementById('discMax').value||1;const r=await call('admin:discount-code',{code,percent,days,maxUses,perUserLimit:1});adminData.discountCodes=r.discountCodes;render();toast('کد تخفیف '+r.discountCode.code+' با '+r.discountCode.percent+'٪ ساخته شد')}
 async function adminGift(){ await guard(async()=>{
   const amount=numInput($('#giftAmt').value);

@@ -9,7 +9,7 @@ import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, 
 import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, tonPaymentUrl, verifyTonPayment, confirmTonOrder, confirmTonTopup, usdtMicroForOrder, usdtMicroForTopup, usdtInvoicePatch, usdtPaymentUrl, verifyUsdtPayment, confirmUsdtOrder, confirmUsdtTopup } from '../lib/ton.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite, getWatchlist, addWatch, removeWatch, evaluateWatchlist } from '../lib/extras.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
-import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes } from '../lib/shop.js';
+import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes, deleteAdminDiscountCode } from '../lib/shop.js';
 import { starsForUsd, navRow } from '../lib/menu.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
 import { isMarketingOptedOut } from '../lib/marketing.js';
@@ -146,7 +146,7 @@ async function handleApp(input, ctx) {
   const isAdmin = user.id === ADMIN_CHAT_ID;
   // Fire-and-forget must never surface as an unhandled rejection that
   // kills the whole endpoint invocation ("Server error").
-  registerKnownUser(user).catch(() => {});
+  await registerKnownUser(user).catch(() => {});
   if (!isAdmin && await isBlacklisted(user.id) && !['bootstrap','ticket:create','ticket:list','status'].includes(action))
     throw new EndpointError('حسابت محدود شده. با پشتیبانی در تماس باش.', { code: 'BLACKLISTED' });
   if (!isAdmin && ['order:create','cart:checkout','wallet:topup','ticket:create','review:submit','gift:redeem','gift:create','spin:go','cardgozar:check','ton:check','usdt:check','promo:apply','favorite:toggle','order:cancel','cart:add','cart:remove','cart:clear'].includes(action)) {
@@ -789,6 +789,12 @@ async function handleApp(input, ctx) {
       if(!entry)throw new EndpointError('کد تخفیف ساخته نشد؛ کد باید انگلیسی/عدد و یکتا و درصد بین 1 تا 90 باشد.');
       await auditLog('admin.discount-code',user.id,{code:entry.code,percent:entry.percent});
       return {ok:true,discountCode:entry,discountCodes:await listAdminDiscountCodes()};
+    }
+    case 'admin:discount-delete': {
+      const ok=await deleteAdminDiscountCode(String(input.code??''));
+      if(!ok)throw new EndpointError('کد تخفیف پیدا نشد یا حذف نشد.');
+      await auditLog('admin.discount.delete',user.id,{code:String(input.code).toUpperCase()});
+      return {ok:true,discountCodes:await listAdminDiscountCodes()};
     }
     case 'admin:vip': {
       const uid = Number(input.userId);

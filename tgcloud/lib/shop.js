@@ -243,6 +243,28 @@ export async function createAdminDiscountCode({code,percent,days=30,maxUses=0,pe
  },{retries:25});
  return locked.ok?locked.value:null;
 }
+export async function deleteAdminDiscountCode(code){
+ const c=normalizeDiscountCode(code);if(!c||/^(REF|WINBACK|PROMO)-/.test(c))return false;
+ const locked=await withLock(`discount:${c}`,async()=>{
+  const existing=await adminDiscountEntry(c);if(!existing)return false;
+  // Deactivate + remove from the admin list; reservations for pending
+  // orders are released so quota is not held by a dead code. Orders
+  // already paid keep their snapshot (redeem claim stays).
+  try{
+   if(typeof kv.delete==='function')await kv.delete(adminDiscountKey(c));
+   else await kv.set(adminDiscountKey(c),{...existing,active:false,deletedAt:Date.now()});
+  }catch{return false}
+  await saveReservations(c,[]).catch(()=>{});
+  const listLock=await withLock('admin-discount-codes',async()=>{
+   const v=await kv.get('admin-discount-codes');
+   if(v!=null&&!Array.isArray(v))return false;
+   const arr=(Array.isArray(v)?v:[]).filter(x=>x!==c);
+   await kv.set('admin-discount-codes',arr);return true;
+  },{retries:25});
+  return listLock.ok;
+ },{retries:25});
+ return locked.ok&&locked.value===true;
+}
 export async function listAdminDiscountCodes(){try{const list=await kv.get('admin-discount-codes');const codes=Array.isArray(list)?list:[];const out=[];for(const c of codes.slice(0,100)){const e=await adminDiscountEntry(c);if(e)out.push({...e,uses:Number(await kv.get(usesKey(c)).catch(()=>0)||0),reserved:(await discountReservations(c)).length})}return out}catch{return[]}}
 export async function validateDiscountForUser(code, userId, opts = {}) {
   const statik = validateDiscount(code, opts);
@@ -789,11 +811,24 @@ function applyCatalog(cat) {
   SHOP_PRODUCTS.splice(0, SHOP_PRODUCTS.length, ...merged);
   return merged;
 }
-export async function loadCatalog() {
-  try {
-    const v = await kv.get(CATALOG_KEY);
-    return applyCatalog(v && typeof v === 'object' ? v : emptyCatalog());
-  } catch { return applyCatalog(emptyCatalog()); }
+let catalogLoadedAt = 0, catalogInflight = null, catalogEverLoaded = false;
+export async function loadCatalog(force = false) {
+  // Dedupe within an invocation + 5s warm cache: handlers, panel and
+  // endpoint used to each re-read the same KV record per request.
+  if (!force && catalogEverLoaded && Date.now() - catalogLoadedAt < 5000) return SHOP_PRODUCTS;
+  if (catalogInflight) return catalogInflight;
+  catalogInflight = (async () => {
+    try {
+      const v = await kv.get(CATALOG_KEY);
+      catalogLoadedAt = Date.now(); catalogEverLoaded = true;
+      return applyCatalog(v && typeof v === 'object' ? v : emptyCatalog());
+    } catch {
+      // A KV error is NOT an empty catalog: keep the last applied
+      // catalog (custom products must not vanish on a transient read).
+      return SHOP_PRODUCTS;
+    } finally { catalogInflight = null; }
+  })();
+  return catalogInflight;
 }
 export async function getCatalogState() {
   try { const v = await kv.get(CATALOG_KEY); return v && typeof v === 'object' ? { ...emptyCatalog(), ...v } : emptyCatalog(); }
@@ -809,6 +844,7 @@ async function mutateCatalog(fn) {
     next.updatedAt = Date.now();
     if (JSON.stringify(next).length > 60000) return null;
     try { await kv.set(CATALOG_KEY, next); } catch { return null; }
+    catalogLoadedAt = Date.now(); catalogEverLoaded = true;
     applyCatalog(next);
     return next;
   }, { retries: 25 });

@@ -158,7 +158,7 @@ export default async function (payload) {
     }
     return send(paymentSuccessView(order,lang));
   }
-  registerKnownUser(user);
+  await registerKnownUser(user).catch(() => {});
   const action = REPLY_ACTIONS[text];
   // Any command (/start included) or reply-keyboard menu tap cancels every
   // pending text prompt up front, even if blacklist/maintenance then blocks

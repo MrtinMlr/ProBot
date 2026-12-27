@@ -85,8 +85,8 @@ export const withFulfillmentStatus = (order) => order ? { ...order, fulfillmentS
 
 // Human order number (#1, #2, ...). The long internal id stays the
 // payment reference/comment/payload/callback key; displayNo is only
-// what people see and type. KV has no CAS, so allocation is best-effort
-// under a lock, exactly like every other lock in this codebase.
+// what people see and type. Allocation uses atomic kv.incr when the
+// SDK supports it, with the locked counter as fallback.
 const ORDER_SEQ_KEY = 'orders:seq';
 const ADMIN_ORDERS_KEY = 'admin:orders';
 export const validDisplayNo = (v) => Number.isInteger(v) && v > 0 ? v : null;
@@ -97,6 +97,22 @@ export const parseOrderRef = (ref) => {
   return m ? { displayNo: Number(m[1]) } : { id: x.toUpperCase() };
 };
 async function allocateDisplayNo() {
+  if (typeof kv.incr === 'function') {
+    try {
+      // Seed once from the existing index so legacy orders keep #1..#N.
+      const cur = validDisplayNo(await kv.get(ORDER_SEQ_KEY)) ?? 0;
+      if (!cur) {
+        const idx = await kv.get(ADMIN_ORDERS_KEY).catch(() => null);
+        const base = Array.isArray(idx) ? Math.max(idx.length, ...idx.map((o) => validDisplayNo(o.displayNo) ?? 0)) : 0;
+        if (base > 0 && typeof kv.compareAndSwap === 'function') {
+          const seeded = await kv.compareAndSwap(ORDER_SEQ_KEY, null, base).catch(() => null);
+          if (!seeded?.ok && validDisplayNo(seeded?.value) == null) { /* fall through to incr */ }
+        }
+      }
+      const next = await kv.incr(ORDER_SEQ_KEY, 1);
+      return validDisplayNo(next);
+    } catch { /* fall back to locked counter below */ }
+  }
   const l = await withLock('orders:seq', async () => {
     let cur = null;
     try { cur = await kv.get(ORDER_SEQ_KEY); } catch { cur = null; }
@@ -178,7 +194,7 @@ export async function ensureOrderDisplayNumbers() {
   return assigned.length;
 }
 
-// Per-user orders lock (best-effort, KV has no CAS): concurrent creates/
+// Per-user orders lock (atomic kv.add/CAS when available): concurrent creates/
 // updates for one user serialize locally and merge on fresh reads instead
 // of overwriting each other's whole-array copy.
 export async function createOrder(user, product, usdTomanRate, opts={}) {

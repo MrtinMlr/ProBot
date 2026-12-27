@@ -22,6 +22,21 @@ export const __test = {
 };
 const clone = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
 export const kv = {
+  async add(key, value, opts) { if (__test.store.has(key)) return false; return this.set(key, value, opts); },
+  async delete(key) { return __test.store.delete(key); },
+  async incr(key, delta = 1, opts = {}) {
+    const cur = __test.store.get(key);
+    if (cur == null && opts.create === false) return null;
+    if (cur != null && !Number.isInteger(cur)) throw new Error('NOT_A_NUMBER');
+    const next = (cur ?? 0) + delta; __test.store.set(key, next); return next;
+  },
+  async decr(key, delta = 1) { return this.incr(key, -delta, { create: false }); },
+  async compareAndSwap(key, expected, value) {
+    const cur = clone(__test.store.get(key) ?? null);
+    if (JSON.stringify(cur) !== JSON.stringify(expected ?? null)) return { ok: false, value: cur };
+    __test.store.set(key, clone(value)); return { ok: true, value: clone(value) };
+  },
+  async getMany(keys) { return Promise.all(keys.map((k) => this.get(k))); },
   async get(key) {
     if (__test.failKvGet) throw new Error('kv get failed');
     return clone(__test.store.get(key) ?? null);

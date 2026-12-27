@@ -4,7 +4,7 @@ import { creditWallet, debitWallet, debitWalletClawback, refundWallet, getBalanc
 import { getOrder, orderLabel } from './orders.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
-import { withLock } from './reliability.js';
+import { withLock, pruneToBytes } from './reliability.js';
 import { setInputState } from './inputstate.js';
 
 // Round-5 audit features. Everything here is kv-backed and fail-soft for
@@ -46,8 +46,18 @@ export async function setFeatureFlag(name, on) {
 // ---- Rate limiting (fixed window per user+action) ----
 export async function rateLimit(uid, action, limit = 20, windowMs = 60000) {
   if (!uid) return { ok: false, code: 'NO_USER' }; // fail-closed
-  const k = `rl:${action}:${uid}`;
   const now = Date.now();
+  // Atomic counter per fixed window bucket when the SDK supports incr:
+  // concurrent taps can no longer each read count=N and write N+1.
+  if (typeof kv.incr === 'function') {
+    const bucket = Math.floor(now / windowMs);
+    try {
+      const count = await kv.incr(`rl:${action}:${uid}:${bucket}`, 1, { ttl: Math.ceil(windowMs / 1000) + 5 });
+      if (count > limit) return { ok: false, retryAfterMs: windowMs - (now % windowMs) };
+      return { ok: true, remaining: limit - count };
+    } catch { return { ok: false, code: 'RATE_LIMIT_UNAVAILABLE' }; }
+  }
+  const k = `rl:${action}:${uid}`;
   let cur; try { cur = await kv.get(k); } catch { return { ok: false, code: 'RATE_LIMIT_UNAVAILABLE' }; }
   if (!cur || now - cur.start >= windowMs) {
     if (!await set(k, { start: now, count: 1 })) return { ok: false, code: 'RATE_LIMIT_UNAVAILABLE' };
@@ -72,7 +82,7 @@ export async function setBlacklisted(uid, on, reason = '') {
   return lockedList('admin:blacklist', async (list0) => {
     const list=list0.filter((x) => x.userId !== uid);
     if (on) list.unshift({ userId: uid, reason: String(reason).slice(0, 200), at: Date.now() });
-    return { list:list.slice(0,2000), value:list.slice(0,2000) };
+    const kept=pruneToBytes(list.slice(0,2000)); return { list:kept, value:kept };
   });
 }
 export const listBlacklist = () => getArr('admin:blacklist');
@@ -85,8 +95,8 @@ export async function addAdminNote(uid, text, by = null) {
 export const listAdminNotes = (uid) => getArr(`admin:notes:${uid}`);
 export async function auditLog(action, actor, detail = {}) {
   const r=await lockedList('admin:audit', async (list) => {
-    list.unshift({ id: randomId('AU'), action, actor, detail, at: Date.now() });
-    return { list:list.slice(0,2000), value:true };
+    list.unshift({ id: randomId('AU'), action, actor, detail: JSON.parse(JSON.stringify(detail ?? {})), at: Date.now() });
+    return { list:pruneToBytes(list.slice(0,2000)), value:true };
   });
   return r===true;
 }
@@ -102,7 +112,7 @@ export async function createTicket(user, text, orderId = null) {
   const body = String(text ?? '').trim().slice(0, 1500);
   if (!body) return null;
   const ticket = { id: randomId('TK'), userId: user.id, username: user.username ?? null, orderId, text: body, status: 'open', replies: [], createdAt: Date.now() };
-  const saved=await lockedList(TICKETS_KEY,async(list)=>{list.unshift(ticket);return{list:list.slice(0,2000),value:true};});
+  const saved=await lockedList(TICKETS_KEY,async(list)=>{list.unshift(ticket);return{list:pruneToBytes(list.slice(0,2000),48000,(t)=>t.status==='open'),value:true};});
   if(saved!==true)return null;
   await lockedList(`tickets:${user.id}`,async(mine)=>{mine.unshift(ticket.id);return{list:mine.slice(0,200),value:true};});
   return ticket;
@@ -117,7 +127,7 @@ export async function updateTicket(id, patch) {
   return lockedList(TICKETS_KEY,async(list)=>{
     const i=list.findIndex((t)=>t.id===id);if(i<0)return{save:false,value:null};
     const { id: _id, userId: _u, ...safe } = patch;
-    list[i]={...list[i],...safe};return{list,value:list[i]};
+    list[i]={...list[i],...safe};return{list:pruneToBytes(list,48000,(t)=>t.status==='open'||t.id===id),value:list[i]};
   });
 }
 export const ticketWaitingKey = (uid) => `ticket-wait:${uid}`;

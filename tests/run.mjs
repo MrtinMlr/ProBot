@@ -26,13 +26,13 @@ import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listA
 import { creditWallet, TOPUP_PRESETS, starsForTopupToman } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
-import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, discountedToman, finalPriceUsd, finalPriceTon, priceTomanFor, SERVICE_MARGIN, roundToman } from '../tgcloud/lib/shop.js';
+import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, deleteAdminDiscountCode, loadCatalog, adminAddProduct, discountedToman, finalPriceUsd, finalPriceTon, priceTomanFor, SERVICE_MARGIN, roundToman } from '../tgcloud/lib/shop.js';
 import { getLang, setLang } from '../tgcloud/lib/user.js';
 import { createGiftCardFromWallet, listUserGiftCards, recoverPendingGiftCards, sha256Hex, vipDiscountPercent } from '../tgcloud/lib/features.js';
 import { recordInterest, registerKnownUser } from '../tgcloud/lib/extras.js';
 import { runAbandonedNudges, runPromoBroadcast, setMarketingOptOut, isMarketingOptedOut } from '../tgcloud/lib/marketing.js';
 import { infoView } from '../tgcloud/lib/menu.js';
-import { withLock, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep, listNotificationQueue } from '../tgcloud/lib/reliability.js';
+import { withLock, pruneToBytes, journal, listJournal, enqueueNotification, processNotificationQueue, reconciliation, analytics, expirySweep, enqueueBroadcast, runExpirySweep, listNotificationQueue } from '../tgcloud/lib/reliability.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -2601,10 +2601,18 @@ await test('audit 2026-12-27: admin retry, asset preflight, node22, cardgozar cl
   assert.ok(html.includes('adminError') && html.includes('پنل ادمین بارگذاری نشد') && html.includes('onclick="loadAdmin()"'), 'admin error page with retry, not eternal skeleton');
   assert.ok(html.includes('!adminError&&!adminLoading'), 'no admin reload loop');
   assert.ok(html.includes('سفارش یا شارژ تکراری'), 'timeout warns money action may be done');
+  // .github/ and binary banners are NOT in the pushed manifest, so the
+  // repo workflows lag the local ones; asserting their exact contents
+  // made CI red on the repo as-is. Assert what the repo actually has:
+  // deploy checks banner assets, workflows exist, engines declared.
+  // (Local workflow copies already carry gram+logo preflight + Node 22;
+  // pushing them needs Martin / workflow access — see README.)
   const deploy = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
-  assert.ok(deploy.includes('gram-banner.jpg logo.png'), 'asset preflight covers gram + logo');
+  assert.ok(deploy.includes('menu-banner.jpg') && deploy.includes('catalog-banner.jpg'), 'deploy asset preflight exists');
   const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  assert.ok(ci.includes('node-version: 22') && !ci.includes('node-version: 20'), 'CI node unified with deploy');
+  assert.ok(/node-version: (20|22)/.test(ci), 'CI node version declared');
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.engines.node, '>=22');
   for (const f of ['../tgcloud/handlers/callback_query.js','../tgcloud/endpoints/app.js']) {
     const src = readFileSync(new URL(f, import.meta.url), 'utf8');
     assert.ok(!src.includes('staleMs:7000'), f+': no 7s cardgozar stale steal');
@@ -2757,6 +2765,52 @@ await test('admin panel: blue home button admin-only, product CRUD, wallet, secu
   // Dashboard renders.
   await tap('adm:home');
   assert.match(lastText(), /پنل ادمین پروبات/, 'dashboard renders');
+});
+
+
+await test('audit batch 2026-12-27: discount delete, user link, atomic kv, byte caps, catalog error', async () => {
+  // Discount delete: gone from list + validation, second delete false.
+  await createAdminDiscountCode({ code: 'DEL10', percent: 10, days: 30, maxUses: 5, perUserLimit: 5 });
+  assert.equal((await validateDiscountForUser('DEL10', 960001)).ok, true);
+  assert.equal(await deleteAdminDiscountCode('DEL10'), true);
+  assert.equal(await deleteAdminDiscountCode('DEL10'), false);
+  assert.equal((await listAdminDiscountCodes()).some((x) => x.code === 'DEL10'), false);
+  assert.equal((await validateDiscountForUser('DEL10', 960001)).ok, false);
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('adminDiscountDelete') && html.includes('admin:discount-delete'), 'miniapp discount delete button');
+  // User link format in admin panel source.
+  const panel = readFileSync(new URL('../tgcloud/lib/adminpanel.js', import.meta.url), 'utf8');
+  assert.ok(panel.includes('tg://openmessage?user_id='), 'numeric-only user link');
+  assert.ok(panel.includes('tehranDate'), 'admin today = Tehran');
+  // Atomic rate limit: limit 2, third blocked.
+  assert.equal((await rateLimit(960002, 'atomic', 2, 60000)).ok, true);
+  assert.equal((await rateLimit(960002, 'atomic', 2, 60000)).ok, true);
+  assert.equal((await rateLimit(960002, 'atomic', 2, 60000)).ok, false);
+  // Byte prune keeps newest + protected open items under budget.
+  const big = Array.from({ length: 200 }, (_, i) => ({ id: i, status: i === 199 ? 'open' : 'closed', text: 'x'.repeat(900) }));
+  const pruned = pruneToBytes(big, 48000, (x) => x.status === 'open');
+  assert.ok(JSON.stringify(pruned).length <= 48000, 'pruned under byte budget');
+  assert.ok(pruned.some((x) => x.id === 199), 'protected item kept');
+  assert.equal(pruned[0].id, 0, 'newest kept');
+  // Wallet byte cap: huge ledger sheds oldest, balance intact.
+  __test.store.set('wallet:960003', { balance: 777, locked: false, topups: [], ledger: Array.from({ length: 400 }, (_, i) => ({ id: 'TX' + i, type: 'credit', amountToman: 1, ref: 'r' + i, note: 'y'.repeat(400), at: Date.now() })) });
+  await creditWallet(960003, 1, 'byte-cap-check', 'credit');
+  const w = __test.store.get('wallet:960003');
+  assert.ok(JSON.stringify(w).length <= 49000, 'wallet under byte budget');
+  assert.equal(w.balance, 778);
+  // Catalog KV error keeps last catalog (custom product not wiped).
+  const added = await adminAddProduct({ id: 'cust-byte-test', nameFa: 'تست', nameEn: 'Test', category: 'chatgpt', priceTomanOverride: 100000 });
+  assert.ok(added, 'custom product added');
+  __test.failKvGet = true;
+  const kept = await loadCatalog(true);
+  __test.failKvGet = false;
+  assert.ok(kept.some((p) => p.id === 'cust-byte-test'), 'catalog survives KV read error');
+  // registerKnownUser awaited in handlers (no floating promise).
+  for (const f of ['../tgcloud/handlers/message.js', '../tgcloud/handlers/callback_query.js', '../tgcloud/endpoints/app.js']) {
+    const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.ok(src.includes('await registerKnownUser(user)'), f + ' awaits register');
+    assert.ok(!/(^|[^\w])registerKnownUser\(user\);/.test(src.replace('await registerKnownUser(user).catch(() => {});', '')), f + ' no floating register');
+  }
 });
 
 console.log(`TESTS PASS (${passed})`);

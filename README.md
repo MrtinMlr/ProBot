@@ -76,23 +76,31 @@ reference only; reuse requires prior written permission.
 
 ## Reliability notes
 
-Use Node 22 for CI and deploy. Telegram Serverless KV has no transactions
-or compare-and-swap, so wallet/order flows use validation-first checkout,
-idempotency refs, best-effort owner-token locks with expiry and
-verify-after-write, a transaction journal, compensation refunds,
+Use Node 22 for CI and deploy. Telegram Serverless KV supports atomic
+`add`/`incr`/`compareAndSwap` (locks, rate limits, order numbers and
+charge claims use them, with owner-token fallback), but multi-key flows
+are still not one transaction, so wallet/order flows also use
+validation-first checkout, idempotency refs, a transaction journal,
+compensation refunds,
 persistent refund attempts (an attempt with no recorded outcome is
 `REFUND_OUTCOME_UNKNOWN` and is never auto-retried), a notification queue
 that claims under lock, sends unlocked, and merges results by id so
 enqueues during processing are not lost, and an admin
 reconciliation/analytics/expiry view. These mitigate races; they do not
-make KV atomic: two independent runtimes can still both pass a lock check,
-and there are no timers in serverless for lock renewal. A transactional
-database remains the production upgrade path for serious financial volume.
+make multi-key money flows atomic, and there are no timers in serverless
+for lock renewal. Lists stored in one KV value are byte-pruned to a 48KB
+budget (KV caps values at 64KB). Migrating users/tickets/audit/ledger to
+the platform SQLite database, and a staging bot, remain deferred staged
+work for serious financial volume.
 CardGozar invoice creation holds a 60s lock (stealable only after 45s)
 plus a persistent `cardgozarCreatingAt` claim on the order/top-up, so a
 stolen lock alone cannot mint a duplicate invoice inside that window;
 the Mini App timeout does not cancel a server operation, so money
 actions warn the user to check orders/profile before retrying.
+Note: `.github/workflows/` and binary banners are not in the text push
+manifest, so repo workflows can lag local copies (Node version, asset
+preflight list); tests assert the repo as-is, and updating workflows /
+uploading banners to the repo needs Martin or workflow-scoped access.
 GitHub Actions deploy additionally needs `TGCLOUD_TOKEN` in the exact
 `app<id>:<secret>` CLI format; a malformed secret fails `tgcloud push`
 even when CI is green.

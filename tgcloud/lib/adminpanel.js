@@ -1,6 +1,6 @@
 import { api, kv, InputFile } from 'sdk';
 import { ADMIN_CHAT_ID } from './config.js';
-import { SHOP_PRODUCTS, SHOP_CATEGORIES, shopCategory, shopProduct, loadCatalog, getCatalogState, adminAddProduct, adminUpdateProduct, adminDeleteProduct, adminRestoreProduct, baseProduct, priceTomanFor, finalPriceUsd, isProductAvailable, createAdminDiscountCode, listAdminDiscountCodes, searchProducts } from './shop.js';
+import { SHOP_PRODUCTS, SHOP_CATEGORIES, shopCategory, shopProduct, loadCatalog, getCatalogState, adminAddProduct, adminUpdateProduct, adminDeleteProduct, adminRestoreProduct, baseProduct, priceTomanFor, finalPriceUsd, isProductAvailable, createAdminDiscountCode, listAdminDiscountCodes, deleteAdminDiscountCode, searchProducts } from './shop.js';
 import { listAllOrders, getOrder, updateOrder, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expireAllPendingOrders, listOrders } from './orders.js';
 import { activateOrder, refundOrder } from './checkout.js';
 import { listKnownUsers, maintenanceOn, setMaintenance } from './extras.js';
@@ -35,6 +35,10 @@ async function setDraft(uid, draft) {
 }
 async function getDraft(uid) { try { return await kv.get(draftKey(uid)); } catch { return null; } }
 async function prompt(uid, action, extra = {}) { await setInputState(uid, { kind: 'admin', action, ...extra }); }
+// User identity line: @username when present, else a tappable
+// tg://openmessage link with the numeric id (Martin, 2026-12-27).
+export const userLink = (u) => u?.username ? `@${u.username} (${u.id})` : `tg://openmessage?user_id=${u?.id ?? u}`;
+const tehranDate = (ts) => new Date(ts + 3.5 * 3600000).toISOString().slice(0, 10);
 const parseNum = (text) => {
   const n = Number(normalizeDigits(text).replace(/[,٬\s]/g, ''));
   return Number.isFinite(n) ? n : null;
@@ -44,8 +48,8 @@ export async function adminHomeView() {
   await loadCatalog();
   const [orders, users, maint] = await Promise.all([listAllOrders(2000), listKnownUsers(), maintenanceOn()]);
   const paid = orders.filter((o) => o.status === 'paid');
-  const today = new Date().toISOString().slice(0, 10);
-  const paidToday = paid.filter((o) => o.paidAt && new Date(o.paidAt).toISOString().slice(0, 10) === today);
+  const today = tehranDate(Date.now()); // Tehran day, matching wallet logic
+  const paidToday = paid.filter((o) => o.paidAt && tehranDate(o.paidAt) === today);
   return view([
     '🛠️ پنل ادمین پروبات', '',
     `👥 کاربران: ${users.length} · 🧾 سفارش‌ها: ${orders.length}`,
@@ -174,7 +178,7 @@ async function orderView(orderId) {
   rows.push(nav('adm:orders:0'));
   return view([
     `🧾 سفارش ${orderLabel(o)}`, `🛍 ${o.nameFa}`, `🆔 ${o.id}`,
-    `👤 مشتری: ${o.username ? '@' + o.username : '—'} (${o.userId})`,
+    `👤 مشتری: ${userLink({ id: o.userId, username: o.username })}`,
     `🎯 مقصد: ${o.targetWallet ?? (o.targetUsername ? '@' + o.targetUsername : '—')}`,
     `💵 مبلغ: ${o.priceToman ? money(o.priceToman) + ' تومان' : '—'}${o.priceUsd ? ` · $${o.priceUsd}` : ''}`,
     `⭐ وضعیت پرداخت: ${o.status} · فعال‌سازی: ${o.activationStatus ?? 'not_started'}`,
@@ -191,6 +195,7 @@ async function usersView(page = 0) {
   const pg = Math.min(Math.max(0, page), totalPages - 1);
   const items = users.slice(pg * size, pg * size + size);
   const rows = items.map((u) => [cb(`👤 ${u.username ? '@' + u.username : u.id} · ${u.id}`.slice(0, 60), `adm:user:${u.id}`)]);
+  const lines = items.map((u) => `👤 ${userLink(u)}`);
   if (!items.length) rows.push([cb('کاربری نیست', 'adm:users:0')]);
   if (totalPages > 1) rows.push([
     ...(pg > 0 ? [cb('⬅️ قبلی', `adm:users:${pg - 1}`)] : []),
@@ -199,15 +204,17 @@ async function usersView(page = 0) {
   ]);
   rows.push([cb('🔎 جستجو با آیدی عددی', 'adm:usearch', 'primary')]);
   rows.push(nav());
-  return view(`👥 کاربران (${users.length})`, rows);
+  return view([`👥 کاربران (${users.length})`, ...lines], rows);
 }
 async function userView(uid) {
-  const [wallet, orders, black, vip, notes] = await Promise.all([
+  const [wallet, orders, black, vip, notes, known] = await Promise.all([
     getWallet(uid), listOrders(uid), isBlacklisted(uid), vipStatus(uid).catch(() => null), listAdminNotes(uid).catch(() => []),
+    listKnownUsers().catch(() => []),
   ]);
+  const knownUser = known.find((u) => u.id === uid) ?? { id: uid, username: orders[0]?.username ?? null };
   const paid = orders.filter((o) => o.status === 'paid');
   return view([
-    `👤 کاربر ${uid}`,
+    `👤 کاربر ${userLink(knownUser)}`,
     `👛 موجودی کیف پول: ${wallet.error ? '⚠️ قابل خواندن نیست' : money(wallet.balance) + ' تومان'}${wallet.locked ? ' 🔒 قفل' : ''}`,
     `🧾 سفارش‌ها: ${orders.length} · پرداخت‌شده: ${paid.length} · مجموع خرید: ${money(paid.reduce((a, o) => a + (o.priceToman || 0), 0))} تومان`,
     `⛔ لیست سیاه: ${black ? 'بله 🔴' : 'نه 🟢'} · 💎 VIP: ${vip?.vip ? 'فعال' : '—'}`,
@@ -234,6 +241,7 @@ async function settingsView() {
 async function discountsView() {
   const list = await listAdminDiscountCodes().catch(() => []);
   const rows = [[cb('➕ ساخت کد تخفیف', 'adm:discount:new', 'success')]];
+  for (const x of list.slice(0, 20)) rows.push([cb(`🗑 حذف ${x.code}`, `adm:discount:del:${x.code}`, 'danger')]);
   rows.push(nav());
   return view(['🏷️ کدهای تخفیف', '',
     ...(list.length ? list.slice(0, 20).map((x) => `🏷️ ${x.code} · ${x.percent}٪ · استفاده ${x.uses}${x.maxUses ? '/' + x.maxUses : ''}${x.expiresAt ? ` · تا ${new Date(x.expiresAt).toISOString().slice(0, 10)}` : ''}`) : ['کد تخفیفی ساخته نشده.']),
@@ -432,6 +440,18 @@ export async function handleAdminCallback(data, user, chatId) {
   if (data === 'adm:broadcast') { await prompt(uid, 'broadcast'); return view('📣 متن پیام همگانی رو بفرست.\nبه همه کاربران شناخته‌شده می‌ره، به‌جز کسایی که پیام تبلیغاتی رو لغو کردن.', [nav()]); }
   if (data === 'adm:discounts') return discountsView();
   if (data === 'adm:discount:new') { await prompt(uid, 'discount'); return view('🏷️ کد تخفیف رو این‌جوری بفرست:\nCODE PERCENT DAYS MAX_USES\nمثال: FIRST10 10 30 100', [nav('adm:discounts')]); }
+  if ((m = /^adm:discount:del:([A-Z0-9-]+)$/.exec(data))) {
+    return view(`🗑 کد تخفیف ${m[1]} حذف بشه؟ دیگه قابل استفاده نیست.`, [
+      [cb('✅ بله، حذف کن', `adm:discount:delok:${m[1]}`, 'danger'), cb('❌ نه', 'adm:discounts')],
+      nav('adm:discounts'),
+    ]);
+  }
+  if ((m = /^adm:discount:delok:([A-Z0-9-]+)$/.exec(data))) {
+    const ok = await deleteAdminDiscountCode(m[1]);
+    if (ok) await auditLog('admin.discount.delete', uid, { code: m[1] }).catch(() => {});
+    const v = await discountsView();
+    return { ...v, text: `${ok ? `🗑 کد ${m[1]} حذف شد.` : '❌ حذف انجام نشد (شاید قبلاً حذف شده).'}\n\n${v.text}`.slice(0, 4000) };
+  }
   if (data === 'adm:giftcards') return giftcardsView();
   if (data === 'adm:giftcard:new') { await prompt(uid, 'giftcard'); return view('🎁 مبلغ کارت هدیه رو به تومان بفرست (حداقل 100,000):', [nav('adm:giftcards')]); }
   if ((m = /^adm:tickets:(\d+)$/.exec(data))) return ticketsView(Number(m[1]));
@@ -441,7 +461,7 @@ export async function handleAdminCallback(data, user, chatId) {
     if (!ticket) return ticketsView(0);
     return view([
       `🎫 تیکت ${ticket.id} · ${ticket.status}`,
-      `👤 کاربر ${ticket.userId}${ticket.username ? ' @' + ticket.username : ''}`,
+      `👤 کاربر ${userLink({ id: ticket.userId, username: ticket.username })}`,
       '', ticket.text,
       ...((ticket.replies ?? []).map((r) => `\n💬 ${r.by === 'admin' ? 'پشتیبانی' : 'کاربر'}: ${r.text}`)),
     ], [

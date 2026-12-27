@@ -1,5 +1,6 @@
 import { kv } from 'sdk';
 import { setInputState } from './inputstate.js';
+import { pruneToBytes, KV_BYTE_BUDGET } from './reliability.js';
 
 // Wallet: balance (toman) + top-up records, one kv entry per user.
 const key = (uid) => `wallet:${uid}`;
@@ -53,9 +54,9 @@ export async function getWallet(uid) {
   } catch { return { balance: 0, topups: [], ledger: [], locked: false, error: true }; }
 }
 
-// Best-effort lock (KV has no CAS): local + owner-token KV expiry.
+// Wallet lock: local + atomic kv.add when available (see reliability).
 const _local=new Set();
-// Same honest limit as reliability.withLock: KV has no CAS, verify-after-
+// Same approach as reliability.withLock: atomic add/CAS when present, verify-after-
 // write only narrows the race. Short wallet sections retry briefly so a
 // concurrent legitimate op waits instead of silently losing its update.
 async function withWalletLock(name,fn){
@@ -79,6 +80,12 @@ export async function claimChargeId(chargeId, ref) { if(!chargeId||typeof charge
 async function claimChargeIdInner(chargeId, ref) {
   if (!chargeId || typeof chargeId !== 'string') return false; // real Stars payment must carry a charge id
   try {
+    // Atomic claim: add() only writes when absent, so one charge id can
+    // never be claimed by two records even across runtimes.
+    if (typeof kv.add === 'function') {
+      if (await kv.add(`charge:${chargeId}`, ref)) return true;
+      return (await kv.get(`charge:${chargeId}`)) === ref;
+    }
     const existing = await kv.get(`charge:${chargeId}`);
     if (existing && existing !== ref) return false;
     if (!existing) await kv.set(`charge:${chargeId}`, ref);
@@ -94,6 +101,15 @@ export function addLedger(w, type, amountToman, ref = null, note = null) {
 async function saveWallet(uid, w) {
   w.topups = w.topups.slice(0, MAX_TOPUPS);
   w.ledger = (w.ledger ?? []).slice(0, MAX_LEDGER);
+  // Byte cap (KV 64KB): shed oldest ledger first, then oldest settled
+  // top-ups; pending top-ups are never pruned (money in flight).
+  const size = () => JSON.stringify(w).length;
+  while (size() > KV_BYTE_BUDGET && w.ledger.length > 1) w.ledger.pop();
+  while (size() > KV_BYTE_BUDGET && w.topups.length > 1) {
+    const i = [...w.topups].map((x, j) => [x, j]).reverse().find(([x]) => x.status !== 'pending_payment')?.[1];
+    if (i == null) break;
+    w.topups.splice(i, 1);
+  }
   await kv.set(key(uid), w);
   return w;
 }

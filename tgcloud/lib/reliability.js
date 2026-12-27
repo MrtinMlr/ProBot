@@ -1,14 +1,31 @@
 import { kv } from 'sdk';
 import { randomId } from './wallet.js';
-// KV has no CAS/transactions. Locks/journal/queue below are mitigation:
-// owner-token + expiry + idempotency keys, never a claim of atomicity.
+// Telegram Serverless KV DOES support atomic add/incr/compareAndSwap
+// (verified in the bundled SDK docs); locks use them when present and
+// fall back to owner-token + verify-after-write on older runtimes.
+// Multi-key money flows still are not one transaction: idempotency
+// keys + journal remain the mitigation there.
 const getArr=async k=>{try{const v=await kv.get(k);return Array.isArray(v)?v:[]}catch{return[]}};
 const strictArr=async k=>{const v=await kv.get(k);if(v==null)return[];if(!Array.isArray(v))throw new Error('list corrupt');return v;};
 const set=async(k,v)=>{try{await kv.set(k,v);return true}catch{return false}};
 const localLocks=new Map();
-// Best-effort lock ONLY: KV has no CAS, so two independent runtimes can
-// both read "free" and both write; verify-after-write narrows that window
-// but cannot close it. No timers exist in serverless, so no auto-renewal:
+// KV values cap at 64KB JSON. Count-only caps let lists grow past it and
+// writes start failing; prune newest-first lists to a byte budget.
+export const KV_BYTE_BUDGET=48000;
+export const kvBytes=(v)=>{try{return new TextEncoder().encode(JSON.stringify(v)).length}catch{return JSON.stringify(v)?.length??0}};
+export function pruneToBytes(list,budget=KV_BYTE_BUDGET,keep=null){
+ if(!Array.isArray(list))return list;
+ let out=list,bytes=kvBytes(out);
+ while(out.length>1&&bytes>budget){
+  let i=out.length-1;
+  if(keep){while(i>0&&keep(out[i]))i--;if(i===0&&keep(out[0]))break;}
+  out=out.filter((_,j)=>j!==i);bytes=kvBytes(out);
+ }
+ return out;
+}
+// Lock via atomic kv.add (only-if-absent) + CAS steal/release when the
+// SDK supports them; owner-token verify-after-write is the fallback.
+// No timers exist in serverless, so no auto-renewal:
 // ttlMs must exceed the critical section. `retries` is opt-in for short
 // internal sections (queue/journal/orders) where waiting beats failing;
 // money entry points keep retries=0 so a double-tap is rejected, not queued.
@@ -37,15 +54,40 @@ export async function withLock(name,fn,opts={}){
 }
 async function withLockKv(name,fn,ttlMs,staleMs=null){
  const key=`lock:${name}`,owner=randomId('LK'),now=Date.now();
- let cur;try{cur=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
- // Legacy records have no acquiredAt: with staleMs opted in, steal them
- // so a lock stuck before this fix recovers on the first tap after deploy.
- if(cur&&cur.expiresAt>now&&!(staleMs!=null&&(cur.acquiredAt==null||now-cur.acquiredAt>=staleMs)))return{ok:false,code:'LOCKED'};
- if(!await set(key,{owner,acquiredAt:now,expiresAt:now+ttlMs}))return{ok:false,code:'LOCK_ERROR'};
- let verify;try{verify=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
- if(verify?.owner!==owner)return{ok:false,code:'LOCKED'}; // another runtime won the write
+ const rec={owner,acquiredAt:now,expiresAt:now+ttlMs};
+ const ttlSec=Math.max(1,Math.ceil(ttlMs/1000));
+ let acquired=false;
+ if(typeof kv.add==='function'){
+  try{acquired=await kv.add(key,rec,{ttl:ttlSec})}catch{return{ok:false,code:'LOCK_ERROR'}}
+  if(!acquired){
+   // Held (or an expired-but-not-yet-evicted record): steal only when
+   // expired/stale, atomically via CAS so two stealers cannot both win.
+   let cur;try{cur=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
+   const stealable=!cur||cur.expiresAt<=now||(staleMs!=null&&(cur.acquiredAt==null||now-cur.acquiredAt>=staleMs));
+   if(!stealable)return{ok:false,code:'LOCKED'};
+   if(typeof kv.compareAndSwap==='function'){
+    try{const r=await kv.compareAndSwap(key,cur,rec,{ttl:ttlSec});acquired=r?.ok===true}catch{return{ok:false,code:'LOCK_ERROR'}}
+    if(!acquired)return{ok:false,code:'LOCKED'};
+   }else{
+    if(!await set(key,rec))return{ok:false,code:'LOCK_ERROR'};
+    let verify;try{verify=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
+    if(verify?.owner!==owner)return{ok:false,code:'LOCKED'};
+   }
+  }
+ }else{
+  let cur;try{cur=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
+  if(cur&&cur.expiresAt>now&&!(staleMs!=null&&(cur.acquiredAt==null||now-cur.acquiredAt>=staleMs)))return{ok:false,code:'LOCKED'};
+  if(!await set(key,rec))return{ok:false,code:'LOCK_ERROR'};
+  let verify;try{verify=await kv.get(key)}catch{return{ok:false,code:'LOCK_ERROR'}}
+  if(verify?.owner!==owner)return{ok:false,code:'LOCKED'};
+ }
  try{return{ok:true,value:await fn()}}finally{
-  try{const c=await kv.get(key);if(c?.owner===owner)await kv.set(key,null)}catch{}
+  // Release only our own lock: CAS to a tombstone first so an expired
+  // lock already re-acquired by someone else is never deleted by us.
+  try{
+   if(typeof kv.compareAndSwap==='function'){const r=await kv.compareAndSwap(key,rec,{owner:null,expiresAt:0});if(r?.ok&&typeof kv.delete==='function')await kv.delete(key)}
+   else{const c=await kv.get(key);if(c?.owner===owner){if(typeof kv.delete==='function')await kv.delete(key);else await kv.set(key,{owner:null,expiresAt:0})}}
+  }catch{}
  }
 }
 export async function journal(entry){
@@ -58,7 +100,7 @@ async function journalInner(entry){
  const i=list.findIndex(x=>x.id===rec.id);
  if(i>=0)list[i]={...list[i],...rec,steps:[...(list[i].steps??[]),...(rec.steps??[])].slice(-30)};
  else list.unshift(rec);
- const kept=list.filter((x,i)=>i<1000||x.status!=='done');
+ const kept=pruneToBytes(list.filter((x,i)=>i<1000||x.status!=='done'),KV_BYTE_BUDGET,(x)=>x.status!=='done');
  if(!await set('admin:journal',kept))return{ok:false,code:'JOURNAL_ERROR',id:rec.id};
  return{ok:true,...rec};
 }
@@ -72,7 +114,7 @@ async function enqueueInner(chatId,text,dedupeKey,replyMarkup=null){
  if(dedupeKey&&list.some(x=>x.dedupeKey===dedupeKey&&x.status!=='failed'))return{ok:true,duplicate:true};
  const item={id:randomId('NQ'),chatId,text:String(text).slice(0,3500),dedupeKey,...(replyMarkup?{replyMarkup}:{}),status:'pending',attempts:0,createdAt:Date.now(),nextAt:Date.now()};
  if(list.filter(x=>x.status==='pending'||x.status==='processing').length>=1000)return{ok:false,code:'QUEUE_FULL'};
- list.unshift(item);const kept=list.filter((x,i)=>i<1000||x.status==='pending'||x.status==='processing');
+ list.unshift(item);const kept=pruneToBytes(list.filter((x,i)=>i<1000||x.status==='pending'||x.status==='processing'),KV_BYTE_BUDGET,(x)=>x.status==='pending'||x.status==='processing');
  return await set('admin:notify-queue',kept)?{ok:true,item}:{ok:false,code:'QUEUE_ERROR'};
 }
 export const listNotificationQueue=(limit=50)=>getArr('admin:notify-queue').then(l=>l.slice(0,limit));
