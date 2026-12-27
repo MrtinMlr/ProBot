@@ -3,6 +3,7 @@ import { setInputState } from './inputstate.js';
 import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, isProductAvailable, isCryptoProduct, normalizeCryptoWallet, cryptoAmountFor, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
+import { mirrorOrder } from './sqlmirror.js';
 export { isExpired };
 // Destination wallet: TON format for Gram, generic per-network token for crypto packs.
 export const normalizeTargetWallet = (product, v) => isCryptoProduct(product) ? normalizeCryptoWallet(v) : normalizeTonWallet(v);
@@ -62,7 +63,9 @@ export async function listOrders(userId) {
 }
 // Strict load for mutations: a KV error must never overwrite real orders.
 async function loadOrdersStrict(userId) {
-  const v = await kv.get(key(userId));
+  // Mutation path: consistent read so a just-written order/payment state
+  // is never overwritten from a lagging replica copy (SDK docs).
+  const v = await kv.get(key(userId), { consistent: true });
   if (v == null) return [];
   if (!Array.isArray(v)) throw new Error('orders corrupt');
   return v;
@@ -260,7 +263,7 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
     if (order.discountCode) await releaseDiscount(order.discountCode, order.id);
     return null;
   }
-  await indexOrder(order);
+  if(!await indexOrder(order))order.indexSyncError=true;
   // The applied promo now lives on this order; clear the applied state so
   // the same code cannot discount a second pending order. Quota itself is
   // only consumed when the order is paid (see updateOrder).
@@ -272,13 +275,13 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
 const promoKey=(uid)=>`promo-wait:${uid}`;
 export async function setPromoWaiting(uid,productId){await setInputState(uid,{kind:'promo',productId});try{await kv.set(promoKey(uid),productId,{ttl:600});}catch{try{await kv.set(promoKey(uid),productId);}catch{}}}
 export async function getPromoWaiting(uid){try{return await kv.get(promoKey(uid));}catch{return null;}}
-export async function clearPromoWaiting(uid){try{await kv.set(promoKey(uid),null);}catch{}}
+export async function clearPromoWaiting(uid){try{await kv.delete(promoKey(uid));}catch{}}
 // Applied discount lives server-side; callback data must never carry the percent.
 const promoAppliedKey=(uid,pid)=>`promo-applied:${uid}:${pid}`;
 export async function setPromoApplied(uid,pid,pct,code=null){const v={percent:Math.min(90,Math.max(0,Number(pct)||0)),code:code?String(code).trim().toUpperCase():null};try{await kv.set(promoAppliedKey(uid,pid),v,{ttl:1800});return true;}catch{try{await kv.set(promoAppliedKey(uid,pid),v);return true;}catch{return false;}}}
 export async function getPromoAppliedRecord(uid,pid){try{const v=await kv.get(promoAppliedKey(uid,pid));if(v&&typeof v==='object')return{percent:Math.min(90,Math.max(0,Number(v.percent)||0)),code:v.code??null};return{percent:Math.min(90,Math.max(0,Number(v)||0)),code:null};}catch{return{percent:0,code:null};}}
 export async function getPromoApplied(uid,pid){return (await getPromoAppliedRecord(uid,pid)).percent;}
-export async function clearPromoApplied(uid,pid){try{await kv.set(promoAppliedKey(uid,pid),null);}catch{}}
+export async function clearPromoApplied(uid,pid){try{await kv.delete(promoAppliedKey(uid,pid));}catch{}}
 
 // Switching payment method for the same product/target must not leave
 // the old pending order payable too (double payment). Cancel superseded
@@ -334,7 +337,7 @@ async function updateOrderInner(userId, orderId, patch) {
   // Never throw here: a failed write while attaching a payment link
   // used to kill the handler after the invoice was already created.
   if (!await saveOrders(userId, orders, orders[i].id)) return null;
-  await indexOrder(orders[i]);
+  if(!await indexOrder(orders[i]))orders[i].indexSyncError=true;
   // Discount quota is consumed exactly here: first transition to paid.
   if (wasPending && orders[i].status === 'paid' && orders[i].discountCode)
     await redeemDiscount(orders[i].discountCode, userId, orders[i].id);
@@ -346,7 +349,25 @@ async function updateOrderInner(userId, orderId, patch) {
 // ---- Global order index for admin (summary only, newest first) ----
 export async function indexOrder(order) {
   const l=await withLock('admin:orders-index',()=>indexOrderInner(order),{retries:25});
-  return l.ok;
+  const ok=l.ok&&l.value===true;
+  if(ok)await mirrorOrder(order).catch(()=>false); // staged SQLite dual-write, KV stays truth
+  if(!ok)await recordIndexError(order).catch(()=>null);
+  return ok;
+}
+// Index sync failures are recorded, never silently swallowed: admin can
+// see them and rebuildOrderIndex repairs the index from per-user truth.
+export async function recordIndexError(order){
+ const l=await withLock('admin:index-errors',async()=>{
+  const v=await kv.get('admin:index-errors');
+  const list=Array.isArray(v)?v:[];
+  list.unshift({orderId:order?.id??null,userId:order?.userId??null,at:Date.now()});
+  await kv.set('admin:index-errors',list.slice(0,100));return true;
+ },{retries:10});
+ return l.ok;
+}
+export async function listIndexErrorsResult(){
+ try{const v=await kv.get('admin:index-errors');if(v==null)return{items:[],error:false};
+  return Array.isArray(v)?{items:v,error:false}:{items:[],error:true}}catch{return{items:[],error:true}}
 }
 const orderSummary = (order) => ({ id: order.id, displayNo: validDisplayNo(order.displayNo), userId: order.userId, username: order.username ?? null, productId: order.productId ?? null,
   nameFa: order.nameFa, nameEn: order.nameEn, targetUsername: order.targetUsername ?? null, targetWallet: order.targetWallet ?? null, priceUsd: order.priceUsd, priceToman: order.priceToman, priceTon: order.priceTon ?? null,
@@ -396,7 +417,7 @@ export async function updateOrdersBatch(userId, patches) {
         return true;
       } catch { return false; }
     }, { retries: 25 });
-    void il;
+    if(!il.ok||il.value!==true)for(const {order} of changed){order.indexSyncError=true;await recordIndexError(order).catch(()=>null)}
     for (const { order, wasPending } of changed) {
       if (wasPending && order.status === 'paid' && order.discountCode)
         await redeemDiscount(order.discountCode, userId, order.id).catch(() => null);
@@ -433,9 +454,14 @@ export async function rebuildOrderIndex(userIds = []) {
   return l.ok ? { ok: errors === 0, partial: errors > 0, users: ids.length, orders: fresh.length, indexed: l.value, errors }
               : { ok: false, partial: true, users: ids.length, orders: fresh.length, indexed: 0, errors: errors + 1 };
 }
+export async function listAllOrdersResult(limit = 50) {
+  try { const v = await kv.get(ADMIN_ORDERS_KEY);
+    if(v==null)return{orders:[],error:false};
+    return Array.isArray(v)?{orders:v.slice(0,limit),error:false}:{orders:[],error:true};
+  } catch { return {orders:[],error:true}; }
+}
 export async function listAllOrders(limit = 50) {
-  try { const v = await kv.get(ADMIN_ORDERS_KEY); return Array.isArray(v) ? v.slice(0, limit) : []; }
-  catch { return []; }
+  return (await listAllOrdersResult(limit)).orders;
 }
 
 // Real sold counts from the admin order index (paid, not refunded).
@@ -531,4 +557,4 @@ export const targetLabel = (o) => o?.targetWallet ? o.targetWallet : o?.targetUs
 const tgTargetKey=(uid)=>`tg-target-wait:${uid}`;
 export async function setTgTargetWaiting(uid,v){await setInputState(uid,{kind:'tgTarget',value:v});try{await kv.set(tgTargetKey(uid),v,{ttl:900});}catch{try{await kv.set(tgTargetKey(uid),v);}catch{}}}
 export async function getTgTargetWaiting(uid){try{return await kv.get(tgTargetKey(uid));}catch{return null;}}
-export async function clearTgTargetWaiting(uid){try{await kv.set(tgTargetKey(uid),null);}catch{}}
+export async function clearTgTargetWaiting(uid){try{await kv.delete(tgTargetKey(uid));}catch{}}

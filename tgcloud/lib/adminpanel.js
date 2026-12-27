@@ -1,10 +1,10 @@
-import { api, kv, InputFile } from 'sdk';
+import { api, tasks, kv, InputFile } from 'sdk';
 import { ADMIN_CHAT_ID } from './config.js';
 import { SHOP_PRODUCTS, SHOP_CATEGORIES, shopCategory, shopProduct, loadCatalog, getCatalogState, adminAddProduct, adminUpdateProduct, adminDeleteProduct, adminRestoreProduct, baseProduct, priceTomanFor, finalPriceUsd, isProductAvailable, createAdminDiscountCode, listAdminDiscountCodes, deleteAdminDiscountCode, searchProducts } from './shop.js';
-import { listAllOrders, getOrder, updateOrder, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expireAllPendingOrders, listOrders } from './orders.js';
+import { listAllOrders, listAllOrdersResult, listIndexErrorsResult, getOrder, updateOrder, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expireAllPendingOrders, listOrders } from './orders.js';
 import { activateOrder, refundOrder } from './checkout.js';
-import { listKnownUsers, maintenanceOn, setMaintenance } from './extras.js';
-import { featureFlags, setFeatureFlag, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, listTickets, updateTicket, createGiftCard, listGiftCards, setVip, vipStatus, ordersCsv, usersCsv } from './features.js';
+import { listKnownUsers, listKnownUsersResult, maintenanceOn, setMaintenance } from './extras.js';
+import { featureFlags, setFeatureFlag, isBlacklisted, setBlacklisted, addAdminNote, listAdminNotes, auditLog, listAuditLog, listAuditLogResult, listTickets, listTicketsResult, updateTicket, createGiftCard, listGiftCards, setVip, vipStatus, ordersCsv, usersCsv } from './features.js';
 import { getWallet, setWalletLocked, creditWallet, debitWalletClawback, normalizeDigits } from './wallet.js';
 import { enqueueBroadcast, processNotificationQueue } from './reliability.js';
 import { isMarketingOptedOut } from './marketing.js';
@@ -39,6 +39,8 @@ async function prompt(uid, action, extra = {}) { await setInputState(uid, { kind
 // tg://openmessage link with the numeric id (Martin, 2026-12-27).
 export const userLink = (u) => u?.username ? `@${u.username} (${u.id})` : `tg://openmessage?user_id=${u?.id ?? u}`;
 const tehranDate = (ts) => new Date(ts + 3.5 * 3600000).toISOString().slice(0, 10);
+const pager=(prefix,pg,totalPages)=>totalPages>1?[[...(pg>0?[cb('⬅️ قبلی',`${prefix}:${pg-1}`)]:[]),cb(`${pg+1}/${totalPages}`,`${prefix}:${pg}`),...(pg<totalPages-1?[cb('بعدی ➡️',`${prefix}:${pg+1}`)]:[])]]:[];
+const listErrorView=(title,back)=>view([title,'','⚠️ خطای خواندن از دیتابیس؛ لیست خالی نیست، موقتاً قابل خواندن نیست. دوباره تلاش کن.'],[[cb('🔄 تلاش دوباره',back,'success')],nav()]);
 const parseNum = (text) => {
   const n = Number(normalizeDigits(text).replace(/[,٬\s]/g, ''));
   return Number.isFinite(n) ? n : null;
@@ -46,7 +48,8 @@ const parseNum = (text) => {
 
 export async function adminHomeView() {
   await loadCatalog();
-  const [orders, users, maint] = await Promise.all([listAllOrders(2000), listKnownUsers(), maintenanceOn()]);
+  const [ordersR, usersR, maint, indexErr] = await Promise.all([listAllOrdersResult(2000), listKnownUsersResult(), maintenanceOn(), listIndexErrorsResult()]);
+  const orders=ordersR.orders, users=usersR.users;
   const paid = orders.filter((o) => o.status === 'paid');
   const today = tehranDate(Date.now()); // Tehran day, matching wallet logic
   const paidToday = paid.filter((o) => o.paidAt && tehranDate(o.paidAt) === today);
@@ -58,6 +61,8 @@ export async function adminHomeView() {
     `📅 فروش امروز: ${money(paidToday.reduce((a, o) => a + (o.priceToman || 0), 0))} تومان (${paidToday.length} سفارش)`,
     `🛍 محصولات فعال: ${SHOP_PRODUCTS.filter(isProductAvailable).length} از ${SHOP_PRODUCTS.length}`,
     `🛠️ حالت تعمیر: ${maint ? 'روشن 🔴' : 'خاموش 🟢'}`,
+    (ordersR.error||usersR.error) ? '⚠️ بخشی از آمار موقتاً قابل خواندن نیست (خطای دیتابیس)، صفر نیست.' : '',
+    indexErr.items.length ? `⚠️ خطای همگام‌سازی ایندکس سفارش: ${indexErr.items.length} مورد ثبت‌شده` : '',
   ], [
     [cb('🛍 محصولات', 'adm:products:0', 'primary'), cb('🧾 سفارش‌ها', 'adm:orders:0', 'primary')],
     [cb('👥 کاربران', 'adm:users:0', 'primary'), cb('📣 پیام همگانی', 'adm:broadcast', 'primary')],
@@ -147,7 +152,8 @@ const EDIT_PROMPTS = {
 // ---------- Orders ----------
 async function ordersView(page = 0) {
   await ensureOrderDisplayNumbers().catch(() => 0);
-  const all = (await expireAllPendingOrders(await listAllOrders(2000))).orders;
+  const ordersR=await listAllOrdersResult(2000); if(ordersR.error)return listErrorView('🧾 سفارش‌ها','adm:orders:0');
+  const all = (await expireAllPendingOrders(ordersR.orders)).orders;
   const size = 8, totalPages = Math.max(1, Math.ceil(all.length / size));
   const pg = Math.min(Math.max(0, page), totalPages - 1);
   const items = all.slice(pg * size, pg * size + size);
@@ -190,7 +196,8 @@ async function orderView(orderId) {
 
 // ---------- Users ----------
 async function usersView(page = 0) {
-  const users = await listKnownUsers();
+  const usersR = await listKnownUsersResult(); if(usersR.error)return listErrorView('👥 کاربران','adm:users:0');
+  const users = usersR.users;
   const size = 8, totalPages = Math.max(1, Math.ceil(users.length / size));
   const pg = Math.min(Math.max(0, page), totalPages - 1);
   const items = users.slice(pg * size, pg * size + size);
@@ -238,23 +245,29 @@ async function settingsView() {
   rows.push(nav());
   return view(['⚙️ تنظیمات', '', 'روی هر مورد بزن تا روشن/خاموش بشه:'], rows);
 }
-async function discountsView() {
+async function discountsView(page=0) {
   const list = await listAdminDiscountCodes().catch(() => []);
+  const size=8,totalPages=Math.max(1,Math.ceil(list.length/size)),pg=Math.min(Math.max(0,page),totalPages-1);
+  const items=list.slice(pg*size,pg*size+size);
   const rows = [[cb('➕ ساخت کد تخفیف', 'adm:discount:new', 'success')]];
-  for (const x of list.slice(0, 20)) rows.push([cb(`🗑 حذف ${x.code}`, `adm:discount:del:${x.code}`, 'danger')]);
+  for (const x of items) rows.push([cb(`🗑 حذف ${x.code}`, `adm:discount:del:${x.code}`, 'danger')]);
+  rows.push(...pager('adm:discounts',pg,totalPages));
   rows.push(nav());
   return view(['🏷️ کدهای تخفیف', '',
-    ...(list.length ? list.slice(0, 20).map((x) => `🏷️ ${x.code} · ${x.percent}٪ · استفاده ${x.uses}${x.maxUses ? '/' + x.maxUses : ''}${x.expiresAt ? ` · تا ${new Date(x.expiresAt).toISOString().slice(0, 10)}` : ''}`) : ['کد تخفیفی ساخته نشده.']),
+    ...(items.length ? items.map((x) => `🏷️ ${x.code} · ${x.percent}٪ · استفاده ${x.uses}${x.maxUses ? '/' + x.maxUses : ''} · رزرو فعال ${x.reserved??0}${x.expiresAt ? ` · تا ${new Date(x.expiresAt).toISOString().slice(0, 10)}` : ''}`) : ['کد تخفیفی ساخته نشده.']),
   ], rows);
 }
-async function giftcardsView() {
+async function giftcardsView(page=0) {
   const list = await listGiftCards().catch(() => []);
+  const size=8,totalPages=Math.max(1,Math.ceil(list.length/size)),pg=Math.min(Math.max(0,page),totalPages-1);
+  const items=list.slice(pg*size,pg*size+size);
   return view(['🎁 کارت‌های هدیه', '',
-    ...(list.length ? list.slice(0, 20).map((x) => `🎁 ${money(x.amountToman)} تومان · ${x.status}${x.redeemedBy ? ` · کاربر ${x.redeemedBy}` : ''} · انقضا ${new Date(x.expiresAt).toISOString().slice(0, 10)}`) : ['کارت هدیه‌ای ساخته نشده.']),
-  ], [[cb('➕ ساخت کارت هدیه', 'adm:giftcard:new', 'success')], nav()]);
+    ...(items.length ? items.map((x) => `🎁 ${money(x.amountToman)} تومان · ${x.status}${x.redeemedBy ? ` · کاربر ${x.redeemedBy}` : ''} · انقضا ${new Date(x.expiresAt).toISOString().slice(0, 10)}`) : ['کارت هدیه‌ای ساخته نشده.']),
+  ], [[cb('➕ ساخت کارت هدیه', 'adm:giftcard:new', 'success')], ...pager('adm:giftcards',pg,totalPages), nav()]);
 }
 async function ticketsView(page = 0) {
-  const list = await listTickets(100).catch(() => []);
+  const ticketsR = await listTicketsResult(500); if(ticketsR.error)return listErrorView('🎫 تیکت‌ها','adm:tickets:0');
+  const list = ticketsR.items;
   const size = 8, totalPages = Math.max(1, Math.ceil(list.length / size));
   const pg = Math.min(Math.max(0, page), totalPages - 1);
   const items = list.slice(pg * size, pg * size + size);
@@ -438,7 +451,7 @@ export async function handleAdminCallback(data, user, chatId) {
   if (data === 'adm:note') { await prompt(uid, 'note'); return view('📝 متن یادداشت رو بفرست:', [nav('adm:users:0')]); }
   if (data === 'adm:msguser') { await prompt(uid, 'msguser'); return view('💬 متن پیام به کاربر رو بفرست:', [nav('adm:users:0')]); }
   if (data === 'adm:broadcast') { await prompt(uid, 'broadcast'); return view('📣 متن پیام همگانی رو بفرست.\nبه همه کاربران شناخته‌شده می‌ره، به‌جز کسایی که پیام تبلیغاتی رو لغو کردن.', [nav()]); }
-  if (data === 'adm:discounts') return discountsView();
+  if ((m = /^adm:discounts(?::(\d+))?$/.exec(data))) return discountsView(Number(m[1]||0));
   if (data === 'adm:discount:new') { await prompt(uid, 'discount'); return view('🏷️ کد تخفیف رو این‌جوری بفرست:\nCODE PERCENT DAYS MAX_USES\nمثال: FIRST10 10 30 100', [nav('adm:discounts')]); }
   if ((m = /^adm:discount:del:([A-Z0-9-]+)$/.exec(data))) {
     return view(`🗑 کد تخفیف ${m[1]} حذف بشه؟ دیگه قابل استفاده نیست.`, [
@@ -452,7 +465,7 @@ export async function handleAdminCallback(data, user, chatId) {
     const v = await discountsView();
     return { ...v, text: `${ok ? `🗑 کد ${m[1]} حذف شد.` : '❌ حذف انجام نشد (شاید قبلاً حذف شده).'}\n\n${v.text}`.slice(0, 4000) };
   }
-  if (data === 'adm:giftcards') return giftcardsView();
+  if ((m = /^adm:giftcards(?::(\d+))?$/.exec(data))) return giftcardsView(Number(m[1]||0));
   if (data === 'adm:giftcard:new') { await prompt(uid, 'giftcard'); return view('🎁 مبلغ کارت هدیه رو به تومان بفرست (حداقل 100,000):', [nav('adm:giftcards')]); }
   if ((m = /^adm:tickets:(\d+)$/.exec(data))) return ticketsView(Number(m[1]));
   if ((m = /^adm:ticket:(.+)$/.exec(data))) {
@@ -496,9 +509,13 @@ export async function handleAdminCallback(data, user, chatId) {
     }
     return settingsView();
   }
-  if (data === 'adm:audit') {
-    const log = await listAuditLog(20).catch(() => []);
-    return view(['🧾 لاگ اقدامات', '', ...(log.length ? log.map((x) => `${new Date(x.at).toISOString().slice(0, 16).replace('T', ' ')} · ${x.action}`) : ['لاگی نیست.'])], [nav()]);
+  if ((m = /^adm:audit(?::(\d+))?$/.exec(data))) {
+    const page=Number(m[1]||0), size=15;
+    const logR = await listAuditLogResult(500);
+    if(logR.error)return listErrorView('🧾 لاگ اقدامات','adm:audit');
+    const totalPages=Math.max(1,Math.ceil(logR.items.length/size)),pg=Math.min(page,totalPages-1);
+    const items=logR.items.slice(pg*size,pg*size+size);
+    return view(['🧾 لاگ اقدامات', '', ...(items.length ? items.map((x) => `${new Date(x.at).toISOString().slice(0, 16).replace('T', ' ')} · ${x.action}`) : ['لاگی نیست.'])], [...pager('adm:audit',pg,totalPages),nav()]);
   }
   if (data === 'adm:export') return view('📥 خروجی CSV رو انتخاب کن:', [
     [cb('🧾 سفارش‌ها', 'adm:export:orders', 'primary'), cb('👥 کاربران', 'adm:export:users', 'primary')],
@@ -655,7 +672,7 @@ export async function handleAdminText(state, text, user) {
         if (await isMarketingOptedOut(u.id)) { skipped += 1; continue; }
         users.push(u);
       }
-      const q = await enqueueBroadcast(users, text.trim().slice(0, 3000));
+      const q = await enqueueBroadcast(users, text.trim().slice(0, 3000)); await tasks.enqueue('notify', {}).catch(() => null);
       await auditLog('admin.broadcast', uid, { queued: q.queued, skippedOptOut: skipped, via: 'panel' }).catch(() => {});
       await processNotificationQueue(api, 20).catch(() => {});
       return view(`📣 پیام همگانی در صف قرار گرفت: ${q.queued} پیام.${skipped ? ` (${skipped} نفر به‌خاطر لغو پیام تبلیغاتی رد شدن)` : ''}`, [nav()]);

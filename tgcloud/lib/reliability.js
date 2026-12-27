@@ -82,11 +82,15 @@ async function withLockKv(name,fn,ttlMs,staleMs=null){
   if(verify?.owner!==owner)return{ok:false,code:'LOCKED'};
  }
  try{return{ok:true,value:await fn()}}finally{
-  // Release only our own lock: CAS to a tombstone first so an expired
-  // lock already re-acquired by someone else is never deleted by us.
+  // Release ONLY via CAS to a short-TTL tombstone, never an unconditional
+  // delete: between a CAS-release and a delete, another invocation can
+  // acquire the lock and the delete would remove THEIR lock (audit P0).
+  // Tombstone is expired (expiresAt:0) so next acquirer steals via CAS;
+  // TTL garbage-collects it if nobody does.
   try{
-   if(typeof kv.compareAndSwap==='function'){const r=await kv.compareAndSwap(key,rec,{owner:null,expiresAt:0});if(r?.ok&&typeof kv.delete==='function')await kv.delete(key)}
-   else{const c=await kv.get(key);if(c?.owner===owner){if(typeof kv.delete==='function')await kv.delete(key);else await kv.set(key,{owner:null,expiresAt:0})}}
+   const tomb={owner:null,expiresAt:0,releasedAt:Date.now()};
+   if(typeof kv.compareAndSwap==='function')await kv.compareAndSwap(key,rec,tomb,{ttl:60});
+   else{const c=await kv.get(key);if(c?.owner===owner)await kv.set(key,tomb,{ttl:60})}
   }catch{}
  }
 }
@@ -105,6 +109,8 @@ async function journalInner(entry){
  return{ok:true,...rec};
 }
 export const listJournal=(limit=50)=>getArr('admin:journal').then(l=>l.slice(0,limit));
+export async function listJournalResult(limit=50){try{const l=await strictArr('admin:journal');return{items:l.slice(0,limit),error:false}}catch{return{items:[],error:true}}}
+export async function listNotificationQueueResult(limit=50){try{const l=await strictArr('admin:notify-queue');return{items:l.slice(0,limit),error:false}}catch{return{items:[],error:true}}}
 export async function enqueueNotification(chatId,text,dedupeKey=null,replyMarkup=null){
  const locked=await withLock('notify-queue',()=>enqueueInner(chatId,text,dedupeKey,replyMarkup),{retries:20});
  return locked.ok?locked.value:{ok:false,code:'QUEUE_ERROR'};
@@ -115,6 +121,11 @@ async function enqueueInner(chatId,text,dedupeKey,replyMarkup=null){
  const item={id:randomId('NQ'),chatId,text:String(text).slice(0,3500),dedupeKey,...(replyMarkup?{replyMarkup}:{}),status:'pending',attempts:0,createdAt:Date.now(),nextAt:Date.now()};
  if(list.filter(x=>x.status==='pending'||x.status==='processing').length>=1000)return{ok:false,code:'QUEUE_FULL'};
  list.unshift(item);const kept=pruneToBytes(list.filter((x,i)=>i<1000||x.status==='pending'||x.status==='processing'),KV_BYTE_BUDGET,(x)=>x.status==='pending'||x.status==='processing');
+ // Protected pending/processing items are never pruned, so the byte
+ // budget can be exceeded long before 1000 items: fail VISIBLY with
+ // QUEUE_FULL (callers keep the recipient pending / alert admin)
+ // instead of writing an oversized value KV rejects as QUEUE_ERROR.
+ if(!kept.some(x=>x.id===item.id)||kvBytes(kept)>KV_BYTE_BUDGET)return{ok:false,code:'QUEUE_FULL',bytes:kvBytes(kept)};
  return await set('admin:notify-queue',kept)?{ok:true,item}:{ok:false,code:'QUEUE_ERROR'};
 }
 export const listNotificationQueue=(limit=50)=>getArr('admin:notify-queue').then(l=>l.slice(0,limit));

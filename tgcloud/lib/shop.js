@@ -284,11 +284,27 @@ export async function validateDiscountForUser(code, userId, opts = {}) {
 }
 
 const reservationsKey=(code)=>`discount-reservations:${normalizeDiscountCode(code)}`;
-export async function discountReservations(code){
- try{const v=await kv.get(reservationsKey(code));const now=Date.now();
-  return Array.isArray(v)?v.filter(x=>x&&x.orderId&&(!x.expiresAt||x.expiresAt>now)):[];}catch{return[]}
+export async function discountReservationsResult(code){
+ try{const v=await kv.get(reservationsKey(code),{consistent:true});const now=Date.now();
+  if(v==null)return{items:[],error:false};
+  if(!Array.isArray(v))return{items:[],error:true};
+  return{items:v.filter(x=>x&&x.orderId&&(!x.expiresAt||x.expiresAt>now)),error:false};
+ }catch{return{items:[],error:true}}
 }
-async function saveReservations(code,list){await kv.set(reservationsKey(code),list.slice(-500));}
+export async function discountReservations(code){return (await discountReservationsResult(code)).items}
+// Active reservations are NEVER pruned by count: dropping one silently
+// corrupts quota counting (audit P0). Expired ones are filtered on read;
+// if active reservations alone exceed the KV byte budget, saving fails
+// closed and reserveDiscount refuses instead of losing quota state.
+// Each reservation also gets an independent per-order record (TTL 24h)
+// so it survives even if the list value is damaged.
+const reservationRecordKey=(code,orderId)=>`discount-reservation:${normalizeDiscountCode(code)}:${orderId}`;
+async function saveReservations(code,list){
+ const now=Date.now();
+ const active=list.filter(x=>x&&x.orderId&&(!x.expiresAt||x.expiresAt>now));
+ if(new TextEncoder().encode(JSON.stringify(active)).length>48000)throw new Error('RESERVATIONS_TOO_LARGE');
+ await kv.set(reservationsKey(code),active);
+}
 // Reserve quota at pending-order creation (not only payment): several
 // pending orders can no longer each claim a maxUses=1 / per-user code.
 // Reservation expires with the pending order (24h) and is released on
@@ -299,14 +315,18 @@ export async function reserveDiscount(code,userId,orderId){
  const e=discountEntry(code)||await adminDiscountEntry(code);
  if(!e||e.active===false)return false;
  const locked=await withLock(`discount:${normalizeDiscountCode(code)}`,async()=>{
-  const list=await discountReservations(code);
+  const rr=await discountReservationsResult(code);if(rr.error)return false;
+  const list=rr.items;
   if(list.some(x=>x.orderId===orderId))return true;
   const uses=Number(await kv.get(usesKey(code))||0);
   const userUses=Number(await kv.get(userUsesKey(code,userId))||0);
   if(e.maxUses&&uses+list.length>=e.maxUses)return false;
   if(e.perUserLimit&&userUses+list.filter(x=>x.userId===userId).length>=e.perUserLimit)return false;
-  list.push({orderId,userId,at:Date.now(),expiresAt:Date.now()+86400000});
-  await saveReservations(code,list);return true;
+  const rec={orderId,userId,at:Date.now(),expiresAt:Date.now()+86400000};
+  list.push(rec);
+  try{await saveReservations(code,list)}catch{return false}
+  try{await kv.set(reservationRecordKey(code,orderId),rec,{ttl:86400})}catch{}
+  return true;
  },{retries:25});
  return locked.ok&&locked.value===true;
 }
@@ -314,10 +334,13 @@ export async function releaseDiscount(code,orderId){
  const personal=await personalDiscountEntry(code);
  if(personal)return releasePersonalDiscount(code,orderId);
  const locked=await withLock(`discount:${normalizeDiscountCode(code)}`,async()=>{
-  const list=await discountReservations(code);const next=list.filter(x=>x.orderId!==orderId);
-  if(next.length!==list.length)await saveReservations(code,next);return true;
+  const rr=await discountReservationsResult(code);if(rr.error)return false;
+  const list=rr.items;const next=list.filter(x=>x.orderId!==orderId);
+  if(next.length!==list.length)await saveReservations(code,next);
+  try{await kv.delete(reservationRecordKey(code,orderId))}catch{}
+  return true;
  },{retries:25});
- return locked.ok;
+ return locked.ok&&locked.value===true;
 }
 export async function reservePersonalDiscount(code, userId, orderId) {
   const e = await personalDiscountEntry(code);
@@ -343,7 +366,8 @@ export async function checkDiscountLimits(code, userId, opts={}) {
   }
   const e = discountEntry(code) || await adminDiscountEntry(code); if (!e || e.active===false) return { ok: false, reason: 'invalid' };
   try {
-    const reservations=(await discountReservations(code)).filter(x=>x.orderId!==opts.orderId);
+    const rr=await discountReservationsResult(code);if(rr.error)return{ok:false,reason:'error'};
+    const reservations=rr.items.filter(x=>x.orderId!==opts.orderId);
     if (e.maxUses && Number(await kv.get(usesKey(code)) || 0)+reservations.length >= e.maxUses) return { ok: false, reason: 'exhausted' };
     if (e.perUserLimit && Number(await kv.get(userUsesKey(code, userId)) || 0)+reservations.filter(x=>x.userId===userId).length >= e.perUserLimit) return { ok: false, reason: 'perUser' };
   } catch { return { ok: false, reason: 'error' }; }
@@ -369,15 +393,17 @@ export async function redeemDiscount(code, userId, ref = null) {
     const locked=await withLock(`discount:${normalizeDiscountCode(code)}`,async()=>{
       if(claimKey&&await kv.get(claimKey))return true;
       const e=discountEntry(code)||await adminDiscountEntry(code);if(!e||e.active===false)return false;
-      const reservations=await discountReservations(code);
+      const rr=await discountReservationsResult(code);if(rr.error)return false;
+      const reservations=rr.items;
       const others=reservations.filter(x=>x.orderId!==ref);
       const uses=Number(await kv.get(usesKey(code))||0);
       const userUses=Number(await kv.get(userUsesKey(code,userId))||0);
       if(e.maxUses&&uses+others.length>=e.maxUses)return false;
       if(e.perUserLimit&&userUses+others.filter(x=>x.userId===userId).length>=e.perUserLimit)return false;
-      await kv.set(usesKey(code),uses+1);
-      await kv.set(userUsesKey(code,userId),userUses+1);
+      if(typeof kv.incr==='function'){await kv.incr(usesKey(code),1);await kv.incr(userUsesKey(code,userId),1)}
+      else{await kv.set(usesKey(code),uses+1);await kv.set(userUsesKey(code,userId),userUses+1)}
       await saveReservations(code,others);
+      if(ref)try{await kv.delete(reservationRecordKey(code,ref))}catch{}
       if(claimKey)await kv.set(claimKey,normalizeDiscountCode(code));
       return true;
     },{retries:25});

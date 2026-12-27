@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { __test, kv } from './sdk-stub.mjs';
 import { fetchJsonWithRetry, getTonUsd, getPricingRates, getUsdToman } from '../tgcloud/lib/rates.js';
 import { SHOP_PRODUCTS, shopProduct, toggleNotify, isProductAvailable, popularProducts, POPULAR_PRODUCT_IDS, aiHubSubcategories, durationMonthsOf, SHOP_GROUPS, shopGroup, brandsInGroup, groupProducts, groupOfBrand, shopCategory, shopProducts, starsCustomProduct, TELEGRAM_SUBCATEGORIES } from '../tgcloud/lib/shop.js';
@@ -2072,7 +2073,7 @@ await test('topup presets and Stars conversion at fixed 5,000 toman', async () =
   assert.ok(mainMenu('fa').inline_keyboard.flat().some(b=>b.callback_data==='addfunds'),'home has topup');
   const html=await (await import('node:fs/promises')).readFile(new URL('../dist/index.html',import.meta.url),'utf8');
   assert.ok(html.includes('${topupSection()}'),'mini app home has topup section');
-  assert.ok(html.includes(`onclick="go('home')">\${icon('plus')} افزایش اعتبار`),'mini app profile links to home topup');
+  assert.ok(html.includes(`data-expr="go('home')">\${icon('plus')} افزایش اعتبار`),'mini app profile links to home topup');
   assert.ok(html.includes('شارژها')&&html.includes('S.profile.topups'),'mini app topup history inside topup section');
 });
 
@@ -2598,7 +2599,7 @@ await test('inline mode: product search/share, empty=popular, deep link button',
 });
 await test('audit 2026-12-27: admin retry, asset preflight, node22, cardgozar claim, timeout note, catalog all', async () => {
   const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
-  assert.ok(html.includes('adminError') && html.includes('پنل ادمین بارگذاری نشد') && html.includes('onclick="loadAdmin()"'), 'admin error page with retry, not eternal skeleton');
+  assert.ok(html.includes('adminError') && html.includes('پنل ادمین بارگذاری نشد') && html.includes('data-expr="loadAdmin()"'), 'admin error page with retry, not eternal skeleton');
   assert.ok(html.includes('!adminError&&!adminLoading'), 'no admin reload loop');
   assert.ok(html.includes('سفارش یا شارژ تکراری'), 'timeout warns money action may be done');
   // .github/ and binary banners are NOT in the pushed manifest, so the
@@ -2828,6 +2829,93 @@ await test('audit 2026-12-28: wallet atomic lock, utf8 bytes, gram embed, discou
   const shopSrc = readFileSync(new URL('../tgcloud/lib/shop.js', import.meta.url), 'utf8');
   assert.ok(shopSrc.indexOf('active:false,deletedAt') < shopSrc.indexOf('saveReservations(c,[])'), 'discount disabled before cleanup');
   assert.ok(!shopSrc.includes('saveReservations(c,[]).catch'), 'reservation errors not swallowed');
+});
+
+
+await test('audit P0 2026-12-28: tombstone lock, durable wallet ops, daily counters, reservations, queue, optout, index errors', async () => {
+  const { withLock, enqueueNotification } = await import('../tgcloud/lib/reliability.js');
+  const rel = readFileSync(new URL('../tgcloud/lib/reliability.js', import.meta.url), 'utf8');
+  assert.ok(!/kv\.delete\(`lock:/.test(rel), 'lock release never unconditional-deletes');
+  assert.ok(rel.includes('owner:null,expiresAt:0,releasedAt'), 'tombstone release');
+  const r1 = await withLock('tomb-test', async () => 42);
+  assert.equal(r1.value, 42);
+  assert.equal(__test.store.get('lock:tomb-test')?.owner, null, 'tombstone remains after release');
+  const r2 = await withLock('tomb-test', async () => 7);
+  assert.equal(r2.value, 7, 'next acquirer steals tombstone');
+  // Durable wallet idempotency survives ledger pruning.
+  const { creditWallet: cw, debitWallet, dailyUsageAtomic } = await import('../tgcloud/lib/wallet.js');
+  await cw(970001, 100000, 'durable-ref-1', 'credit');
+  const w = __test.store.get('wallet:970001'); w.ledger = []; __test.store.set('wallet:970001', w);
+  const again = await cw(970001, 100000, 'durable-ref-1', 'credit');
+  assert.equal(again, 100000, 'no double credit after ledger prune');
+  const d1 = await debitWallet(970001, 40000, 'durable-debit-1');
+  assert.equal(d1, 60000);
+  const w2 = __test.store.get('wallet:970001'); w2.ledger = []; __test.store.set('wallet:970001', w2);
+  const d2 = await debitWallet(970001, 40000, 'durable-debit-1');
+  assert.equal(d2, 60000, 'no double debit after ledger prune');
+  const usage = await dailyUsageAtomic(970001);
+  assert.ok(usage.debitToman >= 40000, 'atomic daily debit counter');
+  // Marketing opt-out/opt-in uses delete, never null.
+  await setMarketingOptOut(970002, true);
+  assert.equal(await isMarketingOptedOut(970002), true);
+  await setMarketingOptOut(970002, false);
+  assert.equal(__test.store.has('marketing:optout:970002'), false, 'opt-in deletes key');
+  assert.equal(await isMarketingOptedOut(970002), false);
+  for (const f of ['../tgcloud/lib/orders.js','../tgcloud/lib/wallet.js','../tgcloud/lib/extras.js','../tgcloud/lib/features.js','../tgcloud/lib/marketing.js']) {
+    assert.ok(!/kv\.set\([^)]*,\s*null\)/.test(readFileSync(new URL(f, import.meta.url), 'utf8')), f + ' no kv.set null');
+  }
+  // Notification queue byte-full fails visibly.
+  const big = 'x'.repeat(3000);
+  let full = null;
+  for (let i = 0; i < 40 && !full; i++) {
+    const r = await enqueueNotification(970003, big, 'queue-full-' + i);
+    if (!r.ok) full = r;
+  }
+  assert.equal(full?.code, 'QUEUE_FULL');
+  // Discount reservations: active never pruned by count.
+  const shop = await import('../tgcloud/lib/shop.js');
+  const code = 'RESVTEST' + Math.floor(Math.random() * 1e6);
+  await shop.createAdminDiscountCode({ code, percent: 10, days: 1, maxUses: 100000, perUserLimit: 100000 });
+  __test.store.set('discount-reservations:' + code, Array.from({ length: 600 }, (_, i) => ({ orderId: 'OLD' + i, userId: 1, at: Date.now(), expiresAt: Date.now() + 3600000 })));
+  const resv = await shop.discountReservationsResult(code);
+  assert.equal(resv.items.length, 600, '600 active reservations kept');
+  assert.equal(resv.error, false);
+  // Index error recorded.
+  const orders = await import('../tgcloud/lib/orders.js');
+  const before = (await orders.listIndexErrorsResult()).items.length;
+  __test.failKvSetKeys.add('admin:orders');
+  const idx = await orders.indexOrder({ id: 'PB-IDXERR-1', userId: 970004, status: 'pending_payment', createdAt: Date.now() });
+  __test.failKvSetKeys.delete('admin:orders');
+  assert.equal(idx, false);
+  assert.ok((await orders.listIndexErrorsResult()).items.length > before, 'index error recorded');
+  // List errors distinguishable.
+  const extras = await import('../tgcloud/lib/extras.js');
+  __test.failKvGet = true;
+  assert.equal((await extras.listKnownUsersResult()).error, true);
+  __test.failKvGet = false;
+});
+
+await test('sqlite staged mirror + CSP + native miniapp + admin pagination', async () => {
+  const schema = readFileSync(new URL('../tgcloud/schema.js', import.meta.url), 'utf8');
+  for (const t of ['probot_orders','probot_tickets','probot_audit','probot_wallet_ops','probot_known_users']) assert.ok(schema.includes(t), t);
+  const mirror = await import('../tgcloud/lib/sqlmirror.js');
+  assert.equal(await mirror.mirrorOrder({ id: 'PB-MIRROR-1', userId: 1, status: 'paid', createdAt: Date.now() }), true);
+  const st = await mirror.sqliteMigrationStatus();
+  assert.equal(st.sourceOfTruth, 'kv'); assert.equal(st.stage, 'dual-write-mirror');
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(!/\bon(click|input|change|error)=/.test(html), 'no inline handlers');
+  assert.ok(html.includes('data-expr='), 'delegated actions');
+  assert.ok(!/script-src[^;]*unsafe-inline/.test(html), 'script-src no unsafe-inline');
+  const m = /<script>\n([\s\S]*)\n<\/script>\n<\/body>/.exec(html);
+  const hash = createHash('sha256').update('\n' + m[1] + '\n').digest('base64');
+  assert.ok(html.includes("sha256-" + hash), 'CSP hash matches inline script');
+  for (const f of ['BackButton','MainButton','HapticFeedback','themeChanged','contentSafeAreaInset','viewportChanged']) assert.ok(html.includes(f), f);
+  for (const v of ['_adminTicketsShown','_adminDiscountsShown','_adminGiftsShown','_adminAuditShown']) assert.ok(html.includes(v), v);
+  const panel = readFileSync(new URL('../tgcloud/lib/adminpanel.js', import.meta.url), 'utf8');
+  assert.ok(panel.includes("pager('adm:discounts'") && panel.includes("pager('adm:audit'") && panel.includes('listErrorView'), 'bot admin pagination + error view');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.ok(!readme.includes('not in the text push'), 'readme workflows fixed');
+  assert.ok(readme.includes('migrate --safe'), 'readme migrate');
 });
 
 console.log(`TESTS PASS (${passed})`);

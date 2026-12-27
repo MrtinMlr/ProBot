@@ -1,4 +1,4 @@
-import { api, InputFile } from 'sdk';
+import { api, tasks, InputFile } from 'sdk';
 import {
   t, mainMenu, homeView, navRow, replyKeyboard, REPLY_ACTIONS, profileView, inviteView,
   channelsView, supportView, helpView, settingsView, shopView,
@@ -273,7 +273,7 @@ export default async function (payload) {
       if (!arg) return send({ text: 'استفاده: /broadcast متن پیام' });
       const allUsers=await listKnownUsers(); const users=[]; let skippedOptOut=0;
       for(const u of allUsers){if(await isMarketingOptedOut(u.id)){skippedOptOut++;continue;}users.push(u);}
-      const q=await enqueueBroadcast(users,arg); await auditLog('admin.broadcast',user.id,{queued:q.queued,skippedOptOut,total:allUsers.length}).catch(()=>{});
+      const q=await enqueueBroadcast(users,arg); await tasks.enqueue('notify',{}).catch(()=>null); await auditLog('admin.broadcast',user.id,{queued:q.queued,skippedOptOut,total:allUsers.length}).catch(()=>{});
       await processNotificationQueue(api,20); return send({text:`📣 پیام همگانی در صف قرار گرفت: ${q.queued} پیام.${skippedOptOut?` (${skippedOptOut} نفر به‌خاطر لغو پیام تبلیغاتی رد شدن)`:''}`});
     }
     if (command === '/paid') {

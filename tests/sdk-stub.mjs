@@ -3,6 +3,7 @@ export const __test = {
   store: new Map(),
   failKvGet: false,
   failKvSet: false,
+  failKvSetKeys: new Set(),
   failEditMessageText: false,
   kvMaxBytes: 0,
   fetchHandler: null,
@@ -12,6 +13,7 @@ export const __test = {
     this.store.clear();
     this.failKvGet = false;
     this.failKvSet = false;
+    this.failKvSetKeys = new Set();
     this.failEditMessageText = false;
     this.kvMaxBytes = 0;
     this.fetchHandler = null;
@@ -42,7 +44,7 @@ export const kv = {
     return clone(__test.store.get(key) ?? null);
   },
   async set(key, value) {
-    if (__test.failKvSet) throw new Error('kv set failed');
+    if (__test.failKvSet || __test.failKvSetKeys?.has(key)) throw new Error('kv set failed');
     // Real KV caps values at 64KB; opt-in per test via kvMaxBytes.
     if (__test.kvMaxBytes && Buffer.byteLength(JSON.stringify(value)) > __test.kvMaxBytes)
       throw new Error('kv value too large');
@@ -72,12 +74,18 @@ export const api = new Proxy({}, { get: (_, name) => record(String(name)) });
 // Minimal chainable DB stub: referral lookups return no row in tests
 // unless a test seeds __test.dbRows (array of user rows).
 __test.dbRows = [];
-const chain = () => { const c = { from: () => c, where: () => c, values: () => c,
-  get: async () => __test.dbRows[0] ?? null, all: async () => __test.dbRows, run: async () => ({}) }; return c; };
-export const db = { select: chain, insert: chain, prepare() { throw new Error('db not stubbed'); },
+const chain = () => { const c = { from: () => c, where: () => c, values: () => c, set: () => c,
+  onConflictDoNothing: () => c, onConflictDoUpdate: () => c, returning: () => c,
+  orderBy: () => c, limit: () => c, offset: () => c, groupBy: () => c, having: () => c, distinct: () => c,
+  get: async () => __test.dbRows[0] ?? null, all: async () => __test.dbRows, run: async () => ({ rowsAffected: 1 }) }; return c; };
+export const tasks = { enqueue: async (name, payload, opts) => { (__test.enqueuedTasks ??= []).push({ name, payload, opts }); return { id: 'task-1' }; } };
+export const db = { select: chain, insert: chain, update: chain, delete: chain, prepare() { throw new Error('db not stubbed'); },
   $count: async () => __test.dbRows.length };
 export const eq = (a, b) => ({ a, b });
-export const table = (name, cols) => ({ name, ...cols });
+export const desc = (a) => ({ desc: a });
+export const asc = (a) => ({ asc: a });
+export const index = (name) => ({ on: (...cols) => ({ name, cols }) });
+export const table = (name, cols, extra) => { const t = { name, ...cols }; if (extra) t.__indexes = extra(t); return t; };
 const col = () => { const c = { primaryKey: () => c, notNull: () => c, unique: () => c, default: () => c }; return c; };
 export const integer = col; export const text = col; export const sql = () => ({});
 export class InputFile { constructor(bytes, filename, opts={}) { this.bytes=bytes; this.filename=filename; this.type=opts.type; } }

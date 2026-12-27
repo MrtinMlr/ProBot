@@ -6,11 +6,13 @@ import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
 import { withLock, pruneToBytes, kvBytes } from './reliability.js';
 import { setInputState } from './inputstate.js';
+import { mirrorTicket, mirrorAudit } from './sqlmirror.js';
 
 // Round-5 audit features. Everything here is kv-backed and fail-soft for
 // display paths; money credits go through creditWallet (idempotent by ref).
 const get = async (k, fb = null) => { try { const v = await kv.get(k); return v ?? fb; } catch { return fb; } };
 const set = async (k, v) => { try { await kv.set(k, v); return true; } catch { return false; } };
+const del = async (k) => { try { await kv.delete(k); return true; } catch { return false; } }; // KV cannot store null
 const getArr = async (k) => { const v = await get(k, []); return Array.isArray(v) ? v : []; };
 // Strict list read for mutations: a KV error/corrupt value must never be
 // treated as an empty list and then overwritten (that wipes tickets/audit).
@@ -94,13 +96,17 @@ export async function addAdminNote(uid, text, by = null) {
 }
 export const listAdminNotes = (uid) => getArr(`admin:notes:${uid}`);
 export async function auditLog(action, actor, detail = {}) {
+  const row={ id: randomId('AU'), action, actor, detail: JSON.parse(JSON.stringify(detail ?? {})), at: Date.now() };
   const r=await lockedList('admin:audit', async (list) => {
-    list.unshift({ id: randomId('AU'), action, actor, detail: JSON.parse(JSON.stringify(detail ?? {})), at: Date.now() });
+    list.unshift(row);
     return { list:pruneToBytes(list.slice(0,2000)), value:true };
   });
+  if(r===true)await mirrorAudit(row).catch(()=>false);
   return r===true;
 }
 export const listAuditLog = (limit = 50) => getArr('admin:audit').then((l) => l.slice(0, limit));
+export async function listAuditLogResult(limit=50){try{const l=await strictArr('admin:audit');return{items:l.slice(0,limit),error:false}}catch{return{items:[],error:true}}}
+export async function listBlacklistResult(){try{const l=await strictArr('admin:blacklist');return{items:l,error:false}}catch{return{items:[],error:true}}}
 
 // ---- Onboarding ----
 export const onboardingSeen = async (uid) => (await get(`onboarded:${uid}`)) === 1;
@@ -115,25 +121,29 @@ export async function createTicket(user, text, orderId = null) {
   const saved=await lockedList(TICKETS_KEY,async(list)=>{const open=list.filter(t=>t.status==='open');if(kvBytes(open)+kvBytes(ticket)>44000)return{save:false,value:false};list.unshift(ticket);return{list:pruneToBytes(list.slice(0,2000),48000,(t)=>t.status==='open'),value:true};});
   if(saved!==true)return null;
   await lockedList(`tickets:${user.id}`,async(mine)=>{mine.unshift(ticket.id);return{list:mine.slice(0,200),value:true};});
+  await mirrorTicket(ticket).catch(()=>false);
   return ticket;
 }
 export const listTickets = (limit = 50) => getArr(TICKETS_KEY).then((l) => l.slice(0, limit));
+export async function listTicketsResult(limit=50){try{const l=await strictArr(TICKETS_KEY);return{items:l.slice(0,limit),error:false}}catch{return{items:[],error:true}}}
 export async function listUserTickets(uid) {
   const ids = await getArr(`tickets:${uid}`);
   const all = await getArr(TICKETS_KEY);
   return ids.map((id) => all.find((t) => t.id === id)).filter(Boolean);
 }
 export async function updateTicket(id, patch) {
-  return lockedList(TICKETS_KEY,async(list)=>{
+  const updated=await lockedList(TICKETS_KEY,async(list)=>{
     const i=list.findIndex((t)=>t.id===id);if(i<0)return{save:false,value:null};
     const { id: _id, userId: _u, ...safe } = patch;
     list[i]={...list[i],...safe};return{list:pruneToBytes(list,48000,(t)=>t.status==='open'||t.id===id),value:list[i]};
   });
+  if(updated)await mirrorTicket(updated).catch(()=>false);
+  return updated;
 }
 export const ticketWaitingKey = (uid) => `ticket-wait:${uid}`;
 export const setTicketWaiting = async (uid, orderId = null) => { await setInputState(uid, { kind: 'ticket', orderId }); return set(ticketWaitingKey(uid), orderId ?? 1); };
 export const getTicketWaiting = (uid) => get(ticketWaitingKey(uid));
-export const clearTicketWaiting = (uid) => set(ticketWaitingKey(uid), null);
+export const clearTicketWaiting = (uid) => del(ticketWaitingKey(uid));
 
 // ---- Product reviews (verified buyers only; caller checks paid order) ----
 export async function addReview(uid, productId, stars, text = '') {
@@ -142,7 +152,7 @@ export async function addReview(uid, productId, stars, text = '') {
   return lockedList(`reviews:${productId}`,async(list0)=>{
     const list=list0.filter((r)=>r.userId!==uid);
     list.unshift({ userId: uid, stars: s, text: String(text).slice(0, 300), at: Date.now() });
-    return{list:list.slice(0,200),value:reviewSummary(list)};
+    const capped=pruneToBytes(list.slice(0,200));return{list:capped,value:reviewSummary(capped)};
   });
 }
 export function reviewSummary(list = []) {
@@ -470,7 +480,7 @@ export async function recoverPendingGiftCards(now = Date.now(), minAgeMs = 60000
 }
 export const setGiftCreateWaiting = async (uid) => { await setInputState(uid, { kind: 'giftCreate' }); return set(`gift-create-wait:${uid}`, 1); };
 export const getGiftCreateWaiting = (uid) => get(`gift-create-wait:${uid}`);
-export const clearGiftCreateWaiting = (uid) => set(`gift-create-wait:${uid}`, null);
+export const clearGiftCreateWaiting = (uid) => del(`gift-create-wait:${uid}`);
 
 // ---- Daily spin wheel (discount, one per Tehran day) ----
 export const tehranDayKey = (now = Date.now()) =>
@@ -610,4 +620,4 @@ export function referralFraudCheck({ order, referrerId, accountAgeMs = null, rew
 }
 export const setGiftWaiting = async (uid) => { await setInputState(uid, { kind: 'gift' }); return set(`gift-wait:${uid}`, 1); };
 export const getGiftWaiting = (uid) => get(`gift-wait:${uid}`);
-export const clearGiftWaiting = (uid) => set(`gift-wait:${uid}`, null);
+export const clearGiftWaiting = (uid) => del(`gift-wait:${uid}`);

@@ -33,7 +33,12 @@ const catalogBtn = { inline_keyboard: [[{ text: '🛍 مشاهده کاتالو�
 async function lastPromoAt(uid) { return Number(await get(`marketing:last:${uid}`, 0)) || 0; }
 // Marketing opt-out (/stop): transactional messages are unaffected.
 export const isMarketingOptedOut = async (uid) => !!(await get(`marketing:optout:${uid}`, null));
-export const setMarketingOptOut = (uid, out) => set(`marketing:optout:${uid}`, out ? 1 : null);
+export const setMarketingOptOut = async (uid, out) => {
+  // KV cannot store null: /start re-opt-in must DELETE the key, or the
+  // user stays opted out forever (audit P0).
+  try { if (out) await kv.set(`marketing:optout:${uid}`, 1); else await kv.delete(`marketing:optout:${uid}`); return true; }
+  catch { return false; }
+};
 const stableSuffix = (seed) => { let h = 2166136261; for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h.toString(36).toUpperCase().padStart(7, '0').slice(-7); };
 async function markPromo(uid, now) { await set(`marketing:last:${uid}`, now); }
 

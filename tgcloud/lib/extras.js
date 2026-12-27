@@ -2,6 +2,7 @@ import { kv } from 'sdk';
 import { MAINTENANCE_MODE } from './config.js';
 import { withLock, pruneToBytes } from './reliability.js';
 import { setInputState } from './inputstate.js';
+import { mirrorKnownUser } from './sqlmirror.js';
 
 // Extra user state in kv: cart, favorites, price watchlist, known-user
 // registry (for admin broadcast/stats), first-seen date, maintenance override.
@@ -13,12 +14,14 @@ export async function getArrResult(key) {
   } catch { return { items: [], error: true }; }
 }
 const setVal = async (key, v) => { try { await kv.set(key, v); return true; } catch { return false; } };
+const delVal = async (key) => { try { await kv.delete(key); return true; } catch { return false; } }; // KV cannot store null
 
 // ---- Cart (product ids, max 10, duplicates allowed as quantity) ----
 const cartKey = (uid) => `cart:${uid}`;
 export const getCart = (uid) => getArr(cartKey(uid));
 export const getCartResult = (uid) => getArrResult(cartKey(uid));
-export async function addToCart(uid, productId) {
+export async function addToCart(uid, productId) { return withLock(`cart:${uid}`,()=>addToCartInner(uid,productId),{staleMs:10000,ttl:15}).then(r=>r.ok?r.value:{ok:false,error:true,cart:[],full:false}); }
+async function addToCartInner(uid, productId) {
   const { items: cart, error } = await getCartResult(uid);
   if (error) return { ok: false, error: true, cart: [], full: false };
   if (cart.length >= 10) return { ok: false, cart, full: true };
@@ -27,7 +30,8 @@ export async function addToCart(uid, productId) {
   await recordInterest(uid, productId, 'cart');
   return { ok: true, cart: next, full: false };
 }
-export async function removeFromCart(uid, index) {
+export async function removeFromCart(uid, index) { return withLock(`cart:${uid}`,()=>removeFromCartInner(uid,index),{staleMs:10000,ttl:15}).then(r=>r.ok?r.value:{ok:false,error:true,cart:[]}); }
+async function removeFromCartInner(uid, index) {
   const { items: cart, error } = await getCartResult(uid);
   if (error) return { ok: false, error: true, cart: [] };
   const next = [...cart];
@@ -42,14 +46,16 @@ export const clearCart = (uid) => setVal(cartKey(uid), []);
 export const WATCH_ASSETS = ['USD', 'GOLD18', 'BTC', 'ETH', 'TON'];
 const watchKey = (uid) => `watchlist:${uid}`;
 export const getWatchlist = (uid) => getArr(watchKey(uid));
-export async function addWatch(uid, asset, target) {
+export async function addWatch(uid, asset, target) { return withLock(`watch:${uid}`,()=>addWatchInner(uid,asset,target),{staleMs:10000,ttl:15}).then(r=>r.ok?r.value:null); }
+async function addWatchInner(uid, asset, target) {
   if (!WATCH_ASSETS.includes(asset) || !(Number(target) > 0)) return null;
   const list = await getWatchlist(uid);
   const entry = { asset, target: Number(target), createdAt: Date.now() };
   const next = [...list.filter((x) => x.asset !== asset), entry].slice(-10);
   await setVal(watchKey(uid), next); return next;
 }
-export async function removeWatch(uid, asset) {
+export async function removeWatch(uid, asset) { return withLock(`watch:${uid}`,()=>removeWatchInner(uid,asset),{staleMs:10000,ttl:15}).then(r=>r.ok?r.value:[]); }
+async function removeWatchInner(uid, asset) {
   const next = (await getWatchlist(uid)).filter((x) => x.asset !== asset);
   await setVal(watchKey(uid), next); return next;
 }
@@ -63,13 +69,13 @@ export function evaluateWatchlist(list, prices) {
 const watchWaitKey = (uid) => `watch-wait:${uid}`;
 export const setWatchWaiting = async (uid, asset) => { await setInputState(uid, { kind: 'watch', asset }); return setVal(watchWaitKey(uid), asset); };
 export async function getWatchWaiting(uid) { try { return await kv.get(watchWaitKey(uid)); } catch { return null; } }
-export const clearWatchWaiting = (uid) => setVal(watchWaitKey(uid), null);
+export const clearWatchWaiting = (uid) => delVal(watchWaitKey(uid));
 
 // ---- Search waiting state ----
 const searchWaitKey = (uid) => `search-wait:${uid}`;
 export const setSearchWaiting = async (uid) => { await setInputState(uid, { kind: 'search' }); return setVal(searchWaitKey(uid), 1); };
 export async function getSearchWaiting(uid) { try { return await kv.get(searchWaitKey(uid)); } catch { return null; } }
-export const clearSearchWaiting = (uid) => setVal(searchWaitKey(uid), null);
+export const clearSearchWaiting = (uid) => delVal(searchWaitKey(uid));
 // Last search query, so result pagination callbacks stay within Telegram's
 // 64-byte callback_data limit regardless of query length/language.
 const searchQueryKey = (uid) => `search-query:${uid}`;
@@ -84,7 +90,6 @@ export async function registerKnownUser(user) {
   // Throttle: this runs on every tap and takes a global lock; once an
   // hour per user per runtime is plenty for lastSeen/stats.
   if (Date.now() - (knownSeenAt.get(user.id) ?? 0) < 3600000) return true;
-  knownSeenAt.set(user.id, Date.now());
   const l=await withLock('known-users',async()=>{
     const v=await kv.get(KNOWN_KEY);
     if(v!=null&&!Array.isArray(v))return false; // corrupt: never wipe registry
@@ -95,9 +100,12 @@ export async function registerKnownUser(user) {
     else list.unshift({...entry,firstSeen:Date.now()});
     await kv.set(KNOWN_KEY,pruneToBytes(list.slice(0,5000)));return true;
   },{retries:25});
-  return l.ok&&l.value===true;
+  const ok=l.ok&&l.value===true;
+  if(ok){knownSeenAt.set(user.id, Date.now());await mirrorKnownUser({id:user.id,username:user.username??null,lastSeen:Date.now()}).catch(()=>false);} // only after success, else retry next tap
+  return ok;
 }
 export const listKnownUsers = () => getArr(KNOWN_KEY);
+export const listKnownUsersResult = async () => { const r=await getArrResult(KNOWN_KEY); return {users:r.items,error:r.error}; };
 
 // ---- First seen (join date) ----
 export async function firstSeen(user) {
@@ -137,7 +145,8 @@ export function loyaltyFor(spentToman = 0) {
 const favKey = (uid) => `favorites:${uid}`;
 export const getFavorites = (uid) => getArr(favKey(uid));
 export const getFavoritesResult = (uid) => getArrResult(favKey(uid));
-export async function toggleFavorite(uid, productId) {
+export async function toggleFavorite(uid, productId) { return withLock(`fav:${uid}`,()=>toggleFavoriteInner(uid,productId),{staleMs:10000,ttl:15}).then(r=>r.ok?r.value:{ok:false,error:true,favorites:[],favorite:false}); }
+async function toggleFavoriteInner(uid, productId) {
   const read = await getFavoritesResult(uid);
   if (read.error) return { ok: false, error: true, favorites: [], favorite: false };
   let list = read.items;
@@ -164,11 +173,11 @@ export async function recordRecentView(uid, productId) {
 const starsWaitKey=(uid)=>`stars-wait:${uid}`;
 export const setStarsWaiting=async(uid)=>{await setInputState(uid,{kind:'stars'});return setVal(starsWaitKey(uid),1);};
 export async function getStarsWaiting(uid){try{return await kv.get(starsWaitKey(uid));}catch{return null;}}
-export const clearStarsWaiting=(uid)=>setVal(starsWaitKey(uid),null);
+export const clearStarsWaiting=(uid)=>delVal(starsWaitKey(uid));
 const gramWaitKey=(uid)=>`gram-wait:${uid}`;
 export const setGramWaiting=async(uid)=>{await setInputState(uid,{kind:'gram'});return setVal(gramWaitKey(uid),1);};
 export async function getGramWaiting(uid){try{return await kv.get(gramWaitKey(uid));}catch{return null;}}
-export const clearGramWaiting=(uid)=>setVal(gramWaitKey(uid),null);
+export const clearGramWaiting=(uid)=>delVal(gramWaitKey(uid));
 
 // ---- Product interest (abandoned view/cart/favorite -> discount nudge) ----
 // interest:<uid> = { [productId]: { firstAt, lastAt, sources:[], notifiedAt } }

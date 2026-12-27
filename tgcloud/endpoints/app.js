@@ -1,21 +1,22 @@
-import { api, EndpointError } from 'sdk';
+import { api, tasks, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME, CHANNELS } from '../lib/config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct, normalizeCryptoWallet, cryptoAmountFor, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES, loadCatalog} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, currentPrices } from '../lib/rates.js';
-import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, listAllOrdersResult, listIndexErrorsResult, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, tonPaymentUrl, verifyTonPayment, confirmTonOrder, confirmTonTopup, usdtMicroForOrder, usdtMicroForTopup, usdtInvoicePatch, usdtPaymentUrl, verifyUsdtPayment, confirmUsdtOrder, confirmUsdtTopup } from '../lib/ton.js';
-import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite, getWatchlist, addWatch, removeWatch, evaluateWatchlist } from '../lib/extras.js';
+import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, listKnownUsersResult, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite, getWatchlist, addWatch, removeWatch, evaluateWatchlist } from '../lib/extras.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { validateDiscountForUser, checkDiscountLimits, createAdminDiscountCode, listAdminDiscountCodes, deleteAdminDiscountCode } from '../lib/shop.js';
 import { starsForUsd, navRow } from '../lib/menu.js';
 import { referralCount, referralStats, listReferrals } from '../lib/referral.js';
 import { isMarketingOptedOut } from '../lib/marketing.js';
 import { withLock } from '../lib/reliability.js';
-import { listJournal, listNotificationQueue, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
-import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, auditLog, createTicket, listTickets, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listUserGiftCards, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
+import { listJournal, listJournalResult, listNotificationQueue, listNotificationQueueResult, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
+import { sqliteMigrationStatus } from '../lib/sqlmirror.js';
+import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, listAuditLogResult, auditLog, createTicket, listTickets, listTicketsResult, listBlacklistResult, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listUserGiftCards, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
 // admin actions are re-checked server-side against ADMIN_CHAT_ID.
@@ -659,7 +660,8 @@ async function handleApp(input, ctx) {
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
       await ensureOrderDisplayNumbers().catch(() => 0);
-      const [users, indexed, journalRows, queue] = await Promise.all([listKnownUsers(), listAllOrders(2000), listJournal(50), listNotificationQueue(50)]);
+      const [usersR, indexedR, journalR, queueR, ticketsR, auditR, blacklistR, indexErrR, sqlite] = await Promise.all([listKnownUsersResult(), listAllOrdersResult(2000), listJournalResult(50), listNotificationQueueResult(50), listTicketsResult(100), listAuditLogResult(100), listBlacklistResult(), listIndexErrorsResult(), sqliteMigrationStatus()]);
+      const users=usersR.users, indexed=indexedR.orders, journalRows=journalR.items, queue=queueR.items;
       const pendingAll = indexed.filter((o) => o.status === 'pending_payment');
       const pendingCard = [...pendingAll.filter((o) => isExpired(o)), ...pendingAll.filter((o) => !isExpired(o)).sort((a,b)=>(b.createdAt??0)-(a.createdAt??0))].slice(0, 10);
       for (const summary of pendingCard) {
@@ -678,7 +680,7 @@ async function handleApp(input, ctx) {
           revenueToman: paid.reduce((s, o) => s + (o.priceToman || 0), 0),
           revenueUsd: Math.round(paid.reduce((s, o) => s + (o.priceUsd || 0), 0) * 100) / 100,
         },
-        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: await listBlacklist(), audit: await listAuditLog(30), tickets: await listTickets(30), giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
+        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: blacklistR.items, audit: auditR.items, tickets: ticketsR.items, sqlite, indexErrors: indexErrR.items, listErrors: {users:usersR.error,orders:indexedR.error,journal:journalR.error,queue:queueR.error,tickets:ticketsR.error,audit:auditR.error,blacklist:blacklistR.error,index:indexErrR.error}, giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
       };
     }
     case 'admin:activate':
@@ -818,7 +820,7 @@ async function handleApp(input, ctx) {
       if (!text) throw new EndpointError('متن پیام همگانی خالیه.');
       const allUsers=await listKnownUsers();const users=[];let skippedOptOut=0;
       for(const u of allUsers){if(await isMarketingOptedOut(u.id)){skippedOptOut++;continue;}users.push(u);}
-      const q=await enqueueBroadcast(users,text);await auditLog('admin.broadcast',user.id,{queued:q.queued,skippedOptOut,total:allUsers.length}).catch(()=>{});
+      const q=await enqueueBroadcast(users,text);await tasks.enqueue('notify',{}).catch(()=>null);await auditLog('admin.broadcast',user.id,{queued:q.queued,skippedOptOut,total:allUsers.length}).catch(()=>{});
       const processed=await processNotificationQueue(api,20); return {ok:q.ok,...q,skippedOptOut,...processed};
     }
     default:
