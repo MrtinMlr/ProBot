@@ -71,7 +71,8 @@ jobs:
           # the live static site and the banners would disappear, so stop.
           missing=0
           for f in menu-banner.jpg support-banner.jpg topup-banner.jpg \
-                   profile-banner.jpg catalog-banner.jpg orders-banner.png; do
+                   profile-banner.jpg catalog-banner.jpg orders-banner.png \
+                   gram-banner.jpg logo.png; do
             if [[ ! -s "dist/$f" ]]; then
               echo "::error::dist/$f is missing from the repo. Upload the banner images into dist/ before using Actions deploy."
               missing=1
