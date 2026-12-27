@@ -1,5 +1,5 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL, GRAM_BANNER_URL, TELEGRAM_BANNER_URL, STARS_BANNER_URL, PREMIUM_BANNER_URL } from './config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, SHOP_PRODUCTS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isGramProduct, isStarsProduct, isCryptoProduct, cryptoAmountFor, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, SHOP_PRODUCTS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isGramProduct, isStarsProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts, orderLabel } from './orders.js';
 import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -443,12 +443,11 @@ export async function shopProductListView(title,products,lang='fa',back='shop'){
 export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=false){
  const fa=lang==='fa'; const [rates, soldMap, rev] = await Promise.all([getPricingRates().catch(()=>null), soldCounts().catch(()=>({})), productReviews(p.id).catch(()=>({count:0,average:null}))]); const sold = soldMap[p.id] ?? 0; const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
  const icon=SHOP_CATEGORIES.find(c=>c.id===p.category)?.icon??'🛍️';
- const cryptoAmt=isCryptoProduct(p)?cryptoAmountFor(p,rates):null;
- const dur=isCryptoProduct(p)?(fa?`🪙 مقدار تقریبی: ${cryptoAmt?cryptoAmt.toLocaleString('en-US',{maximumFractionDigits:8}):'—'} ${p.cryptoSymbol}`:`🪙 Approx amount: ${cryptoAmt?cryptoAmt.toLocaleString('en-US',{maximumFractionDigits:8}):'—'} ${p.cryptoSymbol}`):p.apiInputPer1M!=null?(fa?'💳 اعتبار: 10 دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):isGramProduct(p)?(fa?`💎 مقدار: ${p.tonAmount} عدد گرام(تون)`:`💎 Amount: ${p.tonAmount} Gram (TON)`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
+ const dur=p.apiInputPer1M!=null?(fa?'💳 اعتبار: 10 دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):isGramProduct(p)?(fa?`💎 مقدار: ${p.tonAmount} عدد گرام(تون)`:`💎 Amount: ${p.tonAmount} Gram (TON)`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
  const lines=[`${icon} ${fa?p.nameFa:p.nameEn}`,'',`💰 ${fa?'قیمت':'Price'}: ${priceLabel(p,rates,lang)}`,dur,`📦 ${fa?p.formatFa:p.formatEn}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(sold?[`🛒 ${fa?'فروخته‌شده':'Sold'}: ${sold}`]:[]),...(rev.count?[`⭐ ${rev.average}/5 (${rev.count} ${fa?'نظر':'reviews'})`]:[]),...(isProductAvailable(p)?[]:[fa?'❌ فعلاً ناموجود':'❌ Currently unavailable']),'',fa?p.descriptionFa:p.descriptionEn,'','—',`🛡️ ${fa?p.warrantyFa:p.warrantyEn}`,`⏱️ ${fa?'فعال‌سازی تا 24 ساعت بعد از پرداخت؛ رمز لازم نیست.':'Activation within 24h after payment; no password needed.'}`];
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
  [cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
- const kb={inline_keyboard:[...actionRows,navRow(lang,p.subcategory==='tg-ton'?'shop:tgsub:tg-ton':p.subcategory==='tg-stars'?'shop:tgsub:tg-stars':p.subcategory==='tg-premium'?'shop:tgsub:tg-premium':isCryptoProduct(p)?'shop:group:crypto':p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]};
+ const kb={inline_keyboard:[...actionRows,navRow(lang,p.subcategory==='tg-ton'?'shop:tgsub:tg-ton':p.subcategory==='tg-stars'?'shop:tgsub:tg-stars':p.subcategory==='tg-premium'?'shop:tgsub:tg-premium':p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]};
  const banner=isGramProduct(p)?GRAM_BANNER_URL:p.subcategory==='tg-stars'?STARS_BANNER_URL:p.subcategory==='tg-premium'?PREMIUM_BANNER_URL:p.category==='telegram'?TELEGRAM_BANNER_URL:null;
  return banner?{photo:banner,caption:lines.join('\n').slice(0,1024),reply_markup:kb}:{text:lines.join('\n'),reply_markup:kb};
 }
@@ -483,13 +482,13 @@ export function shopView(lang = 'fa', recentProducts = []) {
   // popular, recent and favorites; old buttons in old messages keep
   // working in the handler.
   // Martin (2026-12-27): All products single full-width on top; below it
-  // AI right / Telegram left; below that Virtual Numbers right / Crypto
-  // left. RTL: the second button in a row renders on the right.
+  // AI right / Telegram left; below that Virtual Numbers full-width.
+  // RTL: the second button in a row renders on the right.
   rows.push([cb(fa?'🛍️ همه محصولات':'🛍️ All products', 'shop:all', 'primary')]);
   const groupBtn = (g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary');
   const byId = Object.fromEntries(SHOP_GROUPS.map((g) => [g.id, g]));
   rows.push([cb(fa?'✈️ تلگرام':'✈️ Telegram', 'shop:cat:telegram', 'primary'), groupBtn(byId.ai)]);
-  rows.push([groupBtn(byId.crypto), groupBtn(byId.virtualnumbers)]);
+  rows.push([groupBtn(byId.virtualnumbers)]);
   // Last viewed (max 2): one paired side-by-side row, not two full rows.
   const recent = (recentProducts ?? []).slice(0, 2);
   if (recent.length) rows.push(recent.map((p) => cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')));
@@ -583,12 +582,12 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const ton=isTelegramProduct(p)&&!isGramProduct(p)?finalPriceTon(p,rates?.tonUsd,discount):null;
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن انتخابی':'Selected plan'}: ${fa?p.nameFa:p.nameEn}`,
-    `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(p.subcategory==='tg-stars'||isGramProduct(p))?(fa?'تعداد':'Amount'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):p.subcategory==='tg-stars'?`${p.starsAmount} ${fa?'استارز':'Stars'}`:isGramProduct(p)?`${p.tonAmount} ${fa?'عدد گرام(تون)':'Gram (TON)'}`:isCryptoProduct(p)?`${p.cryptoSymbol} ${fa?'معادل':'worth'} $${p.cryptoUsdValue}`:durationOf(p,fa)}`,
+    `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(p.subcategory==='tg-stars'||isGramProduct(p))?(fa?'تعداد':'Amount'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):p.subcategory==='tg-stars'?`${p.starsAmount} ${fa?'استارز':'Stars'}`:isGramProduct(p)?`${p.tonAmount} ${fa?'عدد گرام(تون)':'Gram (TON)'}`:durationOf(p,fa)}`,
     `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${p.subcategory==='tg-premium'?(toman?`${money(toman,0)} ${fa?'تومان':'Toman'}`:(fa?'نرخ در دسترس نیست':'Rate unavailable')):`${ton?`${tonText(ton)} · `:''}${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}${usd?`$${money(usd)}`:''}`}`,
     ...(discount?[`🏷️ ${fa?'تخفیف اعمال شد':'Discount applied'}: ${discount}٪`]:[]),
     `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: ${balText(walletBalance, lang)}`,'',
     fa?'👇 روش پرداخت رو انتخاب کن:':'👇 Choose a payment method:'];
-  const rows=PAYMENT_METHODS.filter(m=>(!isGramProduct(p)||!['ton','stars'].includes(m.id))&&(!isCryptoProduct(p)||['card','wallet'].includes(m.id))).map(m=>{
+  const rows=PAYMENT_METHODS.filter(m=>(!isGramProduct(p)||!['ton','stars'].includes(m.id))).map(m=>{
     let label=fa?m.fa:m.en;
     const usdLabel=usd??(toman&&rates?.usdToman?toman/rates.usdToman:null); // fixed-Toman converts at live rate
     if(m.id==='stars'&&usdLabel) label+=` (${starsApprox(usdLabel)} ⭐)`;
@@ -605,10 +604,10 @@ export const supportRows=(lang='fa')=>{const fa=lang==='fa';return [
  [cb(fa?'🤖 پیام به پشتیبانی ربات':'🤖 Message bot support','ticket:new','success')],
  [{text:fa?'💬 پیام به اکانت پشتیبانی':'💬 Message support account',url:`https://t.me/${SUPPORT_USERNAME}`}],
  [{text:fa?'👥 پرسش در گروه':'👥 Ask in the group',url:'https://t.me/pgapy'}]];};
-export function telegramTargetPromptView(p,lang='fa',method=null,ownUsername=null){const fa=lang==='fa',gram=isGramProduct(p),crypto=isCryptoProduct(p);const own=/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(ownUsername??'').replace(/^@/,''))?String(ownUsername).replace(/^@/,''):null;return{text:[
- crypto?(fa?`🪙 آدرس کیف پول مقصد برای ${p.cryptoSymbol} رو وارد کن`:`🪙 Enter the destination wallet address for ${p.cryptoSymbol}`):gram?(fa?'💎 آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید':'💎 Enter the target account username or wallet address'):fa?'✈️ آیدی اکانت موردنظر رو وارد کن':'✈️ Enter the target account username','',
+export function telegramTargetPromptView(p,lang='fa',method=null,ownUsername=null){const fa=lang==='fa',gram=isGramProduct(p);const own=/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(ownUsername??'').replace(/^@/,''))?String(ownUsername).replace(/^@/,''):null;return{text:[
+ gram?(fa?'💎 آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید':'💎 Enter the target account username or wallet address'):fa?'✈️ آیدی اکانت موردنظر رو وارد کن':'✈️ Enter the target account username','',
  `📦 ${fa?p.nameFa:p.nameEn}`,'',
- crypto?(fa?'شبکه و آدرس رو دقیق بررسی کن؛ ارسال دستی بعد از پرداخت ریالی انجام می‌شه و آدرس اشتباه قابل برگشت نیست.':'Check network and address carefully; manual delivery after rial payment, wrong address cannot be reversed.'):gram?(fa?'مثال: @username یا آدرس کیف پول TON':'Example: @username or a TON wallet address'):fa?'مثال: @username':'Example: @username',
+ gram?(fa?'مثال: @username یا آدرس کیف پول TON':'Example: @username or a TON wallet address'):fa?'مثال: @username':'Example: @username',
  ...(method?[fa?'یا اگه برای اکانت خودت می‌خری، دکمه زیر رو بزن تا یوزرنیمت خودکار برداشته بشه.':'Or tap the button below to use your own username automatically.']:[]),'',
  fa?'⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و اگه اشتباه بدی یا بعداً تغییرش بدی، ممکنه قابل برگشت نباشه.':'⚠️ Check it carefully; activation is for this account and a wrong/changed username may not be reversible.'].join('\n'),
  reply_markup:{inline_keyboard:[
@@ -643,7 +642,7 @@ export function paymentInstructionsView(order, method, lang='fa'){
     `⭐ ${s.orderStatus}: ${order.status==='paid'?s.statusPaid:s.statusPending}`,'',extra].join('\n');
   const dead=order.status!=='paid'&&(order.status==='cancelled'||order.status==='expired'||(order.expiresAt&&order.expiresAt<Date.now()));
   return {text,reply_markup:{inline_keyboard:[
-    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(dead&&order.productId&&!/^crypto-/.test(order.productId)?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(!dead?cancelOrderRow(order,lang):[]),
     [{text:s.supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],
     navRow(lang,'purchases'),
@@ -679,7 +678,7 @@ export function cardGozarOrderView(order, lang='fa', note=null){
       ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
       : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
   return {text,reply_markup:{inline_keyboard:[
-    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(dead&&order.productId&&!/^crypto-/.test(order.productId)?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
     ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
     ...(!dead && !paid && order.paymentMethod==='ton'?[[cb(fa?'🔵 پرداخت و بررسی TON':'🔵 Pay & check TON',`ton:check:order:${order.id}`,'primary')]]:[]),
@@ -742,7 +741,7 @@ export function tonOrderView(order, lang='fa', note=null){
       ? (fa?'👇 روی دکمه پرداخت بزن تا ولتت با مبلغ و کامنت آماده باز بشه، انتقال رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن. کامنت رو حذف یا عوض نکن؛ بدون کامنت پرداختت خودکار پیدا نمی‌شه.':'👇 Tap pay to open your wallet with amount and comment prefilled, complete the transfer, then return here and tap Check payment. Do not change the comment.')
       : (fa?'⚠️ نرخ تون الان در دسترس نیست؛ چند ثانیه بعد «بررسی پرداخت» رو بزن تا مبلغ دقیق ساخته بشه.':'⚠️ TON rate unavailable right now; tap Check payment shortly to build the exact amount.')].join('\n');
   return {text,reply_markup:{inline_keyboard:[
-    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(dead&&order.productId&&!/^crypto-/.test(order.productId)?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(!dead&&!paid&&url?[[{text:fa?'🔵 پرداخت با ولت TON':'🔵 Pay with TON wallet',url,style:'success'}]]:[]),
     ...(!dead&&!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`ton:check:order:${order.id}`,'primary')]]:[]),
     ...(!dead&&!paid?cancelOrderRow(order,lang):[]),
@@ -800,7 +799,7 @@ export function usdtOrderView(order, lang='fa', note=null){
       ? (fa?'👇 روی دکمه پرداخت بزن تا ولتت با مبلغ و کامنت آماده باز بشه، انتقال رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن. کامنت رو حذف یا عوض نکن؛ بدون کامنت پرداختت خودکار پیدا نمی‌شه.':'👇 Tap pay to open your wallet with amount and comment prefilled, complete the transfer, then return here and tap Check payment. Do not change the comment.')
       : (fa?'⚠️ نرخ دلار الان در دسترس نیست؛ چند ثانیه بعد «بررسی پرداخت» رو بزن تا مبلغ دقیق ساخته بشه.':'⚠️ USD rate unavailable right now; tap Check payment shortly to build the exact amount.')].join('\n');
   return {text,reply_markup:{inline_keyboard:[
-    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(dead&&order.productId&&!/^crypto-/.test(order.productId)?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(!dead&&!paid&&url?[[{text:fa?'🟢 پرداخت با ولت TON':'🟢 Pay with TON wallet',url,style:'success'}]]:[]),
     ...(!dead&&!paid?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`usdt:check:order:${order.id}`,'primary')]]:[]),
     ...(!dead&&!paid?cancelOrderRow(order,lang):[]),
@@ -859,7 +858,7 @@ export function starsStatusView(order, lang='fa'){
     `⭐ ${s.orderStatus}: ${status}`].join('\n');
   const dead=order&&order.status!=='paid'&&(order.status==='cancelled'||order.status==='expired'||(order.expiresAt&&order.expiresAt<Date.now()));
   return {text,reply_markup:{inline_keyboard:[
-    ...(dead&&order.productId?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
+    ...(dead&&order.productId&&!/^crypto-/.test(order.productId)?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(order?.status==='paid'?supportRows(lang):[]),
     navRow(lang,'purchases'),
   ]}};
@@ -932,6 +931,8 @@ export function trackOrderView(order, lang = 'fa') {
     `🧾 ${s.orderId}: ${orderLabel(order)}`,
     `⭐ ${fa ? order.nameFa : order.nameEn}`,
     `💵 ${fa ? 'مبلغ' : 'Amount'}: $${money(order.priceUsd)}${order.priceToman ? ` · ${money(order.priceToman, 0)} ${fa ? 'تومان' : 'Toman'}` : ''}`,
+    ...(order.cryptoAmount && order.cryptoSymbol ? [`🪙 ${fa ? 'مقدار ارز' : 'Coin amount'}: ${Number(order.cryptoAmount).toLocaleString('en-US', { maximumFractionDigits: 8 })} ${order.cryptoSymbol}`] : []),
+    ...(order.targetWallet ? [`👛 ${fa ? 'کیف پول مقصد' : 'Target wallet'}: ${order.targetWallet}`] : order.targetUsername ? [`👤 ${fa ? 'اکانت مقصد' : 'Target account'}: @${order.targetUsername}`] : []),
     `⭐ ${s.orderStatus}: ${statusLabel(orderFulfillmentStatus(order), lang)}`,
     `🚀 ${fa ? 'وضعیت فعال‌سازی' : 'Activation'}: ${activationLabel(order.activationStatus, lang)}`,
     ...(order.paymentMethod ? [`💳 ${fa ? 'روش پرداخت' : 'Payment method'}: ${order.paymentMethod}`] : []),
@@ -1088,7 +1089,7 @@ export function renewalsView(orders=[], lang='fa') {
   if(!due.length) lines.push(fa?'اشتراکی نزدیک انقضا (30 روز آینده) نداری.':'No subscriptions expiring in the next 30 days.');
   const rows=[];
   for(const x of due){ lines.push(`⭐ ${fa?x.order.nameFa:x.order.nameEn}`,`📅 ${fa?'انقضا':'Expires'}: ${new Date(x.expiresAt).toISOString().slice(0,10)} (${x.daysLeft<=0?(fa?'منقضی شده':`expired`):fa?`${x.daysLeft} روز مانده`:`${x.daysLeft} days left`})`,'');
-    if(x.order.productId) rows.push([cb(fa?`🔁 تمدید ${x.order.nameFa}`:`🔁 Renew ${x.order.nameEn}`,`shop:order:${x.order.productId}`,'success')]); }
+    if(x.order.productId&&!/^crypto-/.test(x.order.productId)) rows.push([cb(fa?`🔁 تمدید ${x.order.nameFa}`:`🔁 Renew ${x.order.nameEn}`,`shop:order:${x.order.productId}`,'success')]); }
   rows.push(navRow(lang,'profile'));
   return {text:lines.join('\n').trim(),reply_markup:{inline_keyboard:rows}};
 }

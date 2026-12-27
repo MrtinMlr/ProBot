@@ -18,8 +18,12 @@ const delVal = async (key) => { try { await kv.delete(key); return true; } catch
 
 // ---- Cart (product ids, max 10, duplicates allowed as quantity) ----
 const cartKey = (uid) => `cart:${uid}`;
-export const getCart = (uid) => getArr(cartKey(uid));
-export const getCartResult = (uid) => getArrResult(cartKey(uid));
+// Crypto purchase section removed 2026-12-28: stale crypto-* ids in a
+// saved cart are dropped on read (and pruned on the next cart write),
+// so checkout never dead-ends on a product that no longer exists.
+const withoutRemovedCrypto = (items) => items.filter((id) => !/^crypto-/.test(String(id)));
+export const getCart = async (uid) => withoutRemovedCrypto(await getArr(cartKey(uid)));
+export const getCartResult = async (uid) => { const r = await getArrResult(cartKey(uid)); return { items: withoutRemovedCrypto(r.items), error: r.error }; };
 export async function addToCart(uid, productId) { return withLock(`cart:${uid}`,()=>addToCartInner(uid,productId),{staleMs:10000,ttl:15}).then(r=>r.ok?r.value:{ok:false,error:true,cart:[],full:false}); }
 async function addToCartInner(uid, productId) {
   const { items: cart, error } = await getCartResult(uid);
@@ -143,8 +147,8 @@ export function loyaltyFor(spentToman = 0) {
 
 // ---- Favorites (Mini App + bot share the same kv list) ----
 const favKey = (uid) => `favorites:${uid}`;
-export const getFavorites = (uid) => getArr(favKey(uid));
-export const getFavoritesResult = (uid) => getArrResult(favKey(uid));
+export const getFavorites = async (uid) => withoutRemovedCrypto(await getArr(favKey(uid)));
+export const getFavoritesResult = async (uid) => { const r = await getArrResult(favKey(uid)); return { items: withoutRemovedCrypto(r.items), error: r.error }; };
 export async function toggleFavorite(uid, productId) { return withLock(`fav:${uid}`,()=>toggleFavoriteInner(uid,productId),{staleMs:10000,ttl:15}).then(r=>r.ok?r.value:{ok:false,error:true,favorites:[],favorite:false}); }
 async function toggleFavoriteInner(uid, productId) {
   const read = await getFavoritesResult(uid);
@@ -159,7 +163,7 @@ async function toggleFavoriteInner(uid, productId) {
 
 // ---- Recently viewed products (max 2, newest first, deduped; Martin) ----
 const recentKey = (uid) => `recent-viewed:${uid}`;
-export const getRecentViewed = async (uid) => (await getArr(recentKey(uid))).slice(0, 2);
+export const getRecentViewed = async (uid) => withoutRemovedCrypto(await getArr(recentKey(uid))).slice(0, 2);
 export async function recordRecentView(uid, productId) {
   if (!uid || !productId) return [];
   const read = await getArrResult(recentKey(uid));

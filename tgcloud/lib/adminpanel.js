@@ -74,7 +74,7 @@ export async function adminHomeView() {
 }
 
 // ---------- Products ----------
-const EDITABLE_CATEGORIES = () => SHOP_CATEGORIES.filter((c) => c.id !== 'telegram' && c.id !== 'aihub' && !c.id.startsWith('coin-'));
+const EDITABLE_CATEGORIES = () => SHOP_CATEGORIES.filter((c) => c.id !== 'telegram' && c.id !== 'aihub');
 function productLine(p, rates) {
   const toman = priceTomanFor(p, rates);
   const usd = finalPriceUsd(p, rates?.tonUsd);

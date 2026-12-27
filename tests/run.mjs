@@ -296,7 +296,7 @@ await test('round4: extras cart/favorites error honesty', async () => {
 
 await test('round5: product warranty/SLA/badges/duration filled', async () => {
   for (const p of SHOP_PRODUCTS) {
-    assert.ok(p.slaHours > 0 && (p.durationMonths >= 1 || p.apiInputPer1M != null || p.tonAmount > 0 || p.subcategory === 'crypto') && Array.isArray(p.badges));
+    assert.ok(p.slaHours > 0 && (p.durationMonths >= 1 || p.apiInputPer1M != null || p.tonAmount > 0) && Array.isArray(p.badges));
     assert.match(p.warrantyFa, /اگه فعال نشد/);
     assert.ok(Array.isArray(p.details) && p.descriptionFa.length < 190, 'clean short copy');
   }
@@ -634,10 +634,10 @@ await test('UI: favorites replaces compare, no shop refresh, back/home nav every
 
 
 await test('catalog groups: API inside AI first green, groups -> brands -> plans, no orphan brand', async () => {
-  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers','crypto']);
+  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers']);
   const shopBtns = shopView('fa').reply_markup.inline_keyboard.flat();
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:aihub'), 'API keys not on catalog top anymore');
-  for (const g of ['ai','virtualnumbers','crypto'])
+  for (const g of ['ai','virtualnumbers'])
     assert.ok(shopBtns.some(b=>b.callback_data===`shop:group:${g}`), g);
   // Martin 2026-12-27: Social/Tools/Coming-soon buttons gone, products kept.
   for (const gone of ['shop:group:social','shop:group:tools','shop:coming'])
@@ -912,7 +912,7 @@ await test('recently viewed: max 2 green paired side-by-side in catalog above ca
   const recent = (await getRecentViewed(uid)).map(id=>shopProduct(id)).filter(Boolean);
   const rows = shopView('fa', recent).reply_markup.inline_keyboard;
   const idx = (data) => rows.findIndex(r=>r.some(b=>b.callback_data===data));
-  const ent = idx('shop:group:crypto'), cart = idx('cart');
+  const ent = idx('shop:group:virtualnumbers'), cart = idx('cart');
   assert.ok(ent >= 0 && cart > ent);
   const recentRows = rows.slice(ent+1, cart);
   assert.equal(recentRows.length, 1, 'one paired recent row between groups and cart/favorites');
@@ -2626,7 +2626,7 @@ await test('audit 2026-12-27: admin retry, asset preflight, node22, cardgozar cl
   assert.ok(all.products.some(p=>String(p.id).startsWith('notion')), 'tools product in miniapp all');
 });
 
-await test('crypto+banners 2026-12-27: layout, U000 gone, banners, rial manual crypto', async () => {
+await test('crypto purchase removed 2026-12-28: catalog/bot/miniapp gone, Gram + TON/USDT pay kept, legacy orders readable', async () => {
   const rows = shopView('fa').reply_markup.inline_keyboard;
   const flat = rows.flat();
   assert.ok(!flat.some(b=>String(b.text).includes('U000')), 'no stray U000 text');
@@ -2636,7 +2636,8 @@ await test('crypto+banners 2026-12-27: layout, U000 gone, banners, rial manual c
   const aiRow = rows.find(r=>r.some(b=>b.callback_data==='shop:group:ai'));
   assert.deepEqual(aiRow.map(b=>b.callback_data), ['shop:cat:telegram','shop:group:ai'], 'AI right / Telegram left (RTL 2nd=right)');
   const vnRow = rows.find(r=>r.some(b=>b.callback_data==='shop:group:virtualnumbers'));
-  assert.deepEqual(vnRow.map(b=>b.callback_data), ['shop:group:crypto','shop:group:virtualnumbers'], 'VN right / Crypto left');
+  assert.deepEqual(vnRow.map(b=>b.callback_data), ['shop:group:virtualnumbers'], 'virtual numbers full-width, no crypto button');
+  assert.ok(!flat.some(b=>b.callback_data==='shop:group:crypto' || /ارز دیجیتال/.test(b.text)), 'no crypto section in bot catalog');
   assert.match(shopTelegramView('fa').photo, /telegram-banner\.jpg$/);
   assert.match((await shopTelegramStarsView('fa')).photo, /stars-banner\.jpg$/);
   assert.match((await shopTelegramPremiumView('fa')).photo, /premium-banner\.jpg$/);
@@ -2644,31 +2645,44 @@ await test('crypto+banners 2026-12-27: layout, U000 gone, banners, rial manual c
   assert.match((await shopProductView(shopProduct('tg-premium-3m'),'fa')).photo, /premium-banner\.jpg$/);
   const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('const BANNERS={') && html.includes('data:image/webp;base64,'), 'miniapp banners embedded, no 404');
-  assert.ok(html.includes("gchip('crypto')") && html.includes('isCrypto'), 'miniapp crypto chip + card');
-  // 10 famous coins x 4 USD packs, live pricing +10%
-  const coins = [...new Set(SHOP_PRODUCTS.filter(p=>p.subcategory==='crypto').map(p=>p.cryptoSymbol))];
-  assert.deepEqual(coins, ['TON','USDT','BTC','ETH','TRX','BNB','SOL','DOGE','XRP','LTC']);
-  assert.equal(SHOP_PRODUCTS.filter(p=>p.subcategory==='crypto').length, 40);
-  const rates = { usdToman: 100000, tonUsd: 2, tonToman: 200000, cryptoUsd: { BTC: 100000, USDT: 1 } };
-  const btc = shopProduct('crypto-btc-10');
-  assert.equal(priceTomanFor(btc, rates), 1100000, '$10 +10% x 100k toman');
-  const uid = 930001, wallet = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
-  const order = await createOrder({ id: uid, username: 'cryptouser' }, btc, rates, { paymentMethod: 'card', targetWallet: wallet });
-  assert.ok(order, 'crypto order created');
-  assert.equal(order.targetWallet, wallet);
-  assert.equal(order.cryptoSymbol, 'BTC');
-  assert.ok(Math.abs(order.cryptoAmount - 0.0001) < 1e-12, 'amount locked at live price');
-  assert.equal(order.status, 'pending_payment', 'manual delivery after rial payment, no auto transfer');
-  assert.equal(await createOrder({ id: uid+1 }, btc, { usdToman: 100000 }, { paymentMethod: 'card', targetWallet: wallet }), null, 'no live coin price = fail closed');
-  assert.equal(await createOrder({ id: uid+2 }, btc, rates, { paymentMethod: 'card' }), null, 'no wallet = no order');
-  const inv = await invoiceView(btc, 'fa', 0, 0);
-  const methods = inv.reply_markup.inline_keyboard.flat().map(b=>b.callback_data).filter(Boolean);
-  assert.ok(methods.includes('shop:pay:card:crypto-btc-10') && methods.includes('shop:pay:wallet:crypto-btc-10'), 'rial methods present');
-  assert.ok(!methods.some(m=>/shop:pay:(stars|ton|usdt):/.test(m)), 'crypto rial only');
-  const ctx = { initData: { user: { id: uid+3, username: 'cryptomini', first_name: 'C' } } };
-  await assert.rejects(() => appEndpoint({ action:'order:create', productId:'crypto-btc-10', method:'usdt', targetWallet: wallet }, ctx), /ریالی/);
+  assert.ok(!html.includes("gchip('crypto')") && !html.includes('isCrypto') && !html.includes('cartTargetWallet'), 'miniapp crypto chip/card/cart gone');
+  assert.ok(html.includes("['usdt','coins','تتر روی TON (USDT)'") && html.includes("['ton','gem','تون TON'"), 'miniapp TON/USDT payment methods kept');
+  // No crypto products/categories/group anywhere in the catalog.
+  assert.equal(shopGroup('crypto'), null);
+  assert.ok(!SHOP_PRODUCTS.some(p=>p.subcategory==='crypto' || String(p.id).startsWith('crypto-') || String(p.category).startsWith('coin-')), 'no crypto products');
+  assert.equal(shopProduct('crypto-btc-10'), null);
+  assert.deepEqual(searchProducts('ارز دیجیتال'), []);
+  assert.deepEqual(searchProducts('بیت‌کوین'), []);
+  const uid = 930001, ctx = { initData: { user: { id: uid, username: 'legacy', first_name: 'L' } } };
   const cat = await appEndpoint({ action:'catalog', category:'group:crypto', pageSize: 60 }, ctx);
-  assert.equal(cat.total, 40, 'miniapp crypto group catalog');
+  assert.equal(cat.total, 0, 'miniapp crypto group catalog empty');
+  await assert.rejects(() => appEndpoint({ action:'order:create', productId:'crypto-btc-10', method:'card', targetWallet:'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh' }, ctx), /ناموجود/);
+  // Stale saved cart/favorites/recent crypto ids are dropped, not dead-ends.
+  await kv.set(`cart:${uid}`, ['crypto-btc-10','claude-pro']);
+  assert.deepEqual((await getCartResult(uid)).items, ['claude-pro']);
+  // Gram (Telegram) stays, paid by card/wallet/USDT only; TON/USDT
+  // payment methods stay for ordinary products.
+  assert.ok(shopProduct('tg-ton-1') && shopProduct('tg-ton-custom-3'), 'gram products kept');
+  const gramInv = await invoiceView(shopProduct('tg-ton-1'), 'fa', 0, 0);
+  const gramMethods = gramInv.reply_markup.inline_keyboard.flat().map(b=>b.callback_data).filter(Boolean);
+  assert.ok(gramMethods.includes('shop:pay:card:tg-ton-1') && gramMethods.includes('shop:pay:wallet:tg-ton-1') && gramMethods.includes('shop:pay:usdt:tg-ton-1'), 'gram card/wallet/usdt kept');
+  assert.ok(!gramMethods.some(m=>/shop:pay:(stars|ton):/.test(m)), 'gram still not payable in TON/Stars');
+  const inv = await invoiceView(shopProduct('claude-pro'), 'fa', 0, 0);
+  const methods = inv.reply_markup.inline_keyboard.flat().map(b=>b.callback_data).filter(Boolean);
+  assert.ok(methods.includes('shop:pay:ton:claude-pro') && methods.includes('shop:pay:usdt:claude-pro'), 'TON/USDT payment methods kept');
+  // A pre-removal crypto order snapshot stays readable (bot tracking +
+  // miniapp order serialization), with locked amount and destination.
+  const legacy = { id:'PB-LEGACY1', displayNo: 7, userId: uid, username:'legacy', productId:'crypto-btc-10',
+    nameFa:'بیت‌کوین (BTC) — معادل 10 دلار', nameEn:'Bitcoin (BTC) — $10 worth',
+    priceUsd: 11, priceToman: 1100000, priceTon: null, cryptoSymbol:'BTC', cryptoAmount: 0.0001,
+    targetWallet:'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh', targetUsername:null,
+    paymentMethod:'card', status:'paid', activationStatus:'activated', createdAt: Date.now()-86400000, paidAt: Date.now()-86300000 };
+  await kv.set(`orders:${uid}`, [legacy]);
+  const track = trackOrderView(legacy, 'fa');
+  assert.match(track.text, /بیت‌کوین/); assert.match(track.text, /0\.0001 BTC/); assert.match(track.text, /bc1qxy2k/);
+  const boot = await appEndpoint({ action:'bootstrap' }, ctx);
+  const shown = boot.profile.orders.find(o=>o.id==='PB-LEGACY1');
+  assert.ok(shown && shown.cryptoSymbol==='BTC' && shown.cryptoAmount===0.0001 && shown.targetWallet===legacy.targetWallet, 'legacy crypto order readable in miniapp');
   __test.apiCalls.length = 0;
   await inlineHandler({ id: 'iq-stars', query: 'استارز', offset: '' });
   const call = __test.apiCalls.find((c) => c.name === 'answerInlineQuery');

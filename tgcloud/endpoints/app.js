@@ -1,6 +1,6 @@
 import { api, tasks, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME, CHANNELS } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct, normalizeCryptoWallet, cryptoAmountFor, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES, loadCatalog} from '../lib/shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES, loadCatalog} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, currentPrices } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, listAllOrdersResult, listIndexErrorsResult, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
@@ -23,7 +23,7 @@ import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setB
 const pub = (p, rates, sold = {}, favorites = []) => ({
   id: p.id, category: p.category, subcategory: p.subcategory ?? null,
   nameFa: p.nameFa, nameEn: p.nameEn, descriptionFa: p.descriptionFa,
-  pricing: isFixedTomanProduct(p) ? 'toman' : isTelegramProduct(p) ? 'ton' : 'usd', tonAmount: p.tonAmount ?? null, starsAmount: p.starsAmount ?? null, cryptoSymbol: p.cryptoSymbol ?? null, cryptoUsdValue: p.cryptoUsdValue ?? null, cryptoAmount: cryptoAmountFor(p, rates),
+  pricing: isFixedTomanProduct(p) ? 'toman' : isTelegramProduct(p) ? 'ton' : 'usd', tonAmount: p.tonAmount ?? null, starsAmount: p.starsAmount ?? null,
   priceTon: finalPriceTon(p, rates?.tonUsd),
   // Fixed-Toman (Stars/Gram/Premium): USD shown is the fixed Toman price
   // converted at the live rate, never a stale list price.
@@ -245,14 +245,12 @@ async function handleApp(input, ctx) {
       const { items: ids, error: cartErr } = await getCartResult(user.id);
       if (cartErr) throw new EndpointError('سبد خرید موقتاً قابل خواندن نیست؛ چیزی کم نشد.', { code: 'CART_ERROR' });
       if (!ids.length) throw new EndpointError('سبد خرید خالیه.');
-      const targetWallet=ids.some((id)=>isCryptoProduct(shopProduct(id)))?normalizeCryptoWallet(input.targetWallet??input.targetUsername):ids.some((id)=>isGramProduct(shopProduct(id)))?normalizeTonWallet(input.targetWallet??input.targetUsername):null;
+      const targetWallet=ids.some((id)=>isGramProduct(shopProduct(id)))?normalizeTonWallet(input.targetWallet??input.targetUsername):null;
       const targetUsername=targetWallet?null:normalizeTelegramUsername(input.targetUsername);
       if (ids.some((id)=>isTelegramProduct(shopProduct(id))&&!isGramProduct(shopProduct(id)))&&!targetUsername)
         throw new EndpointError('آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
       if (ids.some((id)=>isGramProduct(shopProduct(id)))&&!targetUsername&&!targetWallet)
         throw new EndpointError('آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید.',{code:'TARGET_USERNAME_REQUIRED'});
-      if (ids.some((id)=>isCryptoProduct(shopProduct(id)))&&!targetWallet)
-        throw new EndpointError('آدرس کیف پول مقصد رو دقیق وارد کن؛ ارسال ارز دستی به همون آدرس انجام می‌شه.',{code:'TARGET_WALLET_REQUIRED'});
       if (!rate && ids.some((id) => !isFixedTomanProduct(shopProduct(id)))) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
       const r = await checkoutWallet(user, ids, rates, {targetUsername,targetWallet});
       if (!r.ok) {
@@ -297,16 +295,13 @@ async function handleApp(input, ctx) {
       if (input.method === 'trx') throw new EndpointError('پرداخت با ترون (TRX) فعلاً حذف شده؛ تتر روی شبکه TON خودکار فعاله.', { code: 'TRX_REMOVED' });
       const method = ['wallet', 'stars', 'card', 'usdt', 'ton'].includes(input.method) ? input.method : 'card';
       if(isGramProduct(p)&&['ton','stars'].includes(method))throw new EndpointError('گرام(تون) با تون یا استارز قابل پرداخت نیست؛ کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.',{code:'METHOD_NOT_ALLOWED'});
-      if(isCryptoProduct(p)&&!['card','wallet'].includes(method))throw new EndpointError('ارز دیجیتال فقط با پرداخت ریالی (کارت‌به‌کارت یا کیف پول) فروخته می‌شه.',{code:'METHOD_NOT_ALLOWED'});
-      if(isCryptoProduct(p)&&!(cryptoAmountFor(p,rates)>0))throw new EndpointError('قیمت لحظه‌ای این ارز الان در دسترس نیست؛ چند ثانیه بعد دوباره تلاش کن.',{code:'NO_RATE'});
       // Fixed-Toman paid in Stars/USDT/TON converts at the live rate;
       // without it the amount would be wrong, so fail before creating.
       if(isPremiumProduct(p)&&(((method==='stars'||method==='usdt')&&!rates?.usdToman)||(method==='ton'&&!rates?.tonToman)))
         throw new EndpointError('نرخ لحظه‌ای برای این روش پرداخت در دسترس نیست؛ چند ثانیه بعد دوباره تلاش کن یا کارت‌به‌کارت/کیف پول رو انتخاب کن.',{code:'NO_RATE'});
-      const targetWallet=isCryptoProduct(p)?normalizeCryptoWallet(input.targetWallet??input.targetUsername):isGramProduct(p)?normalizeTonWallet(input.targetWallet??input.targetUsername):null;
+      const targetWallet=isGramProduct(p)?normalizeTonWallet(input.targetWallet??input.targetUsername):null;
       const targetUsername=targetWallet?null:isTelegramProduct(p)?normalizeTelegramUsername(input.targetUsername):null;
       if(isTelegramProduct(p)&&!targetUsername&&!targetWallet)throw new EndpointError(isGramProduct(p)?'آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید.':'آیدی اکانت مقصد رو دقیق وارد کن؛ فعال‌سازی برای همین اکانت انجام می‌شه.',{code:'TARGET_USERNAME_REQUIRED'});
-      if(isCryptoProduct(p)&&!targetWallet)throw new EndpointError('آدرس کیف پول مقصد رو دقیق وارد کن؛ ارسال ارز دستی به همون آدرس انجام می‌شه.',{code:'TARGET_WALLET_REQUIRED'});
       await cancelSupersededPending(user.id, p.id, targetUsername, method, targetWallet);
       if (method === 'wallet') {
         if (!rate && !isFixedTomanProduct(p)) throw new EndpointError('نرخ دلار الان در دسترس نیست؛ کمی بعد تلاش کن.');
