@@ -17,7 +17,7 @@ import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearc
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { getWallet, getBalance, createTopup, creditTopup, parseAmount, getTopupWaiting, setTopupWaiting, claimChargeId, getTopup, updateTopup, isExpired, refundWallet, setWalletLocked, starsForTopupToman } from '../lib/wallet.js';
+import { getWallet, getBalance, createTopup, creditTopup, parseAmount, normalizeDigits, getTopupWaiting, setTopupWaiting, claimChargeId, getTopup, updateTopup, isExpired, refundWallet, setWalletLocked, starsForTopupToman } from '../lib/wallet.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting, clearLegacyWaiting } from '../lib/waiting.js';
@@ -252,7 +252,7 @@ export default async function (payload) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
-      const uid = Number(uidRaw);
+      const uid = Number(normalizeDigits(uidRaw));
       const locked = /^(on|lock|1|true|قفل)$/i.test(stateRaw ?? '');
       const unlocked = /^(off|unlock|0|false|باز)$/i.test(stateRaw ?? '');
       if (!Number.isInteger(uid) || uid <= 0 || (!locked && !unlocked))
@@ -279,7 +279,7 @@ export default async function (payload) {
       const [targetId, uidRaw] = arg.split(/\s+/);
       if (!targetId) return send({ text: 'استفاده: /paid ORDER_ID [USER_ID] یا /paid TU-ID [USER_ID]' });
       if (/^TU-/i.test(targetId)) {
-        let uid = Number(uidRaw) || null;
+        let uid = Number(normalizeDigits(uidRaw)) || null;
         let topup = uid ? await getTopup(uid, targetId.toUpperCase()) : null;
         if (!topup && !uid) {
           for (const u of (await listKnownUsers()).slice(0, 500)) {
@@ -299,7 +299,7 @@ export default async function (payload) {
       await ensureOrderDisplayNumbers().catch(() => 0);
       const all = await listAllOrders(2000);
       const summary = findOrderSummaryByRef(all, targetId);
-      const uid = Number(uidRaw) || summary?.userId;
+      const uid = Number(normalizeDigits(uidRaw)) || summary?.userId;
       if (!uid || !summary) return send({ text: 'سفارش پیدا نشد. مثال: /paid #1' });
       const order = await getOrder(uid, summary.id);
       if (!order) return send({ text: 'سفارش پیدا نشد.' });
@@ -317,7 +317,7 @@ export default async function (payload) {
       await ensureOrderDisplayNumbers().catch(() => 0);
       const all = await listAllOrders(2000);
       const summary = orderId ? findOrderSummaryByRef(all, orderId) : null;
-      const uid = Number(uidRaw) || summary?.userId;
+      const uid = Number(normalizeDigits(uidRaw)) || summary?.userId;
       if (!orderId || !uid || !summary) return send({ text: `استفاده: ${command} #1` });
       const order = await getOrder(uid, summary.id);
       if (!order) return send({ text: 'سفارش پیدا نشد.' });
@@ -345,7 +345,7 @@ export default async function (payload) {
       return send({ text: r.already ? `ℹ️ سفارش ${orderLabel(order)} قبلاً بازپرداخت شده بود؛ مبلغ دوباره برنگشت.` : `↩️ بازپرداخت ${orderLabel(order)} انجام شد (${r.method === 'stars' ? 'استارز' : 'کیف پول'}).` });
     }
     if (command === '/note' || command === '/notes') {
-      const [uidRaw, ...rest] = arg.split(/\s+/); const uid = Number(uidRaw);
+      const [uidRaw, ...rest] = arg.split(/\s+/); const uid = Number(normalizeDigits(uidRaw));
       if (!uid) return send({ text: 'استفاده: /note USER_ID متن · /notes USER_ID' });
       if (command === '/note') { if (!rest.length) return send({ text: 'متن یادداشت خالیه.' });
         await addAdminNote(uid, rest.join(' '), user.id); await auditLog('admin.note', user.id, { uid });
@@ -354,7 +354,7 @@ export default async function (payload) {
       return send({ text: notes.length ? notes.map(n=>`📝 ${new Date(n.at).toISOString().slice(0,10)} ${n.text}`).join('\n') : 'یادداشتی نیست.' });
     }
     if (command === '/blacklist') {
-      const [uidRaw, stateRaw, ...rest] = arg.split(/\s+/); const uid = Number(uidRaw);
+      const [uidRaw, stateRaw, ...rest] = arg.split(/\s+/); const uid = Number(normalizeDigits(uidRaw));
       if (!uid || !['on','off'].includes(stateRaw)) return send({ text: 'استفاده: /blacklist USER_ID on|off [دلیل]' });
       await setBlacklisted(uid, stateRaw==='on', rest.join(' ')); await auditLog('admin.blacklist', user.id, { uid, on: stateRaw==='on' });
       return send({ text: stateRaw==='on' ? `⛔ کاربر ${uid} در لیست سیاه قرار گرفت.` : `✅ کاربر ${uid} از لیست سیاه خارج شد.` });
@@ -389,8 +389,8 @@ export default async function (payload) {
     }
     if (command === '/giftcard') {
       const [amountRaw, daysRaw, ...rest] = arg.split(/\s+/);
-      const card = await createGiftCard(Number(amountRaw), { expiresDays: Number(daysRaw) || 90, note: rest.join(' '), by: user.id });
-      if (!card) return send({ text: 'استفاده: /giftcard AMOUNT_TOMAN [DAYS] [note] (حداقل ۱۰۰٬۰۰۰)' });
+      const card = await createGiftCard(Number(normalizeDigits(amountRaw)), { expiresDays: Number(normalizeDigits(daysRaw)) || 90, note: rest.join(' '), by: user.id });
+      if (!card) return send({ text: 'استفاده: /giftcard AMOUNT_TOMAN [DAYS] [note] (حداقل 100,000)' });
       return send({ text: `🎁 کارت هدیه ساخته شد\nکد: ${card.code}\nمبلغ: ${card.amountToman.toLocaleString('en-US')} تومان\nانقضا: ${new Date(card.expiresAt).toISOString().slice(0,10)}\nاین کد رو فقط به گیرنده بده؛ دیگه نشون داده نمی‌شه.` });
     }
     if (command === '/giftcards') {
@@ -399,19 +399,19 @@ export default async function (payload) {
     }
     if (command === '/discountcode') {
       const [code,percentRaw,daysRaw,maxUsesRaw]=arg.split(/\s+/);
-      const entry=await createAdminDiscountCode({code,percent:Number(percentRaw),days:Number(daysRaw)||30,maxUses:Number(maxUsesRaw)||0,perUserLimit:1,by:user.id});
+      const entry=await createAdminDiscountCode({code,percent:Number(normalizeDigits(percentRaw)),days:Number(normalizeDigits(daysRaw))||30,maxUses:Number(normalizeDigits(maxUsesRaw))||0,perUserLimit:1,by:user.id});
       if(!entry)return send({text:'استفاده: /discountcode CODE PERCENT [DAYS] [MAX_USES]  مثال: /discountcode FIRST10 10 30 1'});
       await auditLog('admin.discount-code',user.id,{code:entry.code,percent:entry.percent});
-      return send({text:`🏷️ کد تخفیف ساخته شد\nکد: ${entry.code}\nتخفیف: ${entry.percent}٪\nانقضا: ${entry.expiresAt?new Date(entry.expiresAt).toISOString().slice(0,10):'بدون انقضا'}\nسقف استفاده: ${entry.maxUses??'نامحدود'} · هر کاربر ۱ بار`});
+      return send({text:`🏷️ کد تخفیف ساخته شد\nکد: ${entry.code}\nتخفیف: ${entry.percent}٪\nانقضا: ${entry.expiresAt?new Date(entry.expiresAt).toISOString().slice(0,10):'بدون انقضا'}\nسقف استفاده: ${entry.maxUses??'نامحدود'} · هر کاربر 1 بار`});
     }
     if (command === '/discountcodes') {
       const list=await listAdminDiscountCodes();
       return send({text:list.length?list.slice(0,30).map(x=>`🏷️ ${x.code} · ${x.percent}٪ · استفاده ${x.uses}${x.maxUses?'/'+x.maxUses:''}`).join('\n'):'کد تخفیفی ساخته نشده.'});
     }
     if (command === '/vipgrant') {
-      const [uidRaw, daysRaw] = arg.split(/\s+/); const uid = Number(uidRaw);
-      const rec = await setVip(uid, Number(daysRaw ?? 30), user.id);
-      if (!rec) return send({ text: 'استفاده: /vipgrant USER_ID DAYS (۰ = لغو)' });
+      const [uidRaw, daysRaw] = arg.split(/\s+/); const uid = Number(normalizeDigits(uidRaw));
+      const rec = await setVip(uid, Number(normalizeDigits(daysRaw ?? 30)), user.id);
+      if (!rec) return send({ text: 'استفاده: /vipgrant USER_ID DAYS (0 = لغو)' });
       return send({ text: rec.vip ? `💎 VIP کاربر ${uid} تا ${new Date(rec.expiresAt).toISOString().slice(0,10)} فعال شد.` : `VIP کاربر ${uid} لغو شد.` });
     }
     if (command === '/export') {
@@ -517,7 +517,7 @@ export default async function (payload) {
       const targetWallet=isCryptoProduct(product)?normalizeCryptoWallet(text):isGramProduct(product)?normalizeTonWallet(text):null;
       const target=targetWallet?null:normalizeTelegramUsername(text);
       if(!product||!tgWaiting?.method){await clearAllWaiting(user.id);return send({text:lang==='fa'?'❌ محصول پیدا نشد؛ دوباره از فروشگاه انتخاب کن.':'❌ Product not found.',reply_markup:mainMenu(lang)});}
-      if(!target&&!targetWallet)return send({text:isCryptoProduct(product)?(lang==='fa'?'❌ آدرس کیف پول معتبر نیست؛ آدرس مقصد رو بدون فاصله و دقیق بفرست.':'❌ Invalid wallet address; send the exact destination address with no spaces.'):isGramProduct(product)?(lang==='fa'?'❌ معتبر نیست. آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید. مثال: @username یا آدرس کیف پول TON':'❌ Enter the target account username or wallet address.'):(lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و ۵ تا ۳۲ کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username'),reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
+      if(!target&&!targetWallet)return send({text:isCryptoProduct(product)?(lang==='fa'?'❌ آدرس کیف پول معتبر نیست؛ آدرس مقصد رو بدون فاصله و دقیق بفرست.':'❌ Invalid wallet address; send the exact destination address with no spaces.'):isGramProduct(product)?(lang==='fa'?'❌ معتبر نیست. آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید. مثال: @username یا آدرس کیف پول TON':'❌ Enter the target account username or wallet address.'):(lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و 5 تا 32 کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username'),reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
       await clearAllWaiting(user.id);
       // No second confirmation: a valid username goes straight to payment.
       if(user.id!==ADMIN_CHAT_ID && !await featureOn('shop'))
@@ -629,28 +629,28 @@ export default async function (payload) {
   // section (back/home) or /start clears the prompt, after which plain
   // text is a product search by default (below).
   if (!command.startsWith('/') && !action && promptIs('stars') && await getStarsWaiting(user.id)) {
-    const normalized = text.replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g,'');
+    const normalized = normalizeDigits(text).replace(/[,٬\s]/g,'');
     if (!/^\d+$/.test(normalized)) {
-      return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
+      return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل 50 استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
     }
     const amount = Number(normalized);
     const product = starsCustomProduct(amount);
-    if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۵۰ استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
+    if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل 50 استارز بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 50 Stars, or go back with the buttons below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-stars')] } });
     await clearAllWaiting(user.id);
     await recordRecentView(user.id, product.id);
     return send(await shopProductView(product, lang, await getBotUsername()));
   }
   if (!command.startsWith('/') && !action && promptIs('gram') && await getGramWaiting(user.id)) {
-    const normalized = text.replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g,'');
+    const normalized = normalizeDigits(text).replace(/[,٬\s]/g,'');
     const product = /^\d+$/.test(normalized) ? gramCustomProduct(Number(normalized)) : null;
-    if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل ۱ عدد گرام(تون) بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 1 Gram (TON), or go back below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-ton')] } });
+    if (!product) return send({ text: lang==='fa'?'❌ تعداد معتبر نیست. حداقل 1 عدد گرام(تون) بفرست، یا با دکمه‌های پایین برگرد.':'❌ Invalid amount. Minimum is 1 Gram (TON), or go back below.', reply_markup: { inline_keyboard: [navRow(lang, 'shop:tgsub:tg-ton')] } });
     await clearAllWaiting(user.id);
     await recordRecentView(user.id, product.id);
     return send(await shopProductView(product, lang, await getBotUsername()));
   }
   if (!command.startsWith('/') && !action && promptIs('giftCreate') && await getGiftCreateWaiting(user.id)) {
     const amount = parseAmount(text);
-    if (!amount) return send({ text: lang==='fa' ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل ۱۰۰٬۰۰۰، یا با دکمه‌های پایین برگرد.' : '❌ Invalid amount. Send a number in Toman, minimum 100,000, or go back below.',
+    if (!amount) return send({ text: lang==='fa' ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل 100,000، یا با دکمه‌های پایین برگرد.' : '❌ Invalid amount. Send a number in Toman, minimum 100,000, or go back below.',
       reply_markup: { inline_keyboard: [navRow(lang, 'gift:create')] } });
     await clearAllWaiting(user.id);
     const r = await createGiftCardFromWallet(user.id, amount);
@@ -695,7 +695,7 @@ export default async function (payload) {
   if (!command.startsWith('/') && !action && promptIs('topup') && await getTopupWaiting(user.id)) {
     const amount = parseAmount(text);
     if (!amount) return send({ text: lang==='fa'
-      ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل ۱۰۰٬۰۰۰، یا با دکمه‌های پایین برگرد.'
+      ? '❌ مبلغ معتبر نیست. یه عدد به تومان بفرست، حداقل 100,000، یا با دکمه‌های پایین برگرد.'
       : '❌ Invalid amount. Send a number in Toman, minimum 100,000, or go back with the buttons below.',
       reply_markup: { inline_keyboard: [navRow(lang, 'addfunds')] } });
     await clearAllWaiting(user.id);
@@ -707,7 +707,7 @@ export default async function (payload) {
   if (!command.startsWith('/') && !action && promptIs('watch') && await getWatchWaiting(user.id)) {
     const asset = await getWatchWaiting(user.id);
     await clearAllWaiting(user.id);
-    const target = Number(text.replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬\s]/g, ''));
+    const target = Number(normalizeDigits(text).replace(/[,٬\s]/g, ''));
     if (!(target > 0)) return send({ text: lang==='fa' ? '❌ قیمت هدف معتبر نیست.' : '❌ Invalid target price.' });
     await addWatch(user.id, asset, target);
     return send(watchlistView(evaluateWatchlist(await getWatchlist(user.id), await currentPrices()), lang));
@@ -717,7 +717,7 @@ export default async function (payload) {
   if (!command.startsWith('/') && !action && promptIs('search') && await getSearchWaiting(user.id)) {
     if(!await plainLimit('search',30,60000))return;
     await clearAllWaiting(user.id);
-    if (/^PB-/i.test(text) || /^#?\d+$/.test(text)) { await ensureOrderDisplayNumbers().catch(() => 0); const found = await getOrderByRef(user.id, text); return send(trackOrderView(found ? (await expirePendingOrders(user.id, [found]))[0] : null, lang)); }
+    if (/^PB-/i.test(text) || /^#?[0-9۰-۹٠-٩]+$/.test(text)) { await ensureOrderDisplayNumbers().catch(() => 0); const found = await getOrderByRef(user.id, text); return send(trackOrderView(found ? (await expirePendingOrders(user.id, [found]))[0] : null, lang)); }
     return runSearch(text);
   }
   if (command === '/stop') {

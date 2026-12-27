@@ -256,7 +256,7 @@ async function activateOrderInner(api, userId, order, deliveryNote = null) {
   try {
     await enqueueNotification(userId, `✅ سفارشت فعال شد!\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}${rewards.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}`, `activate:${order.id}`);
     if (rewards.referrerId && rewards.referralCode && !rewards.referralAlreadyIssued)
-      await api.sendMessage({ chat_id: rewards.referrerId, text: `🎁 پاداش معرفی!\nیکی از رفرال‌هات خرید کرد و کد تخفیف ${rewards.referralPercent}٪ گرفتی:\n\n🏷️ ${rewards.referralCode}\n\nاین کد فقط برای خودته، یک‌بار قابل استفاده‌ست و ۹۰ روز اعتبار داره. موقع خرید توی بخش «ثبت کد تخفیف» واردش کن.` });
+      await api.sendMessage({ chat_id: rewards.referrerId, text: `🎁 پاداش معرفی!\nیکی از رفرال‌هات خرید کرد و کد تخفیف ${rewards.referralPercent}٪ گرفتی:\n\n🏷️ ${rewards.referralCode}\n\nاین کد فقط برای خودته، یک‌بار قابل استفاده‌ست و 90 روز اعتبار داره. موقع خرید توی بخش «ثبت کد تخفیف» واردش کن.` });
   } catch { /* customer unreachable; activation itself succeeded */ }
   return { ok: true, order: updated, already: false, rewards };
 }

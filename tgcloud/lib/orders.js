@@ -92,7 +92,7 @@ const ADMIN_ORDERS_KEY = 'admin:orders';
 export const validDisplayNo = (v) => Number.isInteger(v) && v > 0 ? v : null;
 export const orderLabel = (order) => validDisplayNo(order?.displayNo) ? `#${order.displayNo}` : (order?.id ?? '—');
 export const parseOrderRef = (ref) => {
-  const x = String(ref ?? '').trim();
+  const x = String(ref ?? '').trim().replace(/[۰-۹]/g,(d)=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,(d)=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d));
   const m = /^#?(\d+)$/.exec(x);
   return m ? { displayNo: Number(m[1]) } : { id: x.toUpperCase() };
 };

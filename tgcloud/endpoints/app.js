@@ -600,7 +600,7 @@ async function handleApp(input, ctx) {
       if (!orders.some((o) => o.productId === p.id && o.status === 'paid'))
         throw new EndpointError('فقط خریداران پرداخت‌کرده می‌تونن امتیاز بدن.', { code: 'NOT_BUYER' });
       const r = await addReview(user.id, p.id, Number(input.stars), String(input.text ?? ''));
-      if (!r) throw new EndpointError('امتیاز معتبر نیست (۱ تا ۵).');
+      if (!r) throw new EndpointError('امتیاز معتبر نیست (1 تا 5).');
       return { ok: true, rating: r };
     }
     case 'rate':
@@ -622,7 +622,7 @@ async function handleApp(input, ctx) {
     }
     case 'gift:create': {
       const r = await createGiftCardFromWallet(user.id, Number(input.amountToman));
-      if (!r.ok) throw new EndpointError({ INVALID_AMOUNT: 'مبلغ کارت هدیه باید بین ۱۰۰٬۰۰۰ تا ۱۰۰٬۰۰۰٬۰۰۰ تومان باشه.',
+      if (!r.ok) throw new EndpointError({ INVALID_AMOUNT: 'مبلغ کارت هدیه باید بین 100,000 تا 100,000,000 تومان باشه.',
         INSUFFICIENT: 'موجودی کیف پولت برای این کارت کافی نیست.', DISABLED: 'کارت هدیه موقتاً غیرفعاله.',
         BLACKLISTED: 'حسابت محدود شده؛ با پشتیبانی در تماس باش.' }[r.code] ?? 'ساخت کارت هدیه انجام نشد و چیزی از کیف پولت کم نشد. دوباره تلاش کن.', { code: r.code });
       return { ok: true, code: r.code, amountToman: r.amountToman, balance: r.balance, expiresAt: r.expiresAt,
@@ -636,7 +636,7 @@ async function handleApp(input, ctx) {
       return { ok: true, filename: `probot-invoice-${order.displayNo ? order.displayNo : order.id}.txt`, text: orderInvoiceText(order, 'fa') };
     }
     case 'terms':
-      return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا ۲۴ ساعت. رمز عبور را هرگز نفرست. کش‌بک اعتبار داخل پروبات است و کد تخفیف معرفی شخصی و یک‌بارمصرف است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + ۱۰٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
+      return { ok: true, termsFa: 'ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد مبلغ کامل برمی‌گردد. فعال‌سازی معمولاً تا 24 ساعت. رمز عبور را هرگز نفرست. کش‌بک اعتبار داخل پروبات است و کد تخفیف معرفی شخصی و یک‌بارمصرف است.', aboutFa: 'پروبات؛ فعال‌سازی اشتراک‌های دیجیتال با قیمت رسمی + 10٪ کارمزد خدمت، شفاف و بدون فروش اکانت آماده.' };
     case 'profile':
       return { ok: true, profile: await profile(user), cart: await cartState(user, rates) };
     case 'watch:add': {
@@ -780,12 +780,12 @@ async function handleApp(input, ctx) {
     }
     case 'admin:giftcard': {
       const card = await createGiftCard(Number(input.amount), { expiresDays: Number(input.days) || 90, note: String(input.note ?? ''), by: user.id });
-      if (!card) throw new EndpointError('مبلغ کارت هدیه معتبر نیست (حداقل ۱۰۰٬۰۰۰ تومان).');
+      if (!card) throw new EndpointError('مبلغ کارت هدیه معتبر نیست (حداقل 100,000 تومان).');
       return { ok: true, code: card.code, amountToman: card.amountToman, expiresAt: card.expiresAt, giftCards: (await listGiftCards()).slice(0, 30) };
     }
     case 'admin:discount-code': {
       const entry=await createAdminDiscountCode({code:input.code,percent:input.percent,days:Number(input.days)||30,maxUses:Number(input.maxUses)||0,perUserLimit:input.perUserLimit==null?1:Number(input.perUserLimit),by:user.id});
-      if(!entry)throw new EndpointError('کد تخفیف ساخته نشد؛ کد باید انگلیسی/عدد و یکتا و درصد بین ۱ تا ۹۰ باشد.');
+      if(!entry)throw new EndpointError('کد تخفیف ساخته نشد؛ کد باید انگلیسی/عدد و یکتا و درصد بین 1 تا 90 باشد.');
       await auditLog('admin.discount-code',user.id,{code:entry.code,percent:entry.percent});
       return {ok:true,discountCode:entry,discountCodes:await listAdminDiscountCodes()};
     }

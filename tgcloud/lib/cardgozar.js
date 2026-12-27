@@ -110,7 +110,7 @@ const rialsOf = (v) => {
   const s = String(v ?? '')
     .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
     .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
-    .replace(/[,٬\s]/g, '')
+    .replace(/[,,\s]/g, '')
     .replace(/[^\d.].*$/, '');
   const n = Number(s);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null;

@@ -24,7 +24,7 @@ export const STRINGS = {
     channels: '📣 کانال‌ها', help: 'ℹ️ راهنما', settings: '⚙️ تنظیمات',
     back: '🔙 بازگشت به منو', menuBtn: '🏠 منوی اصلی', miniApp: '🚀 باز کردن مینی‌اپ',
     profileTitle: '👤 پروفایل', telegramId: 'شناسه تلگرام', username: 'نام کاربری',
-    balance: 'موجودی', spent: 'خرج‌شده', orders: 'سفارش‌ها', zeroMoney: '۰ تومان', zero: '۰',
+    balance: 'موجودی', spent: 'خرج‌شده', orders: 'سفارش‌ها', zeroMoney: '0 تومان', zero: '0',
     pPurchases: '🧾 خریدها', pLanguage: '🌐 زبان', pTopups: '💳 شارژها',
     pPromo: '🏷️ کد تخفیف', pInvite: '🎁 معرفی دوستان',
     pApiKey: '🔑 کلید API',
@@ -33,7 +33,7 @@ export const STRINGS = {
     addFundsBody: 'مبلغ شارژ رو انتخاب کن یا مبلغ دلخواه بفرست:',
     purchasesTitle: '🧾 خریدهای من', purchasesEmpty: 'هنوز سفارشی ثبت نشده.',
     orderBtn: '🛒 ثبت سفارش', orderConfirmBtn: '✅ تأیید سفارش', orderCancelBtn: '❌ انصراف',
-    orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل ۱۰٪ کارمزد خدمت ماست.',
+    orderConfirmTitle: '🛒 تأیید سفارش', feeNote: 'قیمت نهایی شامل 10٪ کارمزد خدمت ماست.',
     orderCreatedTitle: '✅ سفارش ثبت شد', orderId: 'شماره سفارش', orderStatus: 'وضعیت',
     statusPending: '⏳ در انتظار پرداخت', statusPaid: '✅ پرداخت‌شده', statusCancelled: '❌ لغوشده', statusRefunded: '↩️ بازپرداخت‌شده', statusExpired: '⌛ منقضی‌شده', statusProcessing: '⚙️ در حال انجام', statusFulfilled: '✅ انجام‌شده', statusFailed: '❌ ناموفق', statusDeactivated: '⛔ غیرفعال‌شده',
     orderPayNote: (id) => `برای پرداخت، شماره سفارش ${id} رو به پشتیبانی @${SUPPORT_USERNAME} بفرست.\nرمز عبور یا اطلاعات ورود اکانتت رو اینجا نفرست.`,
@@ -204,7 +204,7 @@ export function addFundsView(lang = 'fa', balance = 0) {
 }
 export function topupCustomView(lang = 'fa') {
   const fa = lang === 'fa';
-  return { text: fa ? '✏️ مبلغ شارژ رو به تومان بفرست (حداقل ۱۰۰٬۰۰۰):' : '✏️ Send the top-up amount in Toman (minimum 100,000):',
+  return { text: fa ? '✏️ مبلغ شارژ رو به تومان بفرست (حداقل 100,000):' : '✏️ Send the top-up amount in Toman (minimum 100,000):',
     reply_markup: { inline_keyboard: [navRow(lang, 'addfunds')] } };
 }
 export function topupInvoiceView(topup, lang = 'fa', balance = 0) {
@@ -295,7 +295,7 @@ export function topupsView(allTopups = [], lang = 'fa', balance = 0, page = 0) {
 export function promoView(lang = 'fa', codes = []) {
   const fa = lang === 'fa';
   if (!codes.length) return simpleView(t(lang).promoTitle,
-    fa ? 'هنوز کد تخفیفی نداری. با معرفی دوستات، از هر خریدشون یه کد تخفیف ۱ تا ۲۰٪ می‌گیری.' : 'No discount codes yet. Invite friends and earn a 1-20% code from each of their purchases.', lang);
+    fa ? 'هنوز کد تخفیفی نداری. با معرفی دوستات، از هر خریدشون یه کد تخفیف 1 تا 20٪ می‌گیری.' : 'No discount codes yet. Invite friends and earn a 1-20% code from each of their purchases.', lang);
   const lines = [t(lang).promoTitle, ''];
   for (const c of codes) {
     const st = c.status === 'used' ? (fa ? '⚪ استفاده‌شده' : '⚪ Used')
@@ -330,8 +330,8 @@ export function inviteView(botUsername, userId, lang = 'fa', count = 0, stats = 
   const link = `https://t.me/${botUsername}?start=ref_${userId}`;
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('ProBot')}`;
   const lines = [s.inviteTitle, '', s.inviteBody, '', link, '', s.inviteCount(stats?.total ?? count),
-    ...(stats ? [fa ? `📊 امروز: ${stats.today} · ۷ روز اخیر: ${stats.last7} · ۳۰ روز اخیر: ${stats.last30}` : `📊 Today: ${stats.today} · Last 7 days: ${stats.last7} · Last 30 days: ${stats.last30}`] : []),
-    '', fa ? '🎁 از هر خرید فعال‌شده رفرال‌هات، بر اساس مبلغ خرید یه کد تخفیف شخصی ۱ تا ۲۰٪ می‌گیری (یک‌بارمصرف، ۹۰ روز اعتبار).' : '🎁 Every activated purchase by your referrals earns you a personal one-time 1-20% discount code scaled by the purchase amount (valid 90 days).'];
+    ...(stats ? [fa ? `📊 امروز: ${stats.today} · 7 روز اخیر: ${stats.last7} · 30 روز اخیر: ${stats.last30}` : `📊 Today: ${stats.today} · Last 7 days: ${stats.last7} · Last 30 days: ${stats.last30}`] : []),
+    '', fa ? '🎁 از هر خرید فعال‌شده رفرال‌هات، بر اساس مبلغ خرید یه کد تخفیف شخصی 1 تا 20٪ می‌گیری (یک‌بارمصرف، 90 روز اعتبار).' : '🎁 Every activated purchase by your referrals earns you a personal one-time 1-20% discount code scaled by the purchase amount (valid 90 days).'];
   if (referrals.length) {
     lines.push('', fa ? '👥 رفرال‌های تو:' : '👥 Your referrals:');
     for (const r of referrals.slice(0, 20)) {
@@ -384,7 +384,7 @@ export function settingsView(lang = 'fa') {
   };
 }
 
-const FA_CAT={aihub:'کلید API',lovable:'لاوابل',muse:'میوز',antigravity:'آنتی‌گراویتی',huggingface:'هاگینگ‌فیس',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو ۳',youtube:'یوتیوب',telegram:'تلگرام',midjourney:'میدجورنی',canva:'کانوا',perplexity:'پرپلکسیتی',cursor:'کرسر',applemusic:'اپل موزیک',discord:'دیسکورد',notion:'نوشن',grammarly:'گرامرلی',linkedin:'لینکدین',x:'ایکس (توییتر)',facebook:'فیسبوک',tiktok:'تیک‌تاک',kick:'کیک',twitch:'توییچ',tradingview:'تریدینگ‌ویو',figma:'فیگما',inshot:'اینشات',adobe:'ادوبی',microsoft365:'مایکروسافت ۳۶۵',googleone:'گوگل وان',youtubemusic:'یوتیوب موزیک',soundcloud:'ساوندکلاد'};
+const FA_CAT={aihub:'کلید API',lovable:'لاوابل',muse:'میوز',antigravity:'آنتی‌گراویتی',huggingface:'هاگینگ‌فیس',chatgpt:'چت‌جی‌پی‌تی',gemini:'جمنای',capcut:'کپ‌کات',grok:'گراک',claude:'کلاد',spotify:'اسپاتیفای',duolingo:'دولینگو',kling:'کلینگ',suno:'سونو',elevenlabs:'ایلون‌لبز',netflix:'نتفلیکس',veo:'ویو 3',youtube:'یوتیوب',telegram:'تلگرام',midjourney:'میدجورنی',canva:'کانوا',perplexity:'پرپلکسیتی',cursor:'کرسر',applemusic:'اپل موزیک',discord:'دیسکورد',notion:'نوشن',grammarly:'گرامرلی',linkedin:'لینکدین',x:'ایکس (توییتر)',facebook:'فیسبوک',tiktok:'تیک‌تاک',kick:'کیک',twitch:'توییچ',tradingview:'تریدینگ‌ویو',figma:'فیگما',inshot:'اینشات',adobe:'ادوبی',microsoft365:'مایکروسافت 365',googleone:'گوگل وان',youtubemusic:'یوتیوب موزیک',soundcloud:'ساوندکلاد'};
 const money=(v,d=2)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const tonText=(v)=>v==null?'—':`${Number(v).toLocaleString('en-US',{maximumFractionDigits:4})} TON`;
 const priceLabel=(p,rates,lang,discount=0)=>{const fa=lang==='fa';const toman=priceTomanFor(p,rates,discount);const usd=finalPriceUsd(p,rates?.tonUsd);
@@ -397,7 +397,7 @@ export async function shopAiHubView(lang='fa'){
  const fa=lang==='fa', subs=aiHubSubcategories(); const rows=[];
  for(let i=0;i<subs.length;i+=2) rows.push(subs.slice(i,i+2).map(c=>cb(`${c.icon} ${fa?c.nameFa:c.name}`,`shop:sub:${c.id}`,'primary')));
  rows.push(navRow(lang,'shop:group:ai'));
- return {text:fa?'🔑 کلید API\n\nشرکت رو انتخاب کن؛ قیمت هر مدل بر اساس هر ۱ میلیون توکن ورودی و خروجی است و اعتبار ۱۰ دلاری فعال می‌شود:':'🔑 API KEYS\n\nPick a company; each model is priced per 1M input/output tokens and activates $10 of API credit:',reply_markup:{inline_keyboard:rows}};
+ return {text:fa?'🔑 کلید API\n\nشرکت رو انتخاب کن؛ قیمت هر مدل بر اساس هر 1 میلیون توکن ورودی و خروجی است و اعتبار 10 دلاری فعال می‌شود:':'🔑 API KEYS\n\nPick a company; each model is priced per 1M input/output tokens and activates $10 of API credit:',reply_markup:{inline_keyboard:rows}};
 }
 export function shopTelegramView(lang='fa'){
  const fa=lang==='fa'; const rows=TELEGRAM_SUBCATEGORIES.map(c=>[cb(`${c.icon} ${fa?c.nameFa:c.name}`,`shop:tgsub:${c.id}`,'primary')]);
@@ -406,12 +406,12 @@ export function shopTelegramView(lang='fa'){
 }
 export async function shopTelegramStarsView(lang='fa'){
  const fa=lang==='fa'; const view=await shopProductListView(fa?'⭐ خرید استارز':'⭐ Buy Stars',shopProducts('telegram','tg-stars'),lang,'shop:cat:telegram');
- view.reply_markup.inline_keyboard.unshift([cb(fa?'✏️ تعداد دلخواه (حداقل ۵۰)':'✏️ Custom amount (min 50)','shop:stars-custom','success')]);
+ view.reply_markup.inline_keyboard.unshift([cb(fa?'✏️ تعداد دلخواه (حداقل 50)':'✏️ Custom amount (min 50)','shop:stars-custom','success')]);
  return { photo: STARS_BANNER_URL, caption: '', reply_markup: view.reply_markup };
 }
 export async function shopTelegramGramView(lang='fa'){
  const fa=lang==='fa'; const view=await shopProductListView(fa?'💎 خرید گرام(تون)':'💎 Buy Gram (TON)',shopProducts('telegram','tg-ton'),lang,'shop:cat:telegram');
- view.reply_markup.inline_keyboard.unshift([cb(fa?'✏️ مقدار دلخواه (حداقل ۱)':'✏️ Custom amount (min 1)','shop:gram-custom','success')]);
+ view.reply_markup.inline_keyboard.unshift([cb(fa?'✏️ مقدار دلخواه (حداقل 1)':'✏️ Custom amount (min 1)','shop:gram-custom','success')]);
  return { photo: GRAM_BANNER_URL, caption: '', reply_markup: view.reply_markup };
 }
 export async function shopTelegramPremiumView(lang='fa'){
@@ -420,15 +420,15 @@ export async function shopTelegramPremiumView(lang='fa'){
 }
 export function gramCustomPromptView(lang='fa'){
  const fa=lang==='fa';
- return {text:fa?'💎 تعداد گرام(تون) دلخواه رو بفرست (حداقل ۱):':'💎 Send the Gram (TON) amount (minimum 1):',reply_markup:{inline_keyboard:[navRow(lang,'shop:tgsub:tg-ton')]}};
+ return {text:fa?'💎 تعداد گرام(تون) دلخواه رو بفرست (حداقل 1):':'💎 Send the Gram (TON) amount (minimum 1):',reply_markup:{inline_keyboard:[navRow(lang,'shop:tgsub:tg-ton')]}};
 }
 export function starsCustomPromptView(lang='fa'){
  const fa=lang==='fa';
- return {text:fa?'⭐ تعداد استارز دلخواه رو بفرست (حداقل ۵۰):':'⭐ Send the Stars amount (minimum 50):',reply_markup:{inline_keyboard:[navRow(lang,'shop:tgsub:tg-stars')]}};
+ return {text:fa?'⭐ تعداد استارز دلخواه رو بفرست (حداقل 50):':'⭐ Send the Stars amount (minimum 50):',reply_markup:{inline_keyboard:[navRow(lang,'shop:tgsub:tg-stars')]}};
 }
 export async function shopProductListView(title,products,lang='fa',back='shop'){
  const rates=await getPricingRates().catch(()=>null);
- const rows=products.map(p=>[cb(isGramProduct(p)?(lang==='fa'?`${p.tonAmount} عدد گرام(تون): ${money(priceTomanFor(p,rates),0)} تومان`:`${p.tonAmount} Gram (TON): ${money(priceTomanFor(p,rates),0)} Toman`):p.subcategory==='tg-premium'?(lang==='fa'?`${p.nameFa}: ${priceLabel(p,rates,lang)}`:`Premium ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':'3 months'}: ${priceLabel(p,rates,lang)}`):`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?priceLabel(p,rates,lang):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
+ const rows=products.map(p=>[cb(p.subcategory==='tg-stars'?(lang==='fa'?`${p.starsAmount} استارز تلگرام: ${money(priceTomanFor(p,rates),0)} تومن`:`${p.starsAmount} Telegram Stars: ${money(priceTomanFor(p,rates),0)} Toman`):isGramProduct(p)?(lang==='fa'?`${p.tonAmount} عدد گرام(تون): ${money(priceTomanFor(p,rates),0)} تومان`:`${p.tonAmount} Gram (TON): ${money(priceTomanFor(p,rates),0)} Toman`):p.subcategory==='tg-premium'?(lang==='fa'?`${p.nameFa}: ${priceLabel(p,rates,lang)}`:`Premium ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':'3 months'}: ${priceLabel(p,rates,lang)}`):`${lang==='fa'?p.nameFa:p.nameEn}: ${isProductAvailable(p)?priceLabel(p,rates,lang):(lang==='fa'?'ناموجود':'Unavailable')}`,`shop:product:${p.id}`,isProductAvailable(p)?'success':'danger')]);
  if(!products.length) rows.push([cb(lang==='fa'?'هنوز محصولی ثبت نشده':'No products yet','shop:noop')]);
  rows.push(navRow(lang,back));
  return {text:title,reply_markup:{inline_keyboard:rows}};
@@ -437,8 +437,8 @@ export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=fa
  const fa=lang==='fa'; const [rates, soldMap, rev] = await Promise.all([getPricingRates().catch(()=>null), soldCounts().catch(()=>({})), productReviews(p.id).catch(()=>({count:0,average:null}))]); const sold = soldMap[p.id] ?? 0; const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
  const icon=SHOP_CATEGORIES.find(c=>c.id===p.category)?.icon??'🛍️';
  const cryptoAmt=isCryptoProduct(p)?cryptoAmountFor(p,rates):null;
- const dur=isCryptoProduct(p)?(fa?`🪙 مقدار تقریبی: ${cryptoAmt?cryptoAmt.toLocaleString('en-US',{maximumFractionDigits:8}):'—'} ${p.cryptoSymbol}`:`🪙 Approx amount: ${cryptoAmt?cryptoAmt.toLocaleString('en-US',{maximumFractionDigits:8}):'—'} ${p.cryptoSymbol}`):p.apiInputPer1M!=null?(fa?'💳 اعتبار: ۱۰ دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):isGramProduct(p)?(fa?`💎 مقدار: ${p.tonAmount} عدد گرام(تون)`:`💎 Amount: ${p.tonAmount} Gram (TON)`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
- const lines=[`${icon} ${fa?p.nameFa:p.nameEn}`,'',`💰 ${fa?'قیمت':'Price'}: ${priceLabel(p,rates,lang)}`,dur,`📦 ${fa?p.formatFa:p.formatEn}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(sold?[`🛒 ${fa?'فروخته‌شده':'Sold'}: ${sold}`]:[]),...(rev.count?[`⭐ ${rev.average}/5 (${rev.count} ${fa?'نظر':'reviews'})`]:[]),...(isProductAvailable(p)?[]:[fa?'❌ فعلاً ناموجود':'❌ Currently unavailable']),'',fa?p.descriptionFa:p.descriptionEn,'','—',`🛡️ ${fa?p.warrantyFa:p.warrantyEn}`,`⏱️ ${fa?'فعال‌سازی تا ۲۴ ساعت بعد از پرداخت؛ رمز لازم نیست.':'Activation within 24h after payment; no password needed.'}`];
+ const dur=isCryptoProduct(p)?(fa?`🪙 مقدار تقریبی: ${cryptoAmt?cryptoAmt.toLocaleString('en-US',{maximumFractionDigits:8}):'—'} ${p.cryptoSymbol}`:`🪙 Approx amount: ${cryptoAmt?cryptoAmt.toLocaleString('en-US',{maximumFractionDigits:8}):'—'} ${p.cryptoSymbol}`):p.apiInputPer1M!=null?(fa?'💳 اعتبار: 10 دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):isGramProduct(p)?(fa?`💎 مقدار: ${p.tonAmount} عدد گرام(تون)`:`💎 Amount: ${p.tonAmount} Gram (TON)`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
+ const lines=[`${icon} ${fa?p.nameFa:p.nameEn}`,'',`💰 ${fa?'قیمت':'Price'}: ${priceLabel(p,rates,lang)}`,dur,`📦 ${fa?p.formatFa:p.formatEn}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(sold?[`🛒 ${fa?'فروخته‌شده':'Sold'}: ${sold}`]:[]),...(rev.count?[`⭐ ${rev.average}/5 (${rev.count} ${fa?'نظر':'reviews'})`]:[]),...(isProductAvailable(p)?[]:[fa?'❌ فعلاً ناموجود':'❌ Currently unavailable']),'',fa?p.descriptionFa:p.descriptionEn,'','—',`🛡️ ${fa?p.warrantyFa:p.warrantyEn}`,`⏱️ ${fa?'فعال‌سازی تا 24 ساعت بعد از پرداخت؛ رمز لازم نیست.':'Activation within 24h after payment; no password needed.'}`];
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
  [cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
  const kb={inline_keyboard:[...actionRows,navRow(lang,p.subcategory==='tg-ton'?'shop:tgsub:tg-ton':p.subcategory==='tg-stars'?'shop:tgsub:tg-stars':p.subcategory==='tg-premium'?'shop:tgsub:tg-premium':isCryptoProduct(p)?'shop:group:crypto':p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]};
@@ -874,7 +874,7 @@ export const SEARCH_MIN_CHARS = 3;
 export const SEARCH_PAGE_SIZE = 10;
 export function searchPromptView(lang = 'fa') {
   const fa = lang === 'fa';
-  return { text: fa ? '🔎 اسم محصول رو بفرست (حداقل ۳ کاراکتر؛ مثلاً: کلاد، اسپاتیفای، ChatGPT):' : '🔎 Send a product name (at least 3 characters; e.g. Claude, Spotify, ChatGPT):',
+  return { text: fa ? '🔎 اسم محصول رو بفرست (حداقل 3 کاراکتر؛ مثلاً: کلاد، اسپاتیفای، ChatGPT):' : '🔎 Send a product name (at least 3 characters; e.g. Claude, Spotify, ChatGPT):',
     reply_markup: { inline_keyboard: [navRow(lang, 'shop')] } };
 }
 export async function searchResultsView(query, products, lang = 'fa', page = 0) {
@@ -951,7 +951,7 @@ const FAQ = {
   fa: [
     ['چطور خرید کنم؟', 'از کاتالوگ محصول رو انتخاب کن، ثبت سفارش رو بزن و روش پرداخت رو انتخاب کن. پرداخت با کیف پول، استارز، کارت‌به‌کارت، تتر روی TON و تون خودکاره؛ بعد از پرداخت «بررسی پرداخت» رو بزن.'],
     ['فعال‌سازی چطور انجام می‌شه؟', 'ما اشتراک رو با پرداخت دلاری روی اکانت خودت فعال می‌کنیم. رمز عبورت رو هیچ‌وقت اینجا نفرست؛ اگه لازم شد پشتیبانی راهنماییت می‌کنه.'],
-    ['قیمت تومانی چطور حساب می‌شه؟', 'قیمت رسمی دلاری + ۱۰٪ سود، با نرخ زنده دلار بازار آزاد و بدون رند کردن. محصولات تلگرام با نرخ زنده تون قیمت‌گذاری می‌شن.'],
+    ['قیمت تومانی چطور حساب می‌شه؟', 'قیمت رسمی دلاری + 10٪ سود، با نرخ زنده دلار بازار آزاد و بدون رند کردن. محصولات تلگرام با نرخ زنده تون قیمت‌گذاری می‌شن.'],
     ['کیف پول چیه؟', 'از «افزایش اعتبار» شارژش می‌کنی و بعد می‌تونی باهاش مستقیم خرید کنی.'],
     ['سفارشم رو چطور پیگیری کنم؟', 'از «خریدهای من» روی شماره سفارش بزن یا دستور /track رو بفرست.'],
     ['بازپرداخت چطوره؟', 'اگه فعال‌سازی انجام نشه، مبلغ به کیف پولت برمی‌گرده. برای درخواست با پشتیبانی در تماس باش.'],
@@ -994,7 +994,7 @@ export async function cartView(items, lang = 'fa', balance = 0, discounts = []) 
   rows.push(navRow(lang, 'shop'));
   return { photo: ORDERS_BANNER_URL, caption: lines.join('\n').slice(0,1024), reply_markup: { inline_keyboard: rows } };
 }
-const WATCH_LABEL = { USD: ['🇺🇸 دلار (تومان)', '🇺🇸 USD (Toman)'], GOLD18: ['🥇 گرم ۱۸ (تومان)', '🥇 Gold 18k gram (Toman)'], BTC: ['₿ بیت‌کوین ($)', '₿ BTC ($)'], ETH: ['Ξ اتریوم ($)', 'Ξ ETH ($)'], TON: ['💎 تون ($)', '💎 TON ($)'] };
+const WATCH_LABEL = { USD: ['🇺🇸 دلار (تومان)', '🇺🇸 USD (Toman)'], GOLD18: ['🥇 گرم 18 (تومان)', '🥇 Gold 18k gram (Toman)'], BTC: ['₿ بیت‌کوین ($)', '₿ BTC ($)'], ETH: ['Ξ اتریوم ($)', 'Ξ ETH ($)'], TON: ['💎 تون ($)', '💎 TON ($)'] };
 export function watchlistView(entries, lang = 'fa') {
   const fa = lang === 'fa';
   const lines = [fa ? '👀 لیست پیگیری قیمت' : '👀 Price watchlist', '',
@@ -1031,17 +1031,17 @@ export function maintenanceView(lang = 'fa') {
 export function onboardingView(lang='fa', name='') {
   const fa=lang==='fa';
   return { text:[fa?`سلام ${name} 👋 به پروبات خوش اومدی!`:`Hi ${name} 👋 Welcome to ProBot!`,'',
-    fa?'۱) از کاتالوگ اشتراکت رو انتخاب کن.':'1) Pick a subscription in the catalog.',
-    fa?'۲) با کیف پول، استارز یا از طریق پشتیبانی پرداخت کن.':'2) Pay with wallet, Stars, or via support.',
-    fa?'۳) ما با پرداخت دلاری روی اکانت خودت فعالش می‌کنیم؛ رمزت رو هیچ‌وقت نفرست.':'3) We activate it on your account with USD payment; never send your password.',
-    fa?'🎁 با هر خرید فعال‌شده کش‌بک می‌گیری و از هر خرید رفرال‌هات کد تخفیف ۱ تا ۲۰٪.':'🎁 Activated orders earn cashback; each referral purchase earns you a 1-20% discount code.'].join('\n'),
+    fa?'1) از کاتالوگ اشتراکت رو انتخاب کن.':'1) Pick a subscription in the catalog.',
+    fa?'2) با کیف پول، استارز یا از طریق پشتیبانی پرداخت کن.':'2) Pay with wallet, Stars, or via support.',
+    fa?'3) ما با پرداخت دلاری روی اکانت خودت فعالش می‌کنیم؛ رمزت رو هیچ‌وقت نفرست.':'3) We activate it on your account with USD payment; never send your password.',
+    fa?'🎁 با هر خرید فعال‌شده کش‌بک می‌گیری و از هر خرید رفرال‌هات کد تخفیف 1 تا 20٪.':'🎁 Activated orders earn cashback; each referral purchase earns you a 1-20% discount code.'].join('\n'),
     reply_markup:{inline_keyboard:[[cb(fa?'🛍 شروع خرید':'🛍 Start shopping','shop','success')],[cb(t(lang).menuBtn,'menu','success')]]}};
 }
 export function termsView(lang='fa') {
   const fa=lang==='fa';
   return { text:[fa?'📜 قوانین و شرایط':'📜 Terms','',
-    fa?'• پروبات خدمت فعال‌سازی اشتراک با پرداخت دلاری است؛ قیمت نهایی = قیمت رسمی + ۱۰٪ سود، با نرخ زنده دلار آزاد و بدون رند؛ تلگرام با نرخ زنده تون.':'• ProBot is a subscription activation service; final price = official price + 10% margin at the live free-market USD rate, no rounding; Telegram at the live TON rate.',
-    fa?'• فعال‌سازی معمولاً تا ۲۴ ساعت بعد از پرداخت انجام می‌شود.':'• Activation usually completes within 24h of payment.',
+    fa?'• پروبات خدمت فعال‌سازی اشتراک با پرداخت دلاری است؛ قیمت نهایی = قیمت رسمی + 10٪ سود، با نرخ زنده دلار آزاد و بدون رند؛ تلگرام با نرخ زنده تون.':'• ProBot is a subscription activation service; final price = official price + 10% margin at the live free-market USD rate, no rounding; Telegram at the live TON rate.',
+    fa?'• فعال‌سازی معمولاً تا 24 ساعت بعد از پرداخت انجام می‌شود.':'• Activation usually completes within 24h of payment.',
     fa?'• ضمانت فعال‌سازی: اگر فعال‌سازی ممکن نباشد، مبلغ کامل به کیف پول برمی‌گردد یا استارز برگشت داده می‌شود.':'• Activation guarantee: if activation is impossible, full refund to wallet or Stars back.',
     fa?'• رمز عبور اکانتت را هرگز اینجا نفرست.':'• Never send your account password here.',
     fa?'• کش‌بک فقط اعتبار کیف پول داخل پروبات است و قابل برداشت نقدی نیست. کد تخفیف معرفی شخصی و یک‌بارمصرف است.':'• Cashback is in-bot wallet credit only, not cash-withdrawable. Referral discount codes are personal and one-time.'].join('\n'),
@@ -1050,7 +1050,7 @@ export function termsView(lang='fa') {
 export function aboutView(lang='fa') {
   const fa=lang==='fa';
   return { text:[fa?'ℹ️ درباره پروبات':'ℹ️ About ProBot','',
-    fa?'پروبات فروشگاه فعال‌سازی اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی است؛ شفافیت قیمت: قیمت رسمی دلاری + ۱۰٪ کارمزد خدمت، بدون موجودی و فروش اکانت آماده.':'ProBot activates digital subscriptions and AI tools; transparent pricing: official USD price + 10% service fee, no stock and no ready-made accounts.',
+    fa?'پروبات فروشگاه فعال‌سازی اشتراک‌های دیجیتال و ابزارهای هوش مصنوعی است؛ شفافیت قیمت: قیمت رسمی دلاری + 10٪ کارمزد خدمت، بدون موجودی و فروش اکانت آماده.':'ProBot activates digital subscriptions and AI tools; transparent pricing: official USD price + 10% service fee, no stock and no ready-made accounts.',
     '',fa?`پشتیبانی: @${SUPPORT_USERNAME}`:`Support: @${SUPPORT_USERNAME}`].join('\n'),
     reply_markup:{inline_keyboard:[[cb(fa?'📜 قوانین':'📜 Terms','terms'),{text:t(lang).supportBtn,url:`https://t.me/${SUPPORT_USERNAME}`}],navRow(lang,'info')]}};
 }
@@ -1078,7 +1078,7 @@ export function renewalsView(orders=[], lang='fa') {
   const fa=lang==='fa';
   const due=renewalReminders(orders,30);
   const lines=[fa?'🔁 یادآوری تمدید اشتراک‌ها':'🔁 Subscription renewals',''];
-  if(!due.length) lines.push(fa?'اشتراکی نزدیک انقضا (۳۰ روز آینده) نداری.':'No subscriptions expiring in the next 30 days.');
+  if(!due.length) lines.push(fa?'اشتراکی نزدیک انقضا (30 روز آینده) نداری.':'No subscriptions expiring in the next 30 days.');
   const rows=[];
   for(const x of due){ lines.push(`⭐ ${fa?x.order.nameFa:x.order.nameEn}`,`📅 ${fa?'انقضا':'Expires'}: ${new Date(x.expiresAt).toISOString().slice(0,10)} (${x.daysLeft<=0?(fa?'منقضی شده':`expired`):fa?`${x.daysLeft} روز مانده`:`${x.daysLeft} days left`})`,'');
     if(x.order.productId) rows.push([cb(fa?`🔁 تمدید ${x.order.nameFa}`:`🔁 Renew ${x.order.nameEn}`,`shop:order:${x.order.productId}`,'success')]); }
@@ -1098,7 +1098,7 @@ export function spinView(status = {}, lang = 'fa') {
       ? (status.percent > 0
         ? (fa ? `امروز چرخوندی و ${status.percent}٪ تخفیف گرفتی؛ روی خرید بعدی خودکار اعمال می‌شه (با بقیه تخفیف‌ها جمع نمی‌شه، بهترینش حساب می‌شه).` : `You spun today and won ${status.percent}% off; it applies automatically to your next purchase (best discount wins, no stacking).`)
         : (fa ? 'امروز چرخوندی ولی تخفیفی نیومد. فردا دوباره شانس داری.' : 'You spun today with no discount. Try again tomorrow.'))
-      : (fa ? 'هر روز یه چرخش رایگان داری؛ تا ۱۵٪ تخفیف روی خرید بعدی.' : 'One free spin every day; up to 15% off your next purchase.')];
+      : (fa ? 'هر روز یه چرخش رایگان داری؛ تا 15٪ تخفیف روی خرید بعدی.' : 'One free spin every day; up to 15% off your next purchase.')];
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: [
     ...(status.spunToday ? [] : [[cb(fa ? '🎡 بچرخون' : '🎡 Spin', 'spin:go', 'success')]]),
     navRow(lang, 'profile'),
@@ -1130,12 +1130,12 @@ export function giftCreateView(lang = 'fa', balance = null) {
   rows.push(navRow(lang, 'gift'));
   return { text: [fa ? '💝 ساخت کارت هدیه' : '💝 Create gift card', '',
     `👛 ${fa ? 'موجودی کیف پول' : 'Wallet balance'}: ${balText(balance, lang)}`, '',
-    fa ? 'مبلغ کارت از کیف پولت کم می‌شه و یه کد بهت می‌دیم که بدی به دوستت. حداقل ۱۰۰٬۰۰۰ تومان. کارت ساخته‌شده رو خودت نمی‌تونی استفاده کنی.' : 'The amount is deducted from your wallet and you get a code to give your friend. Minimum 100,000 Toman. You cannot redeem your own card.'].join('\n'),
+    fa ? 'مبلغ کارت از کیف پولت کم می‌شه و یه کد بهت می‌دیم که بدی به دوستت. حداقل 100,000 تومان. کارت ساخته‌شده رو خودت نمی‌تونی استفاده کنی.' : 'The amount is deducted from your wallet and you get a code to give your friend. Minimum 100,000 Toman. You cannot redeem your own card.'].join('\n'),
     reply_markup: { inline_keyboard: rows } };
 }
 export function giftCreatePromptView(lang = 'fa') {
   const fa = lang === 'fa';
-  return { text: fa ? '✏️ مبلغ کارت هدیه رو به تومان بفرست (حداقل ۱۰۰٬۰۰۰):' : '✏️ Send the gift card amount in Toman (minimum 100,000):',
+  return { text: fa ? '✏️ مبلغ کارت هدیه رو به تومان بفرست (حداقل 100,000):' : '✏️ Send the gift card amount in Toman (minimum 100,000):',
     reply_markup: { inline_keyboard: [navRow(lang, 'gift:create')] } };
 }
 export function giftPromptView(lang = 'fa') {
@@ -1148,7 +1148,7 @@ export function vipView(status = {}, lang = 'fa') {
   const lines = [fa ? '💎 VIP پروبات' : '💎 ProBot VIP', '',
     status.vip
       ? (fa ? `VIP تو فعاله${status.expiresAt ? ` تا ${new Date(status.expiresAt).toISOString().slice(0, 10)}` : ''}؛ ${status.discountPercent}٪ تخفیف خودکار و اولویت فعال‌سازی داری.` : `Your VIP is active${status.expiresAt ? ` until ${new Date(status.expiresAt).toISOString().slice(0, 10)}` : ''}; ${status.discountPercent}% automatic discount and priority activation.`)
-      : (fa ? 'VIP یعنی تخفیف خودکار روی خریدها و اولویت در فعال‌سازی. با رسیدن به سطح الماس وفاداری (۵۰ میلیون تومان خرید) خودکار فعال می‌شه؛ برای فعال‌سازی دستی با پشتیبانی در تماس باش.' : 'VIP means an automatic discount and priority activation. It activates automatically at Diamond loyalty (50M Toman spent); contact support for manual activation.')];
+      : (fa ? 'VIP یعنی تخفیف خودکار روی خریدها و اولویت در فعال‌سازی. با رسیدن به سطح الماس وفاداری (50 میلیون تومان خرید) خودکار فعال می‌شه؛ برای فعال‌سازی دستی با پشتیبانی در تماس باش.' : 'VIP means an automatic discount and priority activation. It activates automatically at Diamond loyalty (50M Toman spent); contact support for manual activation.')];
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: [
     [{ text: t(lang).supportBtn, url: `https://t.me/${SUPPORT_USERNAME}` }],
     navRow(lang, 'profile'),

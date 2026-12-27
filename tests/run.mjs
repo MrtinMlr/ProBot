@@ -672,7 +672,7 @@ await test('catalog expansion: renames, virtual numbers coming soon, telegram su
   for (const c of brandsInGroup('virtualnumbers')) assert.equal(shopProducts(c.id).length, 0, 'no fake virtual number delivery');
   assert.deepEqual(TELEGRAM_SUBCATEGORIES.map(c=>c.id), ['tg-stars','tg-premium','tg-ton'], 'Ads/Boost removed');
   assert.deepEqual(shopProducts('telegram','tg-stars').map(p=>p.id),
-    [50,75,100,150,250,350,500,750,1000,1500,2500].map(n=>`tg-stars-${n}`));
+    [50,75,100,150,250,500,1000,2500,5000].map(n=>`tg-stars-${n}`));
   assert.equal(starsCustomProduct(49), null);
   assert.equal(shopProduct('tg-stars-custom-123').priceUsd, 1.85, 'Fragment $0.015/Star');
   const tg = shopTelegramView('fa');
@@ -691,7 +691,7 @@ await test('API keys: companies -> models priced per 1M input/output, new AI bra
   for (const p of apiProducts) {
     assert.equal(p.priceUsd, 10, `${p.id} is $10 credit`);
     assert.ok(p.apiInputPer1M > 0 && p.apiOutputPer1M > 0, p.id);
-    assert.match(p.nameFa, /هر ۱ میلیون توکن/, p.id);
+    assert.match(p.nameFa, /هر 1 میلیون توکن/, p.id);
     assert.match(p.descriptionFa, /ورودی/, p.id);
   }
   assert.deepEqual(shopProducts('aihub','deepseek').map(p=>p.apiInputPer1M), [0.3, 1.32]);
@@ -753,14 +753,14 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   __test.store.set(`search-wait:${uid}`, 1);
   await msg('دولینگو');
   assert.doesNotMatch(lastText(), /نتایج جستجو/, 'non-numeric text in Stars prompt is not a search even with stale search flag');
-  assert.match(lastText(), /حداقل ۵۰ استارز/, 'Stars prompt errors and stays armed');
+  assert.match(lastText(), /حداقل 50 استارز/, 'Stars prompt errors and stays armed');
   await msg('/start');
   // Stars prompt alone + non-numeric text stays in the prompt with an
   // error; search resumes only after leaving the section or /start.
   __test.store.set(`stars-wait:${uid}`, 1);
   __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   await msg('دولینگو');
-  assert.match(lastText(), /حداقل ۵۰ استارز/, 'non-numeric text in Stars-only prompt errors, no search');
+  assert.match(lastText(), /حداقل 50 استارز/, 'non-numeric text in Stars-only prompt errors, no search');
   assert.equal(__test.store.get(`stars-wait:${uid}`), 1, 'Stars prompt stays armed after invalid text');
   await msg('/start');
   await msg('دولینگو');
@@ -770,7 +770,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
   await msg('10');
   const invalid = __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1);
-  assert.match(invalid.payload.text, /حداقل ۵۰ استارز/);
+  assert.match(invalid.payload.text, /حداقل 50 استارز/);
   assert.deepEqual(invalid.payload.reply_markup.inline_keyboard.at(-1), navRow('fa', 'shop:tgsub:tg-stars'));
 });
 
@@ -819,7 +819,7 @@ await test('input-state guard: any active prompt captures text, search only with
   await tap('ticket:new');
   __test.store.set(`stars-wait:${uid}`, 1);
   await msg('اوکی');
-  assert.doesNotMatch(lastText(), /حداقل ۵۰ استارز/, 'stale Stars flag does not capture ticket text');
+  assert.doesNotMatch(lastText(), /حداقل 50 استارز/, 'stale Stars flag does not capture ticket text');
   assert.match(lastText(), /تیکتت ثبت شد/, 'newest ticket prompt captures the text');
   assert.equal((await listUserTickets(uid)).length, 3);
   // /start tombstone: a legacy flag resurrecting after the clear still
@@ -835,7 +835,7 @@ await test('input-state guard: any active prompt captures text, search only with
     ['gift:create:custom', 'abc', /مبلغ معتبر نیست/],
     ['topup:custom', 'abc', /مبلغ معتبر نیست/],
     ['watch:add:USD', 'abc', /قیمت هدف معتبر نیست/],
-    ['shop:stars-custom', 'abc', /حداقل ۵۰ استارز/],
+    ['shop:stars-custom', 'abc', /حداقل 50 استارز/],
   ];
   for (const [data, text, want] of cases) {
     await tap(data);
@@ -944,7 +944,7 @@ await test('recently viewed: max 2 green paired side-by-side in catalog above ca
   assert.ok(!html.includes("gchip('social')") && !html.includes("gchip('tools')"), 'miniapp social/tools chips removed');
   assert.ok(html.includes("{id:'all',name:'🛍️ همه محصولات'}"), 'miniapp all chip');
   assert.ok(!html.includes("id:'coming'") && !html.includes('comingSoonSection'), 'miniapp coming chip removed');
-  assert.ok(!html.includes('قیمت نهایی با ۱۰٪ سود'), 'no margin wording on product card');
+  assert.ok(!html.includes('قیمت نهایی با 10٪ سود'), 'no margin wording on product card');
   // handler records a view on product tap
   await callbackHandler({ id:'cbR', data:'shop:product:duolingo-super', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
   assert.equal((await getRecentViewed(uid))[0], 'duolingo-super');
@@ -1634,7 +1634,7 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   // Premium clean like Gram (Martin, 2026-12-25): short names, toman-only buttons
   assert.equal(shopProduct('tg-premium-3m').nameFa, 'پریمیوم تلگرام سه ماه');
   assert.equal(shopProduct('tg-premium-12m').nameEn, 'Telegram Premium — 12 months');
-  assert.doesNotMatch(JSON.stringify(shopProduct('tg-premium-6m')), /هدیه ۱۵۰۰|1500 Stars gift/);
+  assert.doesNotMatch(JSON.stringify(shopProduct('tg-premium-6m')), /هدیه 1500|1500 Stars gift/);
   const premList = await shopTelegramPremiumView('fa');
   const premBtns = premList.reply_markup.inline_keyboard.flat().map(b=>b.text);
   assert.ok(premBtns.includes('پریمیوم تلگرام سه ماه: 4,000,000 تومان'), 'fixed 3m button: '+premBtns.join(' | '));
@@ -1678,7 +1678,7 @@ await test('Stars fixed 5,000 Toman each and clean product descriptions', async 
   }
   const view = await shopProductView(shopProduct('chatgpt-plus'), 'fa', 'ProBotTest', false);
   assert.match(view.text, /💰 قیمت:/); assert.match(view.text, /📅 مدت: یک ماه/);
-  assert.match(view.text, /🛡️ اگه فعال نشد/); assert.match(view.text, /⏱️ فعال‌سازی تا ۲۴ ساعت/);
+  assert.match(view.text, /🛡️ اگه فعال نشد/); assert.match(view.text, /⏱️ فعال‌سازی تا 24 ساعت/);
   assert.ok((view.text.match(/⭐/g) ?? []).length <= 1, 'few stars on product page');
   const sv = await shopProductView(shopProduct('tg-stars-50'), 'fa', 'ProBotTest', false);
   assert.match(sv.caption, /250,000 تومان/);
@@ -2664,5 +2664,37 @@ await test('crypto+banners 2026-12-27: layout, U000 gone, banners, rial manual c
   await inlineHandler({ id: 'iq-stars', query: 'استارز', offset: '' });
   const call = __test.apiCalls.find((c) => c.name === 'answerInlineQuery');
   assert.ok(call.payload.results.length && call.payload.results.every(r=>/stars-banner\.jpg$/.test(r.thumbnail_url)), 'inline stars thumbnail');
+});
+
+await test('stars packs + English digits 2026-12-27: format, fa/ar input accepted', async () => {
+  assert.deepEqual(shopProducts('telegram','tg-stars').map(p=>p.starsAmount), [50,75,100,150,250,500,1000,2500,5000]);
+  const view = await shopTelegramStarsView('fa');
+  const btns = view.reply_markup.inline_keyboard.flat().map(b=>b.text);
+  assert.ok(btns.includes('50 استارز تلگرام: 250,000 تومن'), 'exact stars button format');
+  assert.ok(btns.includes('5000 استارز تلگرام: 25,000,000 تومن'));
+  assert.ok(btns.some(b=>b.includes('تعداد دلخواه (حداقل 50)')), 'custom min English digits');
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes("toLocaleString('en-US')") && !html.includes('fa-IR'), 'miniapp numbers/dates English digits');
+  assert.ok(html.includes('استارز تلگرام: ${fmt(p.priceToman)} تومن'), 'miniapp stars card format');
+  assert.ok(html.includes('const numInput=') && html.includes('enDigits'), 'miniapp fa/ar digit input');
+  // No Persian/Arabic digits left in displayed bot/miniapp strings
+  // (normalization regexes are the only allowed occurrences).
+  const { readdirSync } = await import('node:fs');
+  const files = [];
+  const walk = (d) => { for (const e of readdirSync(new URL(d, import.meta.url), { withFileTypes: true })) { if (e.isDirectory()) walk(d + e.name + '/'); else if (e.name.endsWith('.js')) files.push(d + e.name); } };
+  walk('../tgcloud/');
+  for (const f of [...files, '../dist/index.html']) {
+    for (const line of readFileSync(new URL(f, import.meta.url), 'utf8').split('\n')) {
+      if (/[۰-۹٠-٩]/.test(line)) assert.ok(line.includes('indexOf(d)') || line.includes('[0-9۰-۹٠-٩]'), f + ' Persian digit only in input normalization: ' + line.slice(0, 80));
+    }
+  }
+  // Arabic-Indic digits in custom Stars prompt are accepted.
+  const uid = 940001;
+  __test.store.set(`input-state:${uid}`, { kind: 'stars', at: Date.now() });
+  __test.store.set(`stars-wait:${uid}`, 1);
+  __test.apiCalls.length = 0;
+  await messageHandler({ message_id: 1, date: Math.floor(Date.now()/1000), chat: { id: uid, type: 'private' }, from: { id: uid, username: 'arabdigits', first_name: 'A' }, text: '٥٠٠' });
+  const sent = __test.apiCalls.filter(c=>['sendMessage','sendPhoto'].includes(c.name)).at(-1);
+  assert.match(sent.payload.caption ?? sent.payload.text ?? '', /500 استارز تلگرام/, 'Arabic digit custom stars opens product');
 });
 console.log(`TESTS PASS (${passed})`);

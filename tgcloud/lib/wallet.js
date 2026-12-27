@@ -100,12 +100,15 @@ async function saveWallet(uid, w) {
 // null (not 0) when the wallet could not be read: display must say so.
 export const getBalance = async (uid) => { const w = await getWallet(uid); return w.error ? null : w.balance; };
 
+// Displayed numbers are English digits; typed input may use Persian/Arabic digits.
+export const normalizeDigits = (v) => String(v ?? '')
+  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+  .replace(/٫/g, '.');
 // Parse a user-typed amount: Persian/Arabic digits, separators, تومان suffix.
 export function parseAmount(text) {
-  const norm = String(text ?? '')
-    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
-    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
-    .replace(/[,٬\s]/g, '')
+  const norm = normalizeDigits(text)
+    .replace(/[,,\s]/g, '')
     .replace(/تومان|toman/gi, '');
   if (!/^\d+$/.test(norm)) return null;
   const n = Number(norm);
