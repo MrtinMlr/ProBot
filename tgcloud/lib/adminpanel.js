@@ -69,7 +69,7 @@ export async function adminHomeView() {
     [cb('🏷️ کد تخفیف', 'adm:discounts', 'primary'), cb('🎁 کارت هدیه', 'adm:giftcards', 'primary')],
     [cb('🎫 تیکت‌ها', 'adm:tickets:0', 'primary'), cb('⚙️ تنظیمات', 'adm:settings', 'primary')],
     [cb('🧾 لاگ اقدامات', 'adm:audit', 'primary'), cb('📥 خروجی CSV', 'adm:export', 'primary')],
-    [cb('🔗 لینک‌های مستقیم', 'adm:links', 'primary'), cb('🔄 تازه‌سازی', 'adm:home', 'success')],
+    [cb('🛍 محصولات', 'adm:products:0', 'primary')],
     [cb('🏠 منوی اصلی', 'menu', 'success')],
   ]);
 }
@@ -529,18 +529,6 @@ export async function handleAdminCallback(data, user, chatId) {
       await auditLog('admin.export', uid, { kind, via: 'panel' }).catch(() => {});
       return view('✅ فایل ارسال شد.', [nav()]);
     } catch { return view('❌ ارسال فایل انجام نشد.', [nav('adm:export')]); }
-  }
-  if (data === 'adm:links') {
-    const bot = await getBotUsername().catch(() => 'PromplyBot');
-    const link = (param) => `https://t.me/${bot}?start=${param}`;
-    return view([
-      '🔗 لینک‌های مستقیم', '',
-      `💎 گرام(تون): ${link('list_tg-ton')}`,
-      `⭐ استارز: ${link('list_tg-stars')}`,
-      `✈️ پریمیوم: ${link('list_tg-premium')}`,
-      '', '🏷️ برندها:',
-      ...SHOP_CATEGORIES.slice(0, 30).map((c) => `${c.icon} ${c.nameFa}: ${link(`brand_${c.id}`)}`),
-    ], [nav()]);
   }
   return adminHomeView();
 }

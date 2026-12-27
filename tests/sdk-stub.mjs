@@ -2,6 +2,7 @@
 export const __test = {
   store: new Map(),
   failKvGet: false,
+  failDb: false,
   failKvSet: false,
   failKvSetKeys: new Set(),
   failEditMessageText: false,
@@ -12,6 +13,7 @@ export const __test = {
   reset() {
     this.store.clear();
     this.failKvGet = false;
+    this.failDb = false;
     this.failKvSet = false;
     this.failKvSetKeys = new Set();
     this.failEditMessageText = false;
@@ -77,10 +79,10 @@ __test.dbRows = [];
 const chain = () => { const c = { from: () => c, where: () => c, values: () => c, set: () => c,
   onConflictDoNothing: () => c, onConflictDoUpdate: () => c, returning: () => c,
   orderBy: () => c, limit: () => c, offset: () => c, groupBy: () => c, having: () => c, distinct: () => c,
-  get: async () => __test.dbRows[0] ?? null, all: async () => __test.dbRows, run: async () => ({ rowsAffected: 1 }) }; return c; };
+  get: async () => { if(__test.failDb) throw new Error('db down'); return __test.dbRows[0] ?? null; }, all: async () => { if(__test.failDb) throw new Error('db down'); return __test.dbRows; }, run: async () => { if(__test.failDb) throw new Error('db down'); return ({ rowsAffected: 1 }); } }; return c; };
 export const tasks = { enqueue: async (name, payload, opts) => { (__test.enqueuedTasks ??= []).push({ name, payload, opts }); return { id: 'task-1' }; } };
 export const db = { select: chain, insert: chain, update: chain, delete: chain, prepare() { throw new Error('db not stubbed'); },
-  $count: async () => __test.dbRows.length };
+  $count: async () => { if(__test.failDb) throw new Error('db down'); return __test.dbRows.length; } };
 export const eq = (a, b) => ({ a, b });
 export const desc = (a) => ({ desc: a });
 export const asc = (a) => ({ asc: a });

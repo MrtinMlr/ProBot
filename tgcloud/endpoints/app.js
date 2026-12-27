@@ -660,7 +660,7 @@ async function handleApp(input, ctx) {
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
       await ensureOrderDisplayNumbers().catch(() => 0);
-      const [usersR, indexedR, journalR, queueR, ticketsR, auditR, blacklistR, indexErrR, sqlite] = await Promise.all([listKnownUsersResult(), listAllOrdersResult(2000), listJournalResult(50), listNotificationQueueResult(50), listTicketsResult(100), listAuditLogResult(100), listBlacklistResult(), listIndexErrorsResult(), sqliteMigrationStatus()]);
+      const [usersR, indexedR, journalR, queueR, ticketsR, auditR, blacklistR, indexErrR] = await Promise.all([listKnownUsersResult(), listAllOrdersResult(2000), listJournalResult(50), listNotificationQueueResult(50), listTicketsResult(100), listAuditLogResult(100), listBlacklistResult(), listIndexErrorsResult()]);
       const users=usersR.users, indexed=indexedR.orders, journalRows=journalR.items, queue=queueR.items;
       const pendingAll = indexed.filter((o) => o.status === 'pending_payment');
       const pendingCard = [...pendingAll.filter((o) => isExpired(o)), ...pendingAll.filter((o) => !isExpired(o)).sort((a,b)=>(b.createdAt??0)-(a.createdAt??0))].slice(0, 10);
@@ -670,6 +670,7 @@ async function handleApp(input, ctx) {
       }
       const reconciled = pendingCard.length ? await listAllOrders(2000) : indexed;
       const orders = (await expireAllPendingOrders(reconciled)).orders;
+      const sqlite = await sqliteMigrationStatus({orders:orders.length,tickets:ticketsR.items.length,audit:auditR.items.length,knownUsers:users.length,walletOps:null});
       const paid = orders.filter((o) => o.status === 'paid');
       return {
         ok: true, maintenance: await maintenanceOn(),

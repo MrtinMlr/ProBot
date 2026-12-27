@@ -2483,7 +2483,7 @@ await test('miniapp header: logo, no rate pill; admin button above loyalty', asy
 
 
 await test('miniapp sidebar cleaned to core; logo left smaller; no rates; loading never stuck', async () => {
-  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8') + readFileSync(new URL('../dist/style.css', import.meta.url), 'utf8');
   assert.ok(html.includes('class="burger"') && html.includes('toggleDrawer(true)'), 'hamburger button');
   // 2026-12-26: hamburger did nothing because html[dir=rtl] .drawer
   // (specificity 0,2,1) beat .drawer.show (0,2,0); the closed-state RTL
@@ -2916,6 +2916,61 @@ await test('sqlite staged mirror + CSP + native miniapp + admin pagination', asy
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   assert.ok(!readme.includes('not in the text push'), 'readme workflows fixed');
   assert.ok(readme.includes('migrate --safe'), 'readme migrate');
+});
+
+
+await test('audit 2026-12-28b: wallet op 3-state, mirror retry/reconcile, style CSP, admin products', async () => {
+  const wallet = await import('../tgcloud/lib/wallet.js');
+  const mirror = await import('../tgcloud/lib/sqlmirror.js');
+  // 3-state read: error is not "missing", and financial op aborts.
+  __test.failKvGet = true;
+  assert.equal((await wallet.getWalletOpResult(980001,'credit','x')).state, 'error');
+  __test.failKvGet = false;
+  assert.equal((await wallet.getWalletOpResult(980001,'credit','x')).state, 'missing');
+  // Pending crash recovery: pending op + ledger row -> finalize, no re-apply.
+  await wallet.creditWallet(980001, 50000, 'crash-ref', 'credit');
+  const key = wallet.walletOpKey(980001,'credit','crash-ref');
+  const rec = __test.store.get(key); assert.equal(rec.status, 'done');
+  __test.store.set(key, { ...rec, status: 'pending' }); // simulate crash before finalize
+  assert.equal(await wallet.creditWallet(980001, 50000, 'crash-ref', 'credit'), 50000, 'no double credit on pending recovery');
+  assert.equal(__test.store.get(key).status, 'done', 'pending finalized on retry');
+  // Pending without ledger = not applied, resume applies exactly once.
+  __test.store.set(wallet.walletOpKey(980001,'credit','resume-ref'), { type:'credit', ref:'resume-ref', amountToman:7000, status:'pending', at:Date.now() });
+  assert.equal(await wallet.creditWallet(980001, 7000, 'resume-ref', 'credit'), 57000);
+  assert.equal(await wallet.creditWallet(980001, 7000, 'resume-ref', 'credit'), 57000);
+  // mirrorWalletOp actually called by finalize (source) + retry queue on DB failure.
+  const wsrc = readFileSync(new URL('../tgcloud/lib/wallet.js', import.meta.url), 'utf8');
+  assert.ok(wsrc.includes('await mirrorWalletOp(uid,type,ref'), 'finalize mirrors wallet op');
+  __test.failDb = true;
+  assert.equal(await mirror.mirrorWalletOp(980001,'credit','retry-ref',100,57000), false);
+  __test.failDb = false;
+  const st1 = await mirror.sqliteMigrationStatus({ orders: 3, tickets: 1, audit: 0, knownUsers: 2, walletOps: null });
+  assert.ok(st1.retryPending >= 1, 'mirror failure queued, not silent');
+  assert.equal(st1.reconciliation.orders.kv, 3);
+  assert.ok('missing' in st1.reconciliation.orders && st1.reconciliation.walletOps.missing === null);
+  const drained = await mirror.processMirrorRetry(20);
+  assert.ok(drained.done >= 1 && drained.pending === 0, 'retry queue drains');
+  // Daily counter error aborts debit (fail-closed).
+  __test.store.set('wallet:980002', { balance: 100000, locked:false, topups:[], ledger:[] });
+  const realIncr = null; __test.failKvGet = true;
+  assert.equal(await wallet.debitWallet(980002, 1000, 'counter-err'), null);
+  __test.failKvGet = false;
+  assert.equal(__test.store.get('wallet:980002').balance, 100000, 'no debit when counter unreadable');
+  // Admin: direct links + refresh gone, products in their place.
+  const panel = readFileSync(new URL('../tgcloud/lib/adminpanel.js', import.meta.url), 'utf8');
+  assert.ok(!panel.includes('adm:links') && !panel.includes('لینک‌های مستقیم') && !panel.includes('تازه‌سازی'), 'links/refresh removed');
+  assert.ok(panel.includes("cb('🛍 محصولات', 'adm:products:0', 'primary')],"), 'products button replaces them');
+  // Mini App: external CSS, no inline style attrs, style-src clean, esc on user text.
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(!html.includes('style="'), 'no inline style attributes');
+  assert.ok(html.includes('<link rel="stylesheet" href="style.css">'));
+  assert.ok(!/style-src[^;]*unsafe-inline/.test(html), 'style-src no unsafe-inline');
+  assert.ok(readFileSync(new URL('../dist/style.css', import.meta.url), 'utf8').length > 1000, 'style.css present');
+  assert.ok(html.includes('esc(x.text)') && html.includes('esc(p.user.firstName'), 'innerHTML user fields escaped');
+  assert.ok(html.includes('sqlite.reconciliation') && html.includes('retryPending'), 'reconciliation UI');
+  const m = /<script>\n([\s\S]*)\n<\/script>\n<\/body>/.exec(html);
+  const hash = createHash('sha256').update('\n' + m[1] + '\n').digest('base64');
+  assert.ok(html.includes('sha256-' + hash), 'CSP script hash still matches');
 });
 
 console.log(`TESTS PASS (${passed})`);

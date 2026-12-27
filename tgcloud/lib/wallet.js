@@ -67,28 +67,71 @@ async function withWalletLock(name,fn){
  return r.ok?r.value:null;
 }
 
-// Durable wallet idempotency: one small KV record per financial op,
-// independent of the prunable display ledger. Deleting old ledger rows
-// can therefore never resurrect a debit/refund/credit for re-execution.
-// Written AFTER saveWallet succeeds (a crash before it still leaves the
-// ledger ref as fallback; writing it first could mark an op done whose
-// balance change never saved).
+// Durable wallet idempotency state machine (audit 2026-12-28):
+//   missing --begin(kv.add pending)--> pending --apply+save--> done
+// Read is 3-state: found / missing / ERROR. An error aborts the financial
+// op (fail-closed), never masquerades as "not done yet". A pending record
+// found on retry means a crash between begin and finalize: the ledger
+// (written in the same saveWallet as the balance) proves application, so
+// retry finalizes instead of re-applying; no ledger row = not applied,
+// safe to resume. Finalize also mirrors to SQLite (mirrorWalletOp).
 const opHash=(v)=>{let h1=2166136261,h2=424242;for(const c of String(v)){h1=Math.imul(h1^c.charCodeAt(0),16777619)>>>0;h2=Math.imul(h2^c.charCodeAt(0),31)>>>0}return h1.toString(36)+h2.toString(36)};
 export const walletOpKey=(uid,type,ref)=>`wallet-op:${uid}:${String(type).replace(/[^A-Za-z0-9-]/g,'-')}:${opHash(ref)}`;
-export async function getWalletOp(uid,type,ref){
- if(!ref)return null;
- try{const v=await kv.get(walletOpKey(uid,type,ref),{consistent:true});return v&&typeof v==='object'?v:null}catch{return null}
+export async function getWalletOpResult(uid,type,ref){
+ if(!ref)return{state:'missing',op:null};
+ try{const v=await kv.get(walletOpKey(uid,type,ref),{consistent:true});
+  return v&&typeof v==='object'?{state:'found',op:v}:{state:'missing',op:null};
+ }catch{return{state:'error',op:null}}
+}
+export async function getWalletOp(uid,type,ref){const r=await getWalletOpResult(uid,type,ref);return r.state==='found'?r.op:null}
+// Returns 'new'|'resume'|'done'|'error'. Amount mismatch on existing op = error.
+export async function beginWalletOp(uid,type,ref,amountToman){
+ if(!ref)return'new';
+ const cur=await getWalletOpResult(uid,type,ref);
+ if(cur.state==='error')return'error';
+ if(cur.state==='found'){
+  if(Math.abs(Number(cur.op.amountToman))!==Math.abs(amountToman))return'error';
+  return cur.op.status==='done'?'done':'resume';
+ }
+ const rec={type,ref:String(ref).slice(0,120),amountToman,status:'pending',at:Date.now()};
+ try{
+  if(typeof kv.add==='function'){
+   if(await kv.add(walletOpKey(uid,type,ref),rec))return'new';
+   const again=await getWalletOpResult(uid,type,ref);
+   if(again.state!=='found')return'error';
+   return again.op.status==='done'?'done':'resume';
+  }
+  await kv.set(walletOpKey(uid,type,ref),rec);return'new';
+ }catch{return'error'}
+}
+export async function finalizeWalletOp(uid,type,ref,amountToman,balanceAfter){
+ if(!ref)return false;
+ const rec={type,ref:String(ref).slice(0,120),amountToman,balanceAfter,status:'done',at:Date.now()};
+ try{await kv.set(walletOpKey(uid,type,ref),rec)}catch{return false}
+ await mirrorWalletOp(uid,type,ref,amountToman,balanceAfter).catch(()=>false);
+ return true;
 }
 export async function recordWalletOp(uid,type,ref,amountToman,balanceAfter){
- if(!ref)return false;
- const rec={type,ref:String(ref).slice(0,120),amountToman,balanceAfter,at:Date.now()};
- try{
-  if(typeof kv.add==='function'){if(await kv.add(walletOpKey(uid,type,ref),rec))return true;return !!(await getWalletOp(uid,type,ref))}
-  await kv.set(walletOpKey(uid,type,ref),rec);return true;
- }catch{return false}
+ return finalizeWalletOp(uid,type,ref,amountToman,balanceAfter);
+}
+// Shared pre-check: 'done' (already applied), 'apply' (new/resume, not in
+// ledger), or 'error' (abort). Ledger row finalizes a crashed pending op.
+async function walletOpGate(uid,type,ref,amountToman,w){
+ if(!ref)return'apply';
+ const st=await beginWalletOp(uid,type,ref,amountToman);
+ if(st==='error')return'error';
+ if(st==='done')return'done';
+ if((w.ledger??[]).some(x=>x.type===type&&x.ref===ref)){
+  await finalizeWalletOp(uid,type,ref,amountToman,w.balance);return'done';
+ }
+ return'apply';
 }
 // Daily limits from atomic incr counters keyed by Tehran day, not from
 // prunable topup/ledger history. TTL 48h garbage-collects old days.
+// Counter errors are part of the financial op: callers abort on
+// counterError and reserve (bump) BEFORE applying money, rolling the
+// reservation back if the balance save fails. Over-counting after a
+// crash is safe; under-counting is not.
 export const dailyKey=(uid,kind,now=Date.now())=>`wallet-daily:${uid}:${kind}:${tehranDayStart(now)}`;
 export async function dailyCounter(uid,kind,now=Date.now()){
  try{const v=await kv.get(dailyKey(uid,kind,now),{consistent:true});return Number.isFinite(Number(v))?Number(v):0}catch{return null}
@@ -101,8 +144,6 @@ export async function bumpDaily(uid,kind,amount,now=Date.now()){
   await kv.set(dailyKey(uid,kind,now),cur+amount,{ttl:172800});return true;
  }catch{return false}
 }
-// Combined usage: atomic counter when present, legacy history as floor
-// (migration: ops before counters existed still count today).
 export async function dailyUsageAtomic(uid,wallet,now=Date.now()){
  const legacy=dailyWalletUsage(wallet,now);
  const [topup,debit]=await Promise.all([dailyCounter(uid,'topup',now),dailyCounter(uid,'debit',now)]);
@@ -176,7 +217,7 @@ async function createTopupInner(user, amountToman, usdTomanRate, stars) {
   if (!Number.isInteger(amountToman) || amountToman < TOPUP_MIN || amountToman > TOPUP_MAX) return null;
   const w = await getWallet(user.id,{consistent:true});
   if (w.error || w.locked) return null;
-  if ((await dailyUsageAtomic(user.id,w)).topupToman + amountToman > DAILY_TOPUP_LIMIT_TOMAN) return null;
+  const usage=await dailyUsageAtomic(user.id,w); if(usage.counterError||usage.topupToman+amountToman>DAILY_TOPUP_LIMIT_TOMAN) return null;
   const now = Date.now();
   // Persist expiry of stale pending top-ups so they stop counting/displaying as pending.
   for (const x of w.topups) if (isExpired(x)) { x.status = 'expired'; x.expiredAt = now; }
@@ -191,9 +232,9 @@ async function createTopupInner(user, amountToman, usdTomanRate, stars) {
     stars: stars ?? null,
     paymentMethod: null, status: 'pending_payment', createdAt: now, expiresAt: now + PENDING_TTL_MS,
   };
+  if(!await bumpDaily(user.id,'topup',amountToman)) return null; // reserve first; counter failure aborts
   w.topups.unshift(topup);
-  await saveWallet(user.id, w);
-  await bumpDaily(user.id,'topup',amountToman);
+  try{ await saveWallet(user.id, w); }catch{ await bumpDaily(user.id,'topup',-amountToman); return null; }
   return topup;
 }
 export async function getTopup(uid, id) {
@@ -213,7 +254,7 @@ async function updateTopupInner(uid, id, patch) {
   await saveWallet(uid, w);
   // A cancelled/expired pending top-up frees today's atomic counter.
   if(wasPending&&['cancelled','expired'].includes(w.topups[i].status)&&w.topups[i].createdAt>=tehranDayStart())
-    await bumpDaily(uid,'topup',-w.topups[i].amountToman);
+    if(!await bumpDaily(uid,'topup',-w.topups[i].amountToman)) w.topups[i].dailyCounterError=true;
   return w.topups[i];
 }
 // Credit a paid top-up exactly once. Returns {topup, balance, credited}.
@@ -228,12 +269,14 @@ async function creditTopupInner(uid, id, patch = {}) {
     return { topup: w.topups[i], balance: w.balance, credited: false, rejected: true };
   if (patch.telegramPaymentChargeId && w.topups.some((x) => x.id !== id && x.telegramPaymentChargeId === patch.telegramPaymentChargeId))
     return { topup: w.topups[i], balance: w.balance, credited: false, rejected: true };
-  if(await getWalletOp(uid,'topup',id))return{topup:w.topups[i],balance:w.balance,credited:false};
+  const gate=await walletOpGate(uid,'topup',id,w.topups[i].amountToman,w);
+  if(gate==='error')return{topup:w.topups[i],balance:w.balance,credited:false,error:true};
+  if(gate==='done')return{topup:{...w.topups[i],status:'paid'},balance:w.balance,credited:false};
   w.topups[i] = { ...w.topups[i], ...patch, status: 'paid', paidAt: Date.now() };
   w.balance += w.topups[i].amountToman;
   addLedger(w, 'topup', w.topups[i].amountToman, id, patch.paymentMethod ?? null);
   await saveWallet(uid, w);
-  await recordWalletOp(uid,'topup',id,w.topups[i].amountToman,w.balance);
+  await finalizeWalletOp(uid,'topup',id,w.topups[i].amountToman,w.balance);
   return { topup: w.topups[i], balance: w.balance, credited: true };
 }
 // Deduct for a wallet purchase. Returns new balance or null if insufficient.
@@ -242,21 +285,16 @@ async function debitWalletInner(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid,{consistent:true});
   if (w.error) return null;
-  // Idempotent by ref via durable op record (ledger is only fallback):
-  // a retried debit must never charge twice, even after ledger pruning.
-  if (ref) {
-    const op = await getWalletOp(uid,'purchase',ref);
-    if (op) return Math.abs(op.amountToman) === amountToman ? w.balance : null;
-    const prior = (w.ledger ?? []).find((x) => x.type === 'purchase' && x.ref === ref);
-    if (prior) { await recordWalletOp(uid,'purchase',ref,amountToman,w.balance); return Math.abs(prior.amountToman) === amountToman ? w.balance : null; }
-  }
+  const gate=await walletOpGate(uid,'purchase',ref,amountToman,w);
+  if(gate==='error')return null;
+  if(gate==='done')return w.balance;
   if (w.locked || w.balance < amountToman) return null;
-  if ((await dailyUsageAtomic(uid,w)).debitToman + amountToman > DAILY_DEBIT_LIMIT_TOMAN) return null;
+  const usage=await dailyUsageAtomic(uid,w); if(usage.counterError||usage.debitToman+amountToman>DAILY_DEBIT_LIMIT_TOMAN) return null;
+  if(!await bumpDaily(uid,'debit',amountToman)) return null; // reserve before money moves
   w.balance -= amountToman;
   addLedger(w, 'purchase', -amountToman, ref);
-  await saveWallet(uid, w);
-  await recordWalletOp(uid,'purchase',ref,amountToman,w.balance);
-  await bumpDaily(uid,'debit',amountToman);
+  try{ await saveWallet(uid, w); }catch{ await bumpDaily(uid,'debit',-amountToman); return null; }
+  await finalizeWalletOp(uid,'purchase',ref,amountToman,w.balance);
   return w.balance;
 }
 
@@ -265,12 +303,12 @@ async function refundWalletInner(uid, amountToman, ref = null) {
   if (!Number.isInteger(amountToman) || amountToman <= 0) return null;
   const w = await getWallet(uid,{consistent:true});
   if (w.error) return null;
-  if (ref && await getWalletOp(uid,'refund',ref)) return w.balance;
-  if (ref && (w.ledger ?? []).some((x) => x.type === 'refund' && x.ref === ref)) { await recordWalletOp(uid,'refund',ref,amountToman,w.balance); return w.balance; }
+  const gate=await walletOpGate(uid,'refund',ref,amountToman,w);
+  if(gate==='error')return null; if(gate==='done')return w.balance;
   w.balance += amountToman;
   addLedger(w, 'refund', amountToman, ref);
   await saveWallet(uid, w);
-  await recordWalletOp(uid,'refund',ref,amountToman,w.balance);
+  await finalizeWalletOp(uid,'refund',ref,amountToman,w.balance);
   return w.balance;
 }
 
@@ -281,11 +319,11 @@ export async function debitWalletClawback(uid, amountToman, ref, type='clawback'
 async function debitWalletClawbackInner(uid, amountToman, ref, type) {
   if (!Number.isInteger(amountToman) || amountToman <= 0 || !ref) return null;
   const w = await getWallet(uid,{consistent:true}); if (w.error) return null;
-  if (await getWalletOp(uid,type,ref)) return w.balance;
-  if ((w.ledger ?? []).some((x) => x.type === type && x.ref === ref)) { await recordWalletOp(uid,type,ref,amountToman,w.balance); return w.balance; }
+  const gate=await walletOpGate(uid,type,ref,amountToman,w);
+  if(gate==='error')return null; if(gate==='done')return w.balance;
   w.balance -= amountToman; addLedger(w, type, -amountToman, ref);
   try { await saveWallet(uid, w); } catch { return null; }
-  await recordWalletOp(uid,type,ref,amountToman,w.balance);
+  await finalizeWalletOp(uid,type,ref,amountToman,w.balance);
   return w.balance;
 }
 // Generic idempotent credit (cashback / referral reward). Ref is required
@@ -295,12 +333,12 @@ async function creditWalletInner(uid, amountToman, ref, type = 'credit') {
   if (!Number.isInteger(amountToman) || amountToman <= 0 || !ref) return null;
   const w = await getWallet(uid,{consistent:true});
   if (w.error) return null;
-  if (await getWalletOp(uid,type,ref)) return w.balance;
-  if ((w.ledger ?? []).some((x) => x.type === type && x.ref === ref)) { await recordWalletOp(uid,type,ref,amountToman,w.balance); return w.balance; }
+  const gate=await walletOpGate(uid,type,ref,amountToman,w);
+  if(gate==='error')return null; if(gate==='done')return w.balance;
   w.balance += amountToman;
   addLedger(w, type, amountToman, ref);
   try { await saveWallet(uid, w); } catch { return null; }
-  await recordWalletOp(uid,type,ref,amountToman,w.balance);
+  await finalizeWalletOp(uid,type,ref,amountToman,w.balance);
   return w.balance;
 }
 
