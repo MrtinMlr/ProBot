@@ -202,7 +202,11 @@ export async function ensureOrderDisplayNumbers() {
 // of overwriting each other's whole-array copy.
 export async function createOrder(user, product, usdTomanRate, opts={}) {
  const l=await withLock(`orders:${user.id}`,()=>createOrderInner(user,product,usdTomanRate,opts),{retries:25});
- return l.ok?l.value:null;
+ const order=l.ok?l.value:null;
+ // Mirror AFTER releasing the per-user lock: dual-write latency inside
+ // the critical section starves concurrent patches (audit 2026-12-28c).
+ if(order)await mirrorOrder(order).catch(()=>false);
+ return order;
 }
 async function createOrderInner(user, product, usdTomanRate, opts={}) {
   if (!isProductAvailable(product)) return null;
@@ -307,7 +311,9 @@ export async function getOrder(userId, orderId) {
 const ORDER_TRANSITIONS = { pending_payment: ['pending_payment', 'paid', 'cancelled', 'expired'], paid: ['paid', 'refunded'], cancelled: ['cancelled'], expired: ['expired'], refunded: ['refunded'] };
 export async function updateOrder(userId, orderId, patch) {
  const l=await withLock(`orders:${userId}`,()=>updateOrderInner(userId,orderId,patch),{retries:25});
- return l.ok?l.value:null;
+ const order=l.ok?l.value:null;
+ if(order)await mirrorOrder(order).catch(()=>false); // after lock, see createOrder
+ return order;
 }
 // Apply one patch to one order record in place (shared by the single
 // and batch updaters so transition/immutability rules cannot drift).
@@ -350,8 +356,7 @@ async function updateOrderInner(userId, orderId, patch) {
 export async function indexOrder(order) {
   const l=await withLock('admin:orders-index',()=>indexOrderInner(order),{retries:25});
   const ok=l.ok&&l.value===true;
-  if(ok)await mirrorOrder(order).catch(()=>false); // staged SQLite dual-write, KV stays truth
-  if(!ok)await recordIndexError(order).catch(()=>null);
+   if(!ok)await recordIndexError(order).catch(()=>null);
   return ok;
 }
 // Index sync failures are recorded, never silently swallowed: admin can

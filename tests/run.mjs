@@ -1228,7 +1228,7 @@ await test('main menu layout + support three options', async () => {
   assert.ok(prof.includes('purchases'));
   const profRows = profileView({id:1},'fa',{}).reply_markup.inline_keyboard;
   assert.ok(profRows.length <= 4, 'compact profile fits phone screen');
-  assert.deepEqual(profRows.at(-1).map(b=>b.callback_data), ['menu','menu'], 'profile back/home row');
+  assert.deepEqual(profRows.at(-1).map(b=>b.callback_data), ['menu'], 'profile home only, no redundant back');
   const grouped = ['rewards','shopping','more'].flatMap(x=>profileGroupView(x,'fa').reply_markup.inline_keyboard.flat().map(b=>b.callback_data));
   for (const cbName of ['invite','gift','purchases','cart','favorites:profile','renewals','settings','info'])
     assert.ok(grouped.includes(cbName), cbName+' reachable from compact profile');
@@ -2946,8 +2946,9 @@ await test('audit 2026-12-28b: wallet op 3-state, mirror retry/reconcile, style 
   __test.failDb = false;
   const st1 = await mirror.sqliteMigrationStatus({ orders: 3, tickets: 1, audit: 0, knownUsers: 2, walletOps: null });
   assert.ok(st1.retryPending >= 1, 'mirror failure queued, not silent');
-  assert.equal(st1.reconciliation.orders.kv, 3);
-  assert.ok('missing' in st1.reconciliation.orders && st1.reconciliation.walletOps.missing === null);
+  assert.equal(st1.reconciliation.orders.kvList, 3, 'numeric input is list count only');
+  assert.ok(Number.isInteger(st1.reconciliation.orders.missing), 'missing computed by ID index');
+  assert.ok(Number.isInteger(st1.reconciliation.walletOps.missing), 'walletOps indexed, not unknown');
   const drained = await mirror.processMirrorRetry(20);
   assert.ok(drained.done >= 1 && drained.pending === 0, 'retry queue drains');
   // Daily counter error aborts debit (fail-closed).
@@ -2959,7 +2960,7 @@ await test('audit 2026-12-28b: wallet op 3-state, mirror retry/reconcile, style 
   // Admin: direct links + refresh gone, products in their place.
   const panel = readFileSync(new URL('../tgcloud/lib/adminpanel.js', import.meta.url), 'utf8');
   assert.ok(!panel.includes('adm:links') && !panel.includes('لینک‌های مستقیم') && !panel.includes('تازه‌سازی'), 'links/refresh removed');
-  assert.ok(panel.includes("cb('🛍 محصولات', 'adm:products:0', 'primary')],"), 'products button replaces them');
+  assert.ok(panel.includes("cb('🛍 محصولات', 'adm:products:0', 'primary')"), 'products button present');
   // Mini App: external CSS, no inline style attrs, style-src clean, esc on user text.
   const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
   assert.ok(!html.includes('style="'), 'no inline style attributes');
@@ -2971,6 +2972,122 @@ await test('audit 2026-12-28b: wallet op 3-state, mirror retry/reconcile, style 
   const m = /<script>\n([\s\S]*)\n<\/script>\n<\/body>/.exec(html);
   const hash = createHash('sha256').update('\n' + m[1] + '\n').digest('base64');
   assert.ok(html.includes('sha256-' + hash), 'CSP script hash still matches');
+});
+
+await test('audit 2026-12-28c: id reconciliation, retry DLQ, wallet marker recovery, admin/menu, innerHTML', async () => {
+  const wallet = await import('../tgcloud/lib/wallet.js');
+  const mirror = await import('../tgcloud/lib/sqlmirror.js');
+  const menu = await import('../tgcloud/lib/menu.js');
+  // Wallet marker recovery independent of ledger: credit, prune ledger,
+  // op back to pending (crash before finalize) -> no double credit.
+  await wallet.creditWallet(990001, 40000, 'marker-ref', 'credit');
+  const wkey = wallet.walletOpKey(990001,'credit','marker-ref');
+  const wrec = __test.store.get('wallet:990001');
+  assert.equal(wrec.appliedOps[wallet.appliedOpKey('credit','marker-ref')], 40000, 'applied marker saved with balance');
+  wrec.ledger = []; __test.store.set('wallet:990001', wrec); // ledger pruned away
+  __test.store.set(wkey, { ...__test.store.get(wkey), status:'pending' });
+  assert.equal(await wallet.creditWallet(990001, 40000, 'marker-ref', 'credit'), 40000, 'marker prevents double credit without ledger');
+  assert.equal(__test.store.get(wkey).status, 'done', 'pending finalized via marker');
+  // Debit crash after apply, before finalize, ledger pruned.
+  __test.store.set('wallet:990002', { balance:100000, locked:false, topups:[], ledger:[], appliedOps:{} });
+  assert.equal(await wallet.debitWallet(990002, 30000, 'debit-marker'), 70000);
+  const drec = __test.store.get('wallet:990002'); drec.ledger = [];
+  __test.store.set('wallet:990002', drec);
+  const dkey = wallet.walletOpKey(990002,'purchase','debit-marker');
+  __test.store.set(dkey, { ...__test.store.get(dkey), status:'pending' });
+  assert.equal(await wallet.debitWallet(990002, 30000, 'debit-marker'), 70000, 'no double debit without ledger');
+  // Finalize failure injection: op-key write fails during credit.
+  __test.store.set('wallet:990003', { balance:0, locked:false, topups:[], ledger:[], appliedOps:{} });
+  const fkey = wallet.walletOpKey(990003,'credit','fin-fail');
+  __test.store.set(fkey, { type:'credit', ref:'fin-fail', amountToman:10000, status:'pending', at:Date.now() });
+  __test.failKvSetKeys.add(fkey); // only the finalize write fails now
+  assert.equal(await wallet.creditWallet(990003, 10000, 'fin-fail', 'credit'), 10000, 'money applied despite finalize failure');
+  __test.failKvSetKeys.delete(fkey);
+  assert.equal(await wallet.creditWallet(990003, 10000, 'fin-fail', 'credit'), 10000, 'retry finalizes, no double');
+  assert.equal(__test.store.get(fkey).status, 'done');
+  // creditTopup: paid status + pending op -> retry completes finalize.
+  const tu = await wallet.createTopup({id:990004}, 200000, 289500, null);
+  const credited = await wallet.creditTopup(990004, tu.id, { paymentMethod:'card' });
+  assert.equal(credited.credited, true);
+  const tkey = wallet.walletOpKey(990004,'topup',tu.id);
+  __test.store.set(tkey, { ...__test.store.get(tkey), status:'pending' }); // crash before finalize
+  const again = await wallet.creditTopup(990004, tu.id, { paymentMethod:'card' });
+  assert.equal(again.credited, false); assert.equal(again.balance, 200000, 'no double topup credit');
+  assert.equal(__test.store.get(tkey).status, 'done', 'paid retry completes finalize');
+  // Refund + clawback marker recovery.
+  assert.equal(await wallet.refundWallet(990004, 50000, 'refund-marker'), 250000);
+  const rrec = __test.store.get('wallet:990004'); rrec.ledger = []; __test.store.set('wallet:990004', rrec);
+  const rkey = wallet.walletOpKey(990004,'refund','refund-marker');
+  __test.store.set(rkey, { ...__test.store.get(rkey), status:'pending' });
+  assert.equal(await wallet.refundWallet(990004, 50000, 'refund-marker'), 250000, 'no double refund');
+  assert.equal(await wallet.debitWalletClawback(990004, 20000, 'claw-marker'), 230000);
+  const crec = __test.store.get('wallet:990004'); crec.ledger = []; __test.store.set('wallet:990004', crec);
+  const ckey = wallet.walletOpKey(990004,'clawback','claw-marker');
+  __test.store.set(ckey, { ...__test.store.get(ckey), status:'pending' });
+  assert.equal(await wallet.debitWalletClawback(990004, 20000, 'claw-marker'), 230000, 'no double clawback');
+  // Mirror retry: per-entity records, concurrent enqueue, no drop >200.
+  __test.failDb = true;
+  await Promise.all(Array.from({length:20},(_,i)=>mirror.mirrorOrder({id:'PB-CONC-'+i,userId:1,status:'paid',createdAt:Date.now()})));
+  for (let i=0;i<190;i++) await mirror.mirrorOrder({id:'PB-BULK-'+i,userId:1,status:'paid',createdAt:Date.now()});
+  __test.failDb = false;
+  const qst = await mirror.mirrorRetryStatus();
+  assert.ok(qst.queued >= 210, 'retry queue holds >200 without dropping, got '+qst.queued);
+  const drained = await mirror.processMirrorRetry(500);
+  assert.ok(drained.done >= 210 && drained.pending === 0, 'all retries drain, done='+drained.done+' pending='+drained.pending);
+  // DLQ: exhausted record kept, counted, skipped; revive on new failure.
+  __test.failDb = true;
+  await mirror.mirrorOrder({id:'PB-DLQ-1',userId:1,status:'paid',createdAt:Date.now()});
+  __test.failDb = false;
+  const dlqKeys=[...__test.store.keys()].filter(k=>k.startsWith('mirror:retry:order:'));
+  const dlqKey=dlqKeys.find(k=>__test.store.get(k)?.id==='PB-DLQ-1');
+  assert.ok(dlqKey,'per-entity retry record exists');
+  const dlqRec=__test.store.get(dlqKey); dlqRec.tries=9; __test.store.set(dlqKey,dlqRec);
+  __test.failDb = true;
+  const dlqRun = await mirror.processMirrorRetry(20);
+  __test.failDb = false;
+  assert.equal(__test.store.get(dlqKey).status,'dead','exhausted retry goes to DLQ, not deleted');
+  assert.ok((await mirror.mirrorRetryStatus()).deadLetter >= 1,'dead letter counted');
+  const skipRun = await mirror.processMirrorRetry(20);
+  assert.equal(__test.store.get(dlqKey).status,'dead','dead record skipped, still kept');
+  // Reconciliation by ID: missing + extra + walletOps indexed.
+  await mirror.mirrorOrder({id:'PB-REC-A',userId:1,status:'paid',createdAt:Date.now()});
+  await mirror.mirrorOrder({id:'PB-REC-B',userId:1,status:'paid',createdAt:Date.now()});
+  const st = await mirror.sqliteMigrationStatus({orders:['PB-REC-A','PB-REC-B','PB-REC-MISSING'],tickets:[],audit:[],knownUsers:[],walletOps:null});
+  assert.ok(st.reconciliation.orders.missingIds.includes('PB-REC-MISSING'),'missing by ID');
+  assert.equal(st.reconciliation.orders.complete,false,'not complete while missing');
+  assert.ok(st.reconciliation.walletOps.kv >= 1,'wallet ops indexed in KV');
+  assert.equal(st.legacyUnknown,true,'legacy coverage honest');
+  assert.ok(st.indexedSince,'indexedSince stamped');
+  // Metadata counters atomic under parallel failures.
+  const errBefore=(await mirror.sqliteMigrationStatus()).mirrorErrors;
+  __test.failDb = true;
+  await Promise.all(Array.from({length:5},(_,i)=>mirror.mirrorTicket({id:'TK-PAR-'+i,userId:1,status:'open',createdAt:Date.now()})));
+  __test.failDb = false;
+  const errAfter=(await mirror.sqliteMigrationStatus()).mirrorErrors;
+  assert.ok(errAfter-errBefore>=5,'parallel mirror errors all counted: '+(errAfter-errBefore));
+  await mirror.processMirrorRetry(500);
+  // Admin: exactly one Products button on home; product detail has link.
+  const panel = readFileSync(new URL('../tgcloud/lib/adminpanel.js', import.meta.url), 'utf8');
+  const homeSeg = panel.slice(panel.indexOf('adminHomeView'), panel.indexOf('// ---------- Products'));
+  assert.equal((homeSeg.match(/adm:products:0/g)||[]).length, 1, 'one products button in admin home');
+  assert.ok(panel.includes('start=prod_${p.id}'),'product direct link in detail');
+  assert.ok(panel.includes('لینک مستقیم'),'direct link labelled');
+  // Profile + support: home only, no redundant back.
+  const profBtns = menu.profileView({id:1},'fa',{}).reply_markup.inline_keyboard;
+  assert.deepEqual(profBtns.at(-1).map(b=>b.callback_data),['menu'],'profile home only');
+  const supBtns = menu.supportView('fa').reply_markup.inline_keyboard;
+  assert.deepEqual(supBtns.at(-1).map(b=>b.callback_data),['menu'],'support home only');
+  assert.ok(!supBtns.flat().some(b=>/بازگشت/.test(b.text)),'no back in support');
+  // innerHTML: single sink, DOM nav, escaped fields, CSP hash.
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.equal((html.match(/\.innerHTML\s*=/g)||[]).length, 1, 'only setHTML assigns innerHTML');
+  assert.ok(html.includes('const setHTML=') && html.includes("document.createElement('button')"),'setHTML + DOM nav');
+  assert.ok(!html.includes('insertAdjacentHTML') && !html.includes('document.write'),'no other HTML sinks');
+  assert.ok(html.includes('esc(c.icon)') && html.includes('esc(x.status)'),'raw fields escaped');
+  assert.ok(html.includes('deadLetter') && html.includes('v.extra'),'reconciliation UI shows extra/dead');
+  const m = /<script>\n([\s\S]*)\n<\/script>\n<\/body>/.exec(html);
+  const hash = createHash('sha256').update('\n' + m[1] + '\n').digest('base64');
+  assert.ok(html.includes('sha256-' + hash), 'CSP hash matches after edits');
 });
 
 console.log(`TESTS PASS (${passed})`);

@@ -69,7 +69,6 @@ export async function adminHomeView() {
     [cb('🏷️ کد تخفیف', 'adm:discounts', 'primary'), cb('🎁 کارت هدیه', 'adm:giftcards', 'primary')],
     [cb('🎫 تیکت‌ها', 'adm:tickets:0', 'primary'), cb('⚙️ تنظیمات', 'adm:settings', 'primary')],
     [cb('🧾 لاگ اقدامات', 'adm:audit', 'primary'), cb('📥 خروجی CSV', 'adm:export', 'primary')],
-    [cb('🛍 محصولات', 'adm:products:0', 'primary')],
     [cb('🏠 منوی اصلی', 'menu', 'success')],
   ]);
 }
@@ -105,13 +104,14 @@ async function productView(id) {
   if (!p) return productsView(0);
   const rates = await getPricingRates().catch(() => null);
   const state = await getCatalogState();
+  const directLink = `https://t.me/${await getBotUsername()}?start=prod_${p.id}`;
   const edited = !!state.overrides[id];
   return view([
     `🛍 ${p.nameFa}`, `🇬🇧 ${p.nameEn}`, `🆔 ${p.id}`, '',
     productLine(p, rates),
     `📅 مدت: ${p.durationMonths ?? '—'} ماه · وضعیت: ${isProductAvailable(p) ? 'فعال 🟢' : 'ناموجود 🔴'}`,
     edited ? '✏️ این محصول ویرایش دستی دارد.' : '',
-    '', '📝 توضیحات:', p.descriptionFa || '—',
+    `🔗 لینک مستقیم: ${directLink}`, '', '📝 توضیحات:', p.descriptionFa || '—',
   ].filter((x) => x !== ''), [
     [cb('✏️ نام فارسی', 'adm:edit:nameFa'), cb('✏️ نام انگلیسی', 'adm:edit:nameEn')],
     [cb('💰 قیمت دلاری', 'adm:edit:priceUsd', 'success'), cb('💵 قیمت ثابت تومانی', 'adm:edit:priceTomanOverride', 'success')],
@@ -119,6 +119,7 @@ async function productView(id) {
     [cb('📂 دسته‌بندی', 'adm:editcat:0'), cb('📅 مدت (ماه)', 'adm:edit:durationMonths')],
     [cb(isProductAvailable(p) ? '🔴 ناموجود کن' : '🟢 فعال کن', 'adm:toggleavail', isProductAvailable(p) ? 'danger' : 'success')],
     ...(edited ? [[cb('↩️ برگرداندن به حالت اولیه', 'adm:reset')]] : []),
+    [{ text: '🔗 لینک مستقیم محصول', url: directLink }],
     [cb('🗑 حذف محصول', 'adm:delete:ask', 'danger')],
     nav('adm:products:0'),
   ]);

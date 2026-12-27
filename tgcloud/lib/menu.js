@@ -111,6 +111,9 @@ export const navRow = (lang = 'fa', back = 'profile') => [
   cb(lang === 'fa' ? '⬅️ بازگشت' : '⬅️ Back', back, 'primary'),
   cb(t(lang).menuBtn, 'menu', 'success'),
 ];
+// Top-level sections reached from home (profile, support): Back would
+// point at the same place as Home, so only Home is shown (Martin).
+export const homeRow = (lang = 'fa') => [cb(t(lang).menuBtn, 'menu', 'success')];
 
 // Two-column green grid like the reference shop bots.
 export function mainMenu(lang = 'fa', isAdmin = false) {
@@ -164,7 +167,7 @@ export function profileView(user, lang = 'fa', stats = {}) {
         [cb(s.addFunds, 'addfunds', 'success'), cb(s.pPurchases, 'purchases')],
         [cb(s.pApiKey, 'apikey'), cb(lang==='fa'?'🎁 جوایز و معرفی':'🎁 Rewards & referrals', 'profile:rewards')],
         [cb(lang==='fa'?'🛍 خرید و سرویس‌ها':'🛍 Shopping & services', 'profile:shopping'), cb(lang==='fa'?'⚙️ تنظیمات':'⚙️ Settings', 'profile:more')],
-        navRow(lang, 'menu'),
+        homeRow(lang),
       ],
     },
   };
@@ -370,7 +373,7 @@ export function supportView(lang = 'fa') {
       [{ text: fa ? '💬 پیام به اکانت پشتیبانی' : '💬 Message support account', url: `https://t.me/${SUPPORT_USERNAME}` }],
       [{ text: fa ? '👥 پرسش در گروه' : '👥 Ask in the group', url: 'https://t.me/pgapy' }],
       [cb(fa ? '🎫 تیکت پشتیبانی' : '🎫 Support ticket', 'ticket:new', 'success')],
-      navRow(lang, 'menu'),
+      homeRow(lang),
     ] },
   };
 }

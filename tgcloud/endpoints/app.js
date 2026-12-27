@@ -660,7 +660,7 @@ async function handleApp(input, ctx) {
     // ---- Admin panel (ADMIN_CHAT_ID only, checked above) ----
     case 'admin:stats': {
       await ensureOrderDisplayNumbers().catch(() => 0);
-      const [usersR, indexedR, journalR, queueR, ticketsR, auditR, blacklistR, indexErrR] = await Promise.all([listKnownUsersResult(), listAllOrdersResult(2000), listJournalResult(50), listNotificationQueueResult(50), listTicketsResult(100), listAuditLogResult(100), listBlacklistResult(), listIndexErrorsResult()]);
+      const [usersR, indexedR, journalR, queueR, ticketsR, auditR, blacklistR, indexErrR] = await Promise.all([listKnownUsersResult(), listAllOrdersResult(100000), listJournalResult(50), listNotificationQueueResult(50), listTicketsResult(100000), listAuditLogResult(100000), listBlacklistResult(), listIndexErrorsResult()]);
       const users=usersR.users, indexed=indexedR.orders, journalRows=journalR.items, queue=queueR.items;
       const pendingAll = indexed.filter((o) => o.status === 'pending_payment');
       const pendingCard = [...pendingAll.filter((o) => isExpired(o)), ...pendingAll.filter((o) => !isExpired(o)).sort((a,b)=>(b.createdAt??0)-(a.createdAt??0))].slice(0, 10);
@@ -670,7 +670,22 @@ async function handleApp(input, ctx) {
       }
       const reconciled = pendingCard.length ? await listAllOrders(2000) : indexed;
       const orders = (await expireAllPendingOrders(reconciled)).orders;
-      const sqlite = await sqliteMigrationStatus({orders:orders.length,tickets:ticketsR.items.length,audit:auditR.items.length,knownUsers:users.length,walletOps:null});
+      // Full ID reconciliation (audit 2026-12-28c): pass actual ID sets
+      // from the complete KV lists (not capped slices / counts), plus a
+      // per-user order scan so orders pruned from the admin index still
+      // backfill. walletOps has no KV list; its id-index is the truth.
+      const scanUsers=users.slice(0,200);const scannedOrderIds=[];let scanErrors=0;
+      for(let i=0;i<scanUsers.length;i+=20){
+        const chunk=await Promise.all(scanUsers.slice(i,i+20).map(u=>listOrdersResult(u.id).catch(()=>({orders:[],error:true}))));
+        for(const r of chunk){if(r.error)scanErrors++;for(const o of r.orders)scannedOrderIds.push(o.id)}
+      }
+      const sqlite = await sqliteMigrationStatus({
+        orders:[...new Set([...orders.map(o=>o.id),...scannedOrderIds])],
+        tickets:ticketsR.items.map(x=>x.id),
+        audit:auditR.items.map(x=>x.id),
+        knownUsers:users.map(u=>u.id),
+        walletOps:null});
+      sqlite.scan={usersScanned:scanUsers.length,usersTotal:users.length,partial:users.length>200||scanErrors>0,errors:scanErrors};
       const paid = orders.filter((o) => o.status === 'paid');
       return {
         ok: true, maintenance: await maintenanceOn(),
@@ -681,7 +696,7 @@ async function handleApp(input, ctx) {
           revenueToman: paid.reduce((s, o) => s + (o.priceToman || 0), 0),
           revenueUsd: Math.round(paid.reduce((s, o) => s + (o.priceUsd || 0), 0) * 100) / 100,
         },
-        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: blacklistR.items, audit: auditR.items, tickets: ticketsR.items, sqlite, indexErrors: indexErrR.items, listErrors: {users:usersR.error,orders:indexedR.error,journal:journalR.error,queue:queueR.error,tickets:ticketsR.error,audit:auditR.error,blacklist:blacklistR.error,index:indexErrR.error}, giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
+        orders: orders.slice(0, 100).map(orderPub), revenueChart: dailyRevenue(orders), reconciliation: reconciliation(orders, journalRows, queue), analytics: analytics(orders, users), journal: journalRows, notificationQueue: queue, expiry: expirySweep(orders, 7), flags: await featureFlags(), blacklist: blacklistR.items, audit: auditR.items.slice(0,100), tickets: ticketsR.items.slice(0,100), sqlite, indexErrors: indexErrR.items, listErrors: {users:usersR.error,orders:indexedR.error,journal:journalR.error,queue:queueR.error,tickets:ticketsR.error,audit:auditR.error,blacklist:blacklistR.error,index:indexErrR.error}, giftCards: (await listGiftCards()).slice(0, 30), discountCodes: await listAdminDiscountCodes(),
       };
     }
     case 'admin:activate':

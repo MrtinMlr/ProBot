@@ -52,11 +52,11 @@ export async function getWallet(uid, opts = {}) {
     // alone does not guarantee the value read after it is the latest.
     // Consistent reads are rate-limited, so display paths stay ordinary.
     const v = opts.consistent ? await kv.get(key(uid), { consistent: true }) : await kv.get(key(uid));
-    if (v == null) return { balance: 0, topups: [], ledger: [], locked: false };
+    if (v == null) return { balance: 0, topups: [], ledger: [], locked: false, appliedOps: {} };
     if (typeof v === 'object' && Number.isFinite(Number(v.balance)) && Array.isArray(v.topups))
-      return { balance: Number(v.balance), topups: v.topups, ledger: Array.isArray(v.ledger) ? v.ledger : [], locked: v.locked === true };
-    return { balance: 0, topups: [], ledger: [], locked: false, error: true };
-  } catch { return { balance: 0, topups: [], ledger: [], locked: false, error: true }; }
+      return { balance: Number(v.balance), topups: v.topups, ledger: Array.isArray(v.ledger) ? v.ledger : [], locked: v.locked === true, appliedOps: (v.appliedOps && typeof v.appliedOps === 'object' && !Array.isArray(v.appliedOps)) ? v.appliedOps : {} };
+    return { balance: 0, topups: [], ledger: [], locked: false, appliedOps: {}, error: true };
+  } catch { return { balance: 0, topups: [], ledger: [], locked: false, appliedOps: {}, error: true }; }
 }
 
 // Wallet lock delegates to reliability.withLock: atomic kv.add acquire,
@@ -114,15 +114,30 @@ export async function finalizeWalletOp(uid,type,ref,amountToman,balanceAfter){
 export async function recordWalletOp(uid,type,ref,amountToman,balanceAfter){
  return finalizeWalletOp(uid,type,ref,amountToman,balanceAfter);
 }
-// Shared pre-check: 'done' (already applied), 'apply' (new/resume, not in
-// ledger), or 'error' (abort). Ledger row finalizes a crashed pending op.
+// Applied marker (audit 2026-12-28c): recovery must NOT depend on the
+// prunable ledger. When money moves, a marker {type:hash(ref):balanceAfter}
+// is written in the SAME saveWallet as the balance, so a crash before
+// finalize is provable on retry even after the ledger row is pruned.
+// Markers are pruned only beyond 200 entries and only when their op
+// record is confirmed done (checked in saveWallet); a pending marker is
+// never pruned, overflow fails closed instead.
+export const appliedOpKey=(type,ref)=>`${type}:${opHash(ref)}`;
+export function markApplied(w,type,ref){
+ if(!ref)return;
+ w.appliedOps=w.appliedOps??{};
+ w.appliedOps[appliedOpKey(type,ref)]=w.balance;
+}
+// Shared pre-check: 'done' (already applied), 'apply' (new/resume, not
+// applied), or 'error' (abort). Marker or ledger row finalizes a crashed
+// pending op; ledger is only secondary proof.
 async function walletOpGate(uid,type,ref,amountToman,w){
  if(!ref)return'apply';
  const st=await beginWalletOp(uid,type,ref,amountToman);
  if(st==='error')return'error';
  if(st==='done')return'done';
- if((w.ledger??[]).some(x=>x.type===type&&x.ref===ref)){
-  await finalizeWalletOp(uid,type,ref,amountToman,w.balance);return'done';
+ const marker=w.appliedOps?.[appliedOpKey(type,ref)];
+ if(marker!=null||(w.ledger??[]).some(x=>x.type===type&&x.ref===ref)){
+  await finalizeWalletOp(uid,type,ref,amountToman,marker??w.balance);return'done';
  }
  return'apply';
 }
@@ -174,6 +189,18 @@ export function addLedger(w, type, amountToman, ref = null, note = null) {
   w.ledger = w.ledger.slice(0, MAX_LEDGER);
 }
 async function saveWallet(uid, w) {
+  w.appliedOps = w.appliedOps ?? {};
+  const opKeys = Object.keys(w.appliedOps);
+  if (opKeys.length > 200) {
+    // Oldest markers first; drop only those whose op record is done.
+    for (const k of opKeys.slice(0, opKeys.length - 200)) {
+      const type = k.slice(0, k.lastIndexOf(':'));
+      try {
+        const v = await kv.get(`wallet-op:${uid}:${String(type).replace(/[^A-Za-z0-9-]/g,'-')}:${k.slice(k.lastIndexOf(':') + 1)}`, { consistent: true });
+        if (v?.status === 'done') delete w.appliedOps[k];
+      } catch { /* keep marker on read error */ }
+    }
+  }
   w.topups = w.topups.slice(0, MAX_TOPUPS);
   w.ledger = (w.ledger ?? []).slice(0, MAX_LEDGER);
   // Byte cap (KV 64KB): shed oldest ledger first, then oldest settled
@@ -264,7 +291,15 @@ async function creditTopupInner(uid, id, patch = {}) {
   if (w.error) return { topup: null, balance: w.balance, credited: false, error: true };
   const i = w.topups.findIndex((x) => x.id === id);
   if (i < 0) return { topup: null, balance: w.balance, credited: false };
-  if (w.topups[i].status === 'paid') return { topup: w.topups[i], balance: w.balance, credited: false };
+  if (w.topups[i].status === 'paid') {
+    // Status+balance were saved atomically, so paid proves application.
+    // A crash before finalize must still complete op record + mirror;
+    // the early return used to skip that forever (audit 2026-12-28c).
+    const st = await beginWalletOp(uid, 'topup', id, w.topups[i].amountToman);
+    if (st === 'error') return { topup: w.topups[i], balance: w.balance, credited: false, error: true };
+    if (st !== 'done') await finalizeWalletOp(uid, 'topup', id, w.topups[i].amountToman, w.appliedOps?.[appliedOpKey('topup', id)] ?? w.balance);
+    return { topup: w.topups[i], balance: w.balance, credited: false };
+  }
   if (w.topups[i].status !== 'pending_payment' || isExpired(w.topups[i]))
     return { topup: w.topups[i], balance: w.balance, credited: false, rejected: true };
   if (patch.telegramPaymentChargeId && w.topups.some((x) => x.id !== id && x.telegramPaymentChargeId === patch.telegramPaymentChargeId))
@@ -275,6 +310,7 @@ async function creditTopupInner(uid, id, patch = {}) {
   w.topups[i] = { ...w.topups[i], ...patch, status: 'paid', paidAt: Date.now() };
   w.balance += w.topups[i].amountToman;
   addLedger(w, 'topup', w.topups[i].amountToman, id, patch.paymentMethod ?? null);
+  markApplied(w, 'topup', id);
   await saveWallet(uid, w);
   await finalizeWalletOp(uid,'topup',id,w.topups[i].amountToman,w.balance);
   return { topup: w.topups[i], balance: w.balance, credited: true };
@@ -293,6 +329,7 @@ async function debitWalletInner(uid, amountToman, ref = null) {
   if(!await bumpDaily(uid,'debit',amountToman)) return null; // reserve before money moves
   w.balance -= amountToman;
   addLedger(w, 'purchase', -amountToman, ref);
+  markApplied(w, 'purchase', ref);
   try{ await saveWallet(uid, w); }catch{ await bumpDaily(uid,'debit',-amountToman); return null; }
   await finalizeWalletOp(uid,'purchase',ref,amountToman,w.balance);
   return w.balance;
@@ -307,6 +344,7 @@ async function refundWalletInner(uid, amountToman, ref = null) {
   if(gate==='error')return null; if(gate==='done')return w.balance;
   w.balance += amountToman;
   addLedger(w, 'refund', amountToman, ref);
+  markApplied(w, 'refund', ref);
   await saveWallet(uid, w);
   await finalizeWalletOp(uid,'refund',ref,amountToman,w.balance);
   return w.balance;
@@ -321,7 +359,7 @@ async function debitWalletClawbackInner(uid, amountToman, ref, type) {
   const w = await getWallet(uid,{consistent:true}); if (w.error) return null;
   const gate=await walletOpGate(uid,type,ref,amountToman,w);
   if(gate==='error')return null; if(gate==='done')return w.balance;
-  w.balance -= amountToman; addLedger(w, type, -amountToman, ref);
+  w.balance -= amountToman; addLedger(w, type, -amountToman, ref); markApplied(w, type, ref);
   try { await saveWallet(uid, w); } catch { return null; }
   await finalizeWalletOp(uid,type,ref,amountToman,w.balance);
   return w.balance;
@@ -337,6 +375,7 @@ async function creditWalletInner(uid, amountToman, ref, type = 'credit') {
   if(gate==='error')return null; if(gate==='done')return w.balance;
   w.balance += amountToman;
   addLedger(w, type, amountToman, ref);
+  markApplied(w, type, ref);
   try { await saveWallet(uid, w); } catch { return null; }
   await finalizeWalletOp(uid,type,ref,amountToman,w.balance);
   return w.balance;
