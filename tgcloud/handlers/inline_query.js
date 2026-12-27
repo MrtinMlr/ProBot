@@ -1,5 +1,5 @@
 import { api } from 'sdk';
-import { searchProducts, popularProducts, priceTomanFor, finalPriceUsd, isProductAvailable } from '../lib/shop.js';
+import { searchProducts, popularProducts, priceTomanFor, finalPriceUsd, isProductAvailable, loadCatalog } from '../lib/shop.js';
 import { getPricingRates } from '../lib/rates.js';
 import { getBotUsername } from '../lib/user.js';
 import { MINI_APP_URL, GRAM_BANNER_URL, TELEGRAM_BANNER_URL, STARS_BANNER_URL, PREMIUM_BANNER_URL } from '../lib/config.js';
@@ -49,6 +49,7 @@ export function inlineResults(products, rates, botUsername) {
 
 export default async function (payload) {
   if (!payload?.id) return;
+  await loadCatalog();
   const query = String(payload.query ?? '').trim().slice(0, 80);
   const offset = Math.max(0, Math.floor(Number(payload.offset) || 0));
   const all = query ? searchProducts(query, 200) : popularProducts();
@@ -60,7 +61,7 @@ export default async function (payload) {
   await api.answerInlineQuery({
     inline_query_id: payload.id,
     results: inlineResults(page, rates, botUsername || 'PromplyBot'),
-    cache_time: 60,
+    cache_time: 5,
     is_personal: false,
     ...(offset + PAGE < all.length ? { next_offset: String(offset + PAGE) } : {}),
     ...(query && !all.length

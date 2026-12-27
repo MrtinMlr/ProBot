@@ -8,7 +8,7 @@ import {
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct } from '../lib/shop.js';
+import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct, loadCatalog } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, setGramWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
@@ -20,6 +20,7 @@ import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { withLock } from '../lib/reliability.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
+import { handleAdminCallback, isAdminUser } from '../lib/adminpanel.js';
 import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, verifyTonPayment, confirmTonOrder, confirmTonTopup, usdtMicroForOrder, usdtMicroForTopup, usdtInvoicePatch, verifyUsdtPayment, confirmUsdtOrder, confirmUsdtTopup } from '../lib/ton.js';
 
 const cb = (text, data, style) => ({ text, callback_data: data, ...(style ? { style } : {}) });
@@ -263,6 +264,17 @@ export default async function (payload) {
     getLang(user), clearAllWaiting(user.id).then(() => null),
     user.id !== ADMIN_CHAT_ID ? isBlacklisted(user.id) : Promise.resolve(false),
   ]).then(([l, , b]) => [l, b]);
+  await loadCatalog();
+  // Admin panel: server-side check on EVERY adm: callback. A forged or
+  // forwarded button from a non-admin never reaches the panel.
+  if (data.startsWith('adm:')) {
+    if (!isAdminUser(user)) {
+      try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ این بخش فقط برای ادمینه.':'⛔ Admins only.' }); } catch {}
+      return;
+    }
+    try { await show(await handleAdminCallback(data, user, chatId)); } catch { try { await show({ text: '❌ خطای پنل ادمین. دوباره تلاش کن.', reply_markup: { inline_keyboard: [[cb('🛠️ پنل ادمین', 'adm:home', 'primary')]] } }); } catch {} }
+    return;
+  }
   if (user.id !== ADMIN_CHAT_ID && blacklisted && !['support','terms','about','menu','status'].includes(data)) {
     try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'⛔ حسابت محدود شده. با پشتیبانی در تماس باش.':'⛔ Your account is restricted. Contact support.' }); } catch {}
     return;
@@ -278,7 +290,7 @@ export default async function (payload) {
   if (data === 'lang:toggle') lang = await setLang(user.id, lang === 'fa' ? 'en' : 'fa');
 
   const views = {
-    menu: () => homeView(lang, user.first_name ?? ''),
+    menu: () => homeView(lang, user.first_name ?? '', isAdminUser(user)),
     shop: async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     'shop:refresh': async () => shopView(lang, (await getRecentViewed(user.id)).map((id) => shopProduct(id)).filter(Boolean)),
     addfunds: async () => addFundsView(lang, await getBalance(user.id)),
@@ -318,10 +330,10 @@ export default async function (payload) {
     'gift:create:custom': async () => { await setGiftCreateWaiting(user.id); return giftCreatePromptView(lang); },
     vip: async () => { const orders = await listOrders(user.id); const spent = orders.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman??0),0); return vipView(await vipStatus(user.id, spent), lang); },
     status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
-    noop: () => ({ text: '…', reply_markup: mainMenu(lang) }),
+    noop: () => ({ text: '…', reply_markup: mainMenu(lang, isAdminUser(user)) }),
   };
   if (user.id !== ADMIN_CHAT_ID && (data==='cart' && !await featureOn('cart'))) {
-    try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.', reply_markup: mainMenu(lang) }); } catch {}
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, text: lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.', reply_markup: mainMenu(lang, isAdminUser(user)) }); } catch {}
     return;
   }
   const make = views[data];
@@ -393,18 +405,18 @@ export default async function (payload) {
   if (purchasesPage) { await ensureOrderDisplayNumbers().catch(() => 0); const r=await listOrdersResult(user.id); view=purchasesView(r.error ? r.orders : await expirePendingOrders(user.id, r.orders), lang, r.error, Number(purchasesPage[1])); }
   else if (topupsPage) { const w=await getWallet(user.id); view=topupsView(w.topups, lang, w.balance, Number(topupsPage[1])); }
   else if (favToggle && shopProduct(favToggle[1])) {
-    if (!await featureOn('favorites')) view={text:lang==='fa'?'❤️ علاقه‌مندی‌ها موقتاً غیرفعاله.':'❤️ Favorites are temporarily disabled.',reply_markup:mainMenu(lang)};
+    if (!await featureOn('favorites')) view={text:lang==='fa'?'❤️ علاقه‌مندی‌ها موقتاً غیرفعاله.':'❤️ Favorites are temporarily disabled.',reply_markup:mainMenu(lang, isAdminUser(user))};
     else { const r=await toggleFavorite(user.id, favToggle[1]);
       view = r.ok ? await shopProductView(shopProduct(favToggle[1]), lang, await getBotUsername(), r.favorite)
-        : {text:lang==='fa'?'❌ ذخیره علاقه‌مندی انجام نشد.':'❌ Could not save favorite.',reply_markup:mainMenu(lang)}; } }
+        : {text:lang==='fa'?'❌ ذخیره علاقه‌مندی انجام نشد.':'❌ Could not save favorite.',reply_markup:mainMenu(lang, isAdminUser(user))}; } }
   else if (reviewPick && shopProduct(reviewPick[1])) view=reviewPickView(shopProduct(reviewPick[1]), lang);
   else if (reviewRate && shopProduct(reviewRate[1])) {
     const orders=await listOrders(user.id);
     const bought=orders.some(o=>o.productId===reviewRate[1] && o.status==='paid');
-    if (!await featureOn('reviews')) view={text:lang==='fa'?'⭐ امتیازدهی موقتاً غیرفعاله.':'⭐ Reviews are temporarily disabled.',reply_markup:mainMenu(lang)};
-    else if (!bought) view={text:lang==='fa'?'⭐ فقط خریدارانی که این محصول رو پرداخت کردن می‌تونن امتیاز بدن.':'⭐ Only verified buyers can rate this product.',reply_markup:mainMenu(lang)};
+    if (!await featureOn('reviews')) view={text:lang==='fa'?'⭐ امتیازدهی موقتاً غیرفعاله.':'⭐ Reviews are temporarily disabled.',reply_markup:mainMenu(lang, isAdminUser(user))};
+    else if (!bought) view={text:lang==='fa'?'⭐ فقط خریدارانی که این محصول رو پرداخت کردن می‌تونن امتیاز بدن.':'⭐ Only verified buyers can rate this product.',reply_markup:mainMenu(lang, isAdminUser(user))};
     else { const r=await addReview(user.id, reviewRate[1], Number(reviewRate[2]));
-      view={text:r?(lang==='fa'?`✅ امتیازت ثبت شد. میانگین محصول: ${r.average}/5 (${r.count} رأی)`:`✅ Rating saved. Product average: ${r.average}/5 (${r.count})`):(lang==='fa'?'❌ ثبت امتیاز انجام نشد.':'❌ Could not save rating.'),reply_markup:mainMenu(lang)}; } }
+      view={text:r?(lang==='fa'?`✅ امتیازت ثبت شد. میانگین محصول: ${r.average}/5 (${r.count} رأی)`:`✅ Rating saved. Product average: ${r.average}/5 (${r.count})`):(lang==='fa'?'❌ ثبت امتیاز انجام نشد.':'❌ Could not save rating.'),reply_markup:mainMenu(lang, isAdminUser(user))}; } }
   else if (faqM) view=faqView(lang, Number(faqM[1]));
   else if (trackM) { await ensureOrderDisplayNumbers().catch(() => 0); const o=await getOrder(user.id, trackM[1]); view=trackOrderView(o ? (await expirePendingOrders(user.id, [o]))[0] : null, lang); }
   else if (cartAdd && isProductAvailable(shopProduct(cartAdd[1]))) { const r=await addToCart(user.id, cartAdd[1]);
@@ -727,7 +739,7 @@ export default async function (payload) {
     return;
   }
   if(pay && user.id!==ADMIN_CHAT_ID && !await featureOn('shop')){
-    try{await editMessageText({chat_id:chatId,message_id:messageId,text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});}catch{} return;
+    try{await editMessageText({chat_id:chatId,message_id:messageId,text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang, isAdminUser(user))});}catch{} return;
   }
   if(pay && isGramProduct(shopProduct(pay[2])) && ['ton','stars'].includes(pay[1])){
     view={text:lang==='fa'?'💎 گرام(تون) با تون یا استارز قابل پرداخت نیست؛ کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.':'💎 Gram (TON) cannot be paid with TON or Stars; choose card, wallet or USDT.',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};

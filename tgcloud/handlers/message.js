@@ -12,13 +12,14 @@ import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWai
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonInvoicePatch, usdtMicroForOrder, usdtInvoicePatch } from '../lib/ton.js';
-import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct, normalizeCryptoWallet, shopProducts, shopCategory, groupOfBrand, aiSubcategory, aiHubSubcategories, telegramSubcategory, isNotified, SHOP_CATEGORIES, } from '../lib/shop.js';
+import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct, normalizeCryptoWallet, shopProducts, shopCategory, groupOfBrand, aiSubcategory, aiHubSubcategories, telegramSubcategory, isNotified, SHOP_CATEGORIES, loadCatalog, } from '../lib/shop.js';
 import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, setWatchWaiting, getStarsWaiting, setStarsWaiting, getGramWaiting, setGramWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
 import { getWallet, getBalance, createTopup, creditTopup, parseAmount, normalizeDigits, getTopupWaiting, setTopupWaiting, claimChargeId, getTopup, updateTopup, isExpired, refundWallet, setWalletLocked, starsForTopupToman } from '../lib/wallet.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
+import { handleAdminCallback, handleAdminText, isAdminUser } from '../lib/adminpanel.js';
 import { enqueueBroadcast, processNotificationQueue } from '../lib/reliability.js';
 import { clearAllWaiting, clearLegacyWaiting } from '../lib/waiting.js';
 import { getInputState } from '../lib/inputstate.js';
@@ -38,6 +39,7 @@ export default async function (payload) {
   const text = (payload.text ?? '').trim();
   const command = text.split(/\s+/)[0].split('@')[0].toLowerCase();
   const send = (view) => view?.photo ? api.sendPhoto({ chat_id: chatId, ...view }) : api.sendMessage({ chat_id: chatId, ...view });
+  await loadCatalog();
   const runSearch = async (query) => { await setLastSearchQuery(user.id, query); return send(await searchResultsView(query, searchProducts(query, 500), lang)); };
 
   const payment = payload.successful_payment;
@@ -50,7 +52,7 @@ export default async function (payload) {
         && expected.telegramPaymentChargeId !== payment.telegram_payment_charge_id) {
       const fa = lang === 'fa';
       try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ پرداخت تکراری شارژ\n🧾 ${expected.id}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بازپرداخت دستی استارز.` }); } catch {}
-      return send({ text: fa ? '⚠️ این شارژ قبلاً پرداخت شده و پرداخت دوم دوباره شارژ نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This top-up was already paid; the second payment was not credited again. Contact support for a Stars refund.', reply_markup: mainMenu(lang) });
+      return send({ text: fa ? '⚠️ این شارژ قبلاً پرداخت شده و پرداخت دوم دوباره شارژ نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This top-up was already paid; the second payment was not credited again. Contact support for a Stars refund.', reply_markup: mainMenu(lang, isAdminUser(user)) });
     }
     const validTopup = expected && payment.currency === 'XTR' && payment.total_amount === expected.stars
       && (expected.status === 'pending_payment' || expected.status === 'paid') && !isExpired(expected)
@@ -68,7 +70,7 @@ export default async function (payload) {
         await updateTopup(user.id, expected.id, { telegramPaymentChargeId: payment.telegram_payment_charge_id ?? null });
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز شارژ ثبت نشد (منقضی/ناهماهنگ)\n🧾 ${payment.invoice_payload}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}${user.username ? ' @' + user.username : ''}\n🔖 charge: ${payment.telegram_payment_charge_id ?? '—'}\nنیازمند بررسی و بازپرداخت دستی استارز.` }); } catch {}
       }
-      return send({ text: fa ? '❌ پرداخت با فاکتور مطابقت نداشت و شارژی ثبت نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; no credit was applied. Admin was alerted; contact support.', reply_markup: mainMenu(lang) });
+      return send({ text: fa ? '❌ پرداخت با فاکتور مطابقت نداشت و شارژی ثبت نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; no credit was applied. Admin was alerted; contact support.', reply_markup: mainMenu(lang, isAdminUser(user)) });
     }
     const { topup, balance, credited } = await creditTopup(user.id, payment.invoice_payload, {
       paymentMethod: 'stars', stars: payment.total_amount,
@@ -93,7 +95,7 @@ export default async function (payload) {
       ...(topup ? ['', `🧾 ${fa?'شماره شارژ':'Top-up ID'}: ${topup.id}`,
         `💵 ${fa?'مبلغ شارژ':'Top-up amount'}: ${topup.amountToman.toLocaleString('en-US')} ${fa?'تومان':'Toman'}`,
         `👛 ${fa?'موجودی کیف پول':'Wallet balance'}: ${balance.toLocaleString('en-US')} ${fa?'تومان':'Toman'}`] : []),
-    ].join('\n'), reply_markup: mainMenu(lang) });
+    ].join('\n'), reply_markup: mainMenu(lang, isAdminUser(user)) });
   }
   if (payment) {
     const orderId = payment.invoice_payload;
@@ -102,7 +104,7 @@ export default async function (payload) {
         && order.telegramPaymentChargeId !== payment.telegram_payment_charge_id) {
       const fa = lang === 'fa';
       try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ پرداخت تکراری سفارش\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بازپرداخت دستی استارز.` }); } catch {}
-      return send({ text: fa ? '⚠️ این سفارش قبلاً پرداخت شده و پرداخت دوم ثبت نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This order was already paid; the second payment was not recorded. Contact support for a Stars refund.', reply_markup: mainMenu(lang) });
+      return send({ text: fa ? '⚠️ این سفارش قبلاً پرداخت شده و پرداخت دوم ثبت نشد. برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ This order was already paid; the second payment was not recorded. Contact support for a Stars refund.', reply_markup: mainMenu(lang, isAdminUser(user)) });
     }
     const expectedStars = order ? (order.stars ?? starsForUsd(order.priceUsd)) : null;
     const validOrder = order && payment.currency === 'XTR' && payment.total_amount === expectedStars
@@ -113,7 +115,7 @@ export default async function (payload) {
       // capped history): never claim success; alert admin for manual refund.
       const fa = lang === 'fa';
       try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز بدون سفارش پیدا‌شده\n🧾 payload: ${orderId ?? '—'}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}${user.username ? ' @' + user.username : ''}\n🔖 charge: ${payment.telegram_payment_charge_id ?? '—'}\nنیازمند بررسی و بازپرداخت دستی استارز.` }); } catch {}
-      return send({ text: fa ? '⚠️ پرداخت استارز دریافت شد ولی سفارشت پیدا نشد و چیزی ثبت نشد. ادمین خبردار شد؛ برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but your order was not found and nothing was recorded. Admin was alerted; contact support for a refund.', reply_markup: mainMenu(lang) });
+      return send({ text: fa ? '⚠️ پرداخت استارز دریافت شد ولی سفارشت پیدا نشد و چیزی ثبت نشد. ادمین خبردار شد؛ برای برگشت استارز با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but your order was not found and nothing was recorded. Admin was alerted; contact support for a refund.', reply_markup: mainMenu(lang, isAdminUser(user)) });
     }
     if (!validOrder) {
       const fa = lang === 'fa';
@@ -122,7 +124,7 @@ export default async function (payload) {
         await updateOrder(user.id, order.id, { telegramPaymentChargeId: payment.telegram_payment_charge_id ?? null });
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز سفارش ثبت نشد (منقضی/ناهماهنگ)\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}${user.username ? ' @' + user.username : ''}\n🔖 charge: ${payment.telegram_payment_charge_id ?? '—'}\nنیازمند بررسی و بازپرداخت دستی استارز.` }); } catch {}
       }
-      return send({ text: fa ? '❌ پرداخت با فاکتور مطابقت نداشت و سفارش پرداخت‌شده ثبت نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; the order was not marked paid. Admin was alerted; contact support.', reply_markup: mainMenu(lang) });
+      return send({ text: fa ? '❌ پرداخت با فاکتور مطابقت نداشت و سفارش پرداخت‌شده ثبت نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '❌ Payment did not match the invoice; the order was not marked paid. Admin was alerted; contact support.', reply_markup: mainMenu(lang, isAdminUser(user)) });
     }
     if (validOrder) {
       const wasPaid = order.status === 'paid';
@@ -136,7 +138,7 @@ export default async function (payload) {
       if (!order || order.status !== 'paid') {
         const fa = lang === 'fa';
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `🚨 پرداخت استارز ثبت نشد\n🧾 ${orderLabel(order)}\n⭐ ${payment.total_amount} Stars\n🆔 مشتری: ${user.id}\nنیازمند بررسی دستی.` }); } catch {}
-        return send({ text: fa ? '⚠️ پرداخت استارز دریافت شد ولی ثبت سفارش انجام نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but the order could not be recorded. Admin was alerted; contact support.', reply_markup: mainMenu(lang) });
+        return send({ text: fa ? '⚠️ پرداخت استارز دریافت شد ولی ثبت سفارش انجام نشد. ادمین خبردار شد؛ با پشتیبانی در تماس باش.' : '⚠️ Stars payment received but the order could not be recorded. Admin was alerted; contact support.', reply_markup: mainMenu(lang, isAdminUser(user)) });
       }
       // Admin notification: successful Stars payment only, once per order.
       if (!wasPaid) {
@@ -181,7 +183,7 @@ export default async function (payload) {
       const removal = await api.sendMessage({ chat_id: chatId, text: '⌨️', reply_markup: replyKeyboard() });
       if (removal?.message_id) await api.deleteMessage({ chat_id: chatId, message_id: removal.message_id });
     } catch { /* home must still open */ }
-    return api.sendPhoto({ chat_id: chatId, ...homeView(lang, user.first_name ?? '') });
+    return api.sendPhoto({ chat_id: chatId, ...homeView(lang, user.first_name ?? '', isAdminUser(user)) });
   };
 
   const views = {
@@ -222,7 +224,7 @@ export default async function (payload) {
 
   if (action === 'menu') return menu();
   if (!isAdmin && (action==='cart' && !await featureOn('cart')))
-    return send({text:lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.',reply_markup:mainMenu(lang)});
+    return send({text:lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.',reply_markup:mainMenu(lang, isAdminUser(user))});
   if (action && views[action]) return send(await views[action]());
 
   const commands = {
@@ -248,7 +250,8 @@ export default async function (payload) {
     const found = await getOrderByRef(user.id, id);
     return send(trackOrderView(found ? (await expirePendingOrders(user.id, [found]))[0] : null, lang));
   }
-  if (isAdmin && (command === '/admin' || command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/cancel' || command === '/deactivate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex' || command === '/links')) {
+  if (isAdmin && command === '/admin') return send(await handleAdminCallback('adm:home', user, chatId));
+  if (isAdmin && (command === '/stats' || command === '/orders' || command === '/broadcast' || command === '/refund' || command === '/activate' || command === '/cancel' || command === '/deactivate' || command === '/paid' || command === '/maintenance' || command === '/walletlock' || command === '/note' || command === '/notes' || command === '/blacklist' || command === '/audit' || command === '/tickets' || command === '/replyticket' || command === '/closeticket' || command === '/flag' || command === '/flags' || command === '/giftcard' || command === '/giftcards' || command === '/discountcode' || command === '/discountcodes' || command === '/vipgrant' || command === '/export' || command === '/rebuildindex' || command === '/links')) {
     const arg = text.slice(command.length).trim();
     if (command === '/walletlock') {
       const [uidRaw, stateRaw] = arg.split(/\s+/);
@@ -465,10 +468,10 @@ export default async function (payload) {
       '', 'دستورها: /orders · /paid #1 · /broadcast متن · /refund #1 · /activate #1 · /cancel #1 · /deactivate #1 · /maintenance on|off · /walletlock USER_ID on|off · /giftcard AMOUNT · /vipgrant USER_ID DAYS · /export orders|users'].join('\n') });
   }
   if (!isAdmin && (command==='/cart' && !await featureOn('cart')))
-    return send({text:lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.',reply_markup:mainMenu(lang)});
+    return send({text:lang==='fa'?'🛠️ این بخش موقتاً غیرفعاله.':'🛠️ This section is temporarily disabled.',reply_markup:mainMenu(lang, isAdminUser(user))});
   if (commands[command]) return send(await views[commands[command]]());
 
-  const plainLimit=async(name,limit,windowMs)=>{if(isAdmin)return true;const rl=await rateLimit(user.id,name,limit,windowMs);if(rl.ok)return true;await send({text:lang==='fa'?'⏳ تلاش‌ها زیاده؛ کمی بعد دوباره تلاش کن.':'⏳ Too many attempts; try again later.',reply_markup:mainMenu(lang)});return false;};
+  const plainLimit=async(name,limit,windowMs)=>{if(isAdmin)return true;const rl=await rateLimit(user.id,name,limit,windowMs);if(rl.ok)return true;await send({text:lang==='fa'?'⏳ تلاش‌ها زیاده؛ کمی بعد دوباره تلاش کن.':'⏳ Too many attempts; try again later.',reply_markup:mainMenu(lang, isAdminUser(user))});return false;};
   // Global input-state guard (Martin, 2026-12-25): plain text is a product
   // search ONLY when no prompt is active. Arming any prompt writes one
   // authoritative input-state; here it wins over every legacy waiting flag,
@@ -506,6 +509,13 @@ export default async function (payload) {
   // must never beat a newer ticket prompt just because its branch is
   // checked first or its clear has not propagated yet.
   const promptIs = (kind) => !inputState || inputState.kind === kind;
+  // Admin panel text prompts: only the admin's own input-state routes
+  // here; a non-admin can never arm one (callbacks are guarded too).
+  if (!command.startsWith('/') && !action && text && inputState?.kind === 'admin') {
+    if (!isAdmin) { await clearAllWaiting(user.id); return send({ text: lang==='fa'?'⛔ این بخش فقط برای ادمینه.':'⛔ Admins only.', reply_markup: mainMenu(lang, isAdminUser(user)) }); }
+    await clearLegacyWaiting(user.id);
+    return send(await handleAdminText(inputState, text, user));
+  }
   // An active discount-code prompt owns the next plain text, ahead of
   // every other prompt and the default product search: a code like
   // "Golden" must never be treated as a search query, even if a stale
@@ -516,38 +526,38 @@ export default async function (payload) {
       const product=shopProduct(tgWaiting?.productId);
       const targetWallet=isCryptoProduct(product)?normalizeCryptoWallet(text):isGramProduct(product)?normalizeTonWallet(text):null;
       const target=targetWallet?null:normalizeTelegramUsername(text);
-      if(!product||!tgWaiting?.method){await clearAllWaiting(user.id);return send({text:lang==='fa'?'❌ محصول پیدا نشد؛ دوباره از فروشگاه انتخاب کن.':'❌ Product not found.',reply_markup:mainMenu(lang)});}
+      if(!product||!tgWaiting?.method){await clearAllWaiting(user.id);return send({text:lang==='fa'?'❌ محصول پیدا نشد؛ دوباره از فروشگاه انتخاب کن.':'❌ Product not found.',reply_markup:mainMenu(lang, isAdminUser(user))});}
       if(!target&&!targetWallet)return send({text:isCryptoProduct(product)?(lang==='fa'?'❌ آدرس کیف پول معتبر نیست؛ آدرس مقصد رو بدون فاصله و دقیق بفرست.':'❌ Invalid wallet address; send the exact destination address with no spaces.'):isGramProduct(product)?(lang==='fa'?'❌ معتبر نیست. آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید. مثال: @username یا آدرس کیف پول TON':'❌ Enter the target account username or wallet address.'):(lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و 5 تا 32 کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username'),reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
       await clearAllWaiting(user.id);
       // No second confirmation: a valid username goes straight to payment.
       if(user.id!==ADMIN_CHAT_ID && !await featureOn('shop'))
-        return send({text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});
+        return send({text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang, isAdminUser(user))});
       const method=tgWaiting.method;
       if(isCryptoProduct(product)&&!['card','wallet','cart:wallet','cart:support'].includes(method))
-        return send({text:lang==='fa'?'🪙 ارز دیجیتال فقط با پرداخت ریالی (کارت‌به‌کارت یا کیف پول) فروخته می‌شه.':'🪙 Crypto is sold with rial payment only (card or wallet).',reply_markup:mainMenu(lang)});
+        return send({text:lang==='fa'?'🪙 ارز دیجیتال فقط با پرداخت ریالی (کارت‌به‌کارت یا کیف پول) فروخته می‌شه.':'🪙 Crypto is sold with rial payment only (card or wallet).',reply_markup:mainMenu(lang, isAdminUser(user))});
       if(isGramProduct(product)&&['ton','stars'].includes(method))
-        return send({text:lang==='fa'?'💎 گرام(تون) با تون یا استارز قابل پرداخت نیست؛ از فروشگاه کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.':'💎 Gram (TON) cannot be paid with TON or Stars.',reply_markup:mainMenu(lang)});
+        return send({text:lang==='fa'?'💎 گرام(تون) با تون یا استارز قابل پرداخت نیست؛ از فروشگاه کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.':'💎 Gram (TON) cannot be paid with TON or Stars.',reply_markup:mainMenu(lang, isAdminUser(user))});
       if(method==='trx')
-        return send({text:lang==='fa'?'🔴 پرداخت با ترون (TRX) فعلاً حذف شده. از فروشگاه یه روش دیگه انتخاب کن؛ تتر روی شبکه TON خودکار فعاله.':'🔴 Tron (TRX) payment is removed for now. Pick another method; USDT on TON is automatic.',reply_markup:mainMenu(lang)});
+        return send({text:lang==='fa'?'🔴 پرداخت با ترون (TRX) فعلاً حذف شده. از فروشگاه یه روش دیگه انتخاب کن؛ تتر روی شبکه TON خودکار فعاله.':'🔴 Tron (TRX) payment is removed for now. Pick another method; USDT on TON is automatic.',reply_markup:mainMenu(lang, isAdminUser(user))});
       if(method==='cart:wallet' || method==='cart:support'){
         const ids=await getCart(user.id);
         const items=ids.map(id=>shopProduct(id)).filter(Boolean);
-        if(!ids.length) return send({text:lang==='fa'?'🛒 سبد خریدت خالیه.':'🛒 Your cart is empty.',reply_markup:mainMenu(lang)});
+        if(!ids.length) return send({text:lang==='fa'?'🛒 سبد خریدت خالیه.':'🛒 Your cart is empty.',reply_markup:mainMenu(lang, isAdminUser(user))});
         const cartRate=items.every(x=>isFixedTomanProduct(x)) ? null : await getPricingRates();
         const r=method==='cart:wallet'
           ? await checkoutWallet(user,ids,cartRate,{targetUsername:target,targetWallet})
           : await checkoutSupport(user,ids,cartRate,{targetUsername:target,targetWallet});
         if(!r.ok) return send({text:r.code==='INSUFFICIENT'
           ? (lang==='fa'?'❌ موجودی کیف پول برای همه سبد کافی نیست؛ چیزی کم نشد.':'❌ Wallet balance is not enough for the whole cart; nothing was charged.')
-          : (lang==='fa'?'❌ خرید سبد انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Cart checkout failed and nothing was charged. Try again.'),reply_markup:mainMenu(lang)});
+          : (lang==='fa'?'❌ خرید سبد انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Cart checkout failed and nothing was charged. Try again.'),reply_markup:mainMenu(lang, isAdminUser(user))});
         if(method==='cart:wallet') for(const o of r.orders) await notifyPaidOrder(api,o,user);
         else for(const o of r.orders) await notifyPendingOrder(api,o,user);
         await clearCart(user.id);
-        return send({text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${orderLabel(o)} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`)].join('\n'),reply_markup:mainMenu(lang)});
+        return send({text:[lang==='fa'?'✅ سفارش‌های سبد ثبت شدن':'✅ Cart orders created','',...r.orders.map(o=>`🧾 ${orderLabel(o)} · ${lang==='fa'?o.nameFa:o.nameEn}${o.targetUsername?` · @${o.targetUsername}`:''}`)].join('\n'),reply_markup:mainMenu(lang, isAdminUser(user))});
       }
       const rate=isFixedTomanProduct(product) && method!=='usdt' && !(isPremiumProduct(product) && ['ton','stars'].includes(method)) ? null : await getPricingRates();
       if(isPremiumProduct(product) && ((method==='stars'||method==='usdt') && !rate?.usdToman || method==='ton' && !rate?.tonToman))
-        return send({text:lang==='fa'?'❌ نرخ لحظه‌ای برای این روش پرداخت در دسترس نیست؛ چند ثانیه بعد دوباره از فروشگاه بزن یا کارت‌به‌کارت/کیف پول رو انتخاب کن.':'❌ Live rate unavailable for this payment method; try again shortly.',reply_markup:mainMenu(lang)});
+        return send({text:lang==='fa'?'❌ نرخ لحظه‌ای برای این روش پرداخت در دسترس نیست؛ چند ثانیه بعد دوباره از فروشگاه بزن یا کارت‌به‌کارت/کیف پول رو انتخاب کن.':'❌ Live rate unavailable for this payment method; try again shortly.',reply_markup:mainMenu(lang, isAdminUser(user))});
       await cancelSupersededPending(user.id, product.id, target, method, targetWallet);
       if(method==='wallet'){
         const r=await checkoutWallet(user,[product.id],rate,{targetUsername:target,targetWallet});
@@ -555,7 +565,7 @@ export default async function (payload) {
           ? (lang==='fa'?'❌ موجودی کیف پولت کافی نیست؛ چیزی کم نشد. اول افزایش اعتبار بده یا روش دیگه‌ای انتخاب کن.':'❌ Wallet balance is insufficient; nothing was charged. Top up or pick another method.')
           : r.code==='PROMO_RESERVED'
           ? (lang==='fa'?'❌ کد تخفیف برای سفارش دیگه‌ای رزرو شده؛ چیزی کم نشد.':'❌ Discount code is reserved by another order; nothing was charged.')
-          : (lang==='fa'?'❌ خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Purchase failed and nothing was charged. Try again.'),reply_markup:mainMenu(lang)});
+          : (lang==='fa'?'❌ خرید انجام نشد و چیزی کم نشد. دوباره تلاش کن.':'❌ Purchase failed and nothing was charged. Try again.'),reply_markup:mainMenu(lang, isAdminUser(user))});
         await notifyPaidOrder(api,r.orders[0],user);
         return send(paymentSuccessView(r.orders[0],lang));
       }
@@ -567,7 +577,7 @@ export default async function (payload) {
       }
       if(!order) return send({text:isFixedTomanProduct(product)
         ? (lang==='fa'?'❌ سفارش ساخته نشد. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created. Try again shortly.')
-        : (lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.'),reply_markup:mainMenu(lang)});
+        : (lang==='fa'?'❌ سفارش ساخته نشد؛ نرخ لحظه‌ای در دسترس نیست. چند ثانیه بعد دوباره از فروشگاه بزن.':'❌ Order could not be created; live rate unavailable. Try again shortly.'),reply_markup:mainMenu(lang, isAdminUser(user))});
       if(method==='card'){
         const inv=await createCardGozarInvoice({amountToman:order.priceToman,reference:order.id,description:`ProBot order ${order.id}`});
         if(inv.ok){
@@ -620,7 +630,7 @@ export default async function (payload) {
       // Prompt was armed but its product no longer resolves: consume the
       // text as a discount-code attempt, never as a product search.
       await clearAllWaiting(user.id);
-      return send({ text: lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.', reply_markup: mainMenu(lang) });
+      return send({ text: lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.', reply_markup: mainMenu(lang, isAdminUser(user)) });
     }
   }
   // An active custom-Stars prompt owns the next text, even if a stale
@@ -672,8 +682,8 @@ export default async function (payload) {
       ALREADY_YOURS: lang==='fa'?'ℹ️ این کارت هدیه قبلاً به کیف پول خودت اضافه شده.':'ℹ️ Already redeemed to your wallet.',
       EXPIRED: lang==='fa'?'❌ این کارت هدیه منقضی شده.':'❌ This gift card has expired.',
       DISABLED: lang==='fa'?'🛠️ کارت هدیه موقتاً غیرفعاله.':'🛠️ Gift cards are temporarily disabled.', SELF: lang==='fa'?'ℹ️ کارتی که خودت ساختی رو نمی‌تونی استفاده کنی؛ کد رو به دوستت بده.':'ℹ️ You cannot redeem a card you created yourself; give the code to your friend.' }[r.code]
-      ?? (lang==='fa'?'❌ ثبت کارت هدیه انجام نشد. دوباره تلاش کن.':'❌ Could not redeem. Try again.'), reply_markup: mainMenu(lang) });
-    return send({ text: lang==='fa' ? `🎁 ${r.amountToman.toLocaleString('en-US')} تومان به کیف پولت اضافه شد. موجودی: ${r.balance.toLocaleString('en-US')} تومان` : `🎁 ${r.amountToman.toLocaleString('en-US')} Toman added to your wallet. Balance: ${r.balance.toLocaleString('en-US')} Toman`, reply_markup: mainMenu(lang) });
+      ?? (lang==='fa'?'❌ ثبت کارت هدیه انجام نشد. دوباره تلاش کن.':'❌ Could not redeem. Try again.'), reply_markup: mainMenu(lang, isAdminUser(user)) });
+    return send({ text: lang==='fa' ? `🎁 ${r.amountToman.toLocaleString('en-US')} تومان به کیف پولت اضافه شد. موجودی: ${r.balance.toLocaleString('en-US')} تومان` : `🎁 ${r.amountToman.toLocaleString('en-US')} Toman added to your wallet. Balance: ${r.balance.toLocaleString('en-US')} Toman`, reply_markup: mainMenu(lang, isAdminUser(user)) });
   }
   if (!command.startsWith('/') && !action && promptIs('ticket') && await getTicketWaiting(user.id)) {
     if(!await plainLimit('ticket-create',10,3600000))return;
@@ -772,6 +782,6 @@ export default async function (payload) {
     return runSearch(text);
   }
   if (payload.chat.type === 'private') {
-    return send({ text: t(lang).unknown, reply_markup: mainMenu(lang) });
+    return send({ text: t(lang).unknown, reply_markup: mainMenu(lang, isAdminUser(user)) });
   }
 }

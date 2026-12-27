@@ -1,6 +1,6 @@
 import { api, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME, CHANNELS } from '../lib/config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct, normalizeCryptoWallet, cryptoAmountFor, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES} from '../lib/shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct, normalizeCryptoWallet, cryptoAmountFor, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES, loadCatalog} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, currentPrices } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
@@ -169,6 +169,7 @@ async function handleApp(input, ctx) {
     const rl=await rateLimit(user.id, action==='promo:apply'?'promo-code':'gift-code',10,600000);
     if(!rl.ok)throw new EndpointError('تلاش‌ها زیاده؛ کمی بعد دوباره تلاش کن.',{code:'RATE_LIMITED'});
   }
+  await loadCatalog();
   const rates = await getPricingRates().catch(() => ({ usdToman: null, tonUsd: null, tonToman: null })); const rate = rates.usdToman;
 
   switch (action) {

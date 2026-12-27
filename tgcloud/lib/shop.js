@@ -103,9 +103,9 @@ export const PREMIUM_TOMAN_PRICES = { 'tg-premium-3m': 4000000, 'tg-premium-6m':
 export const isStarsProduct = (product) => product?.subcategory === 'tg-stars' && Number(product?.starsAmount) > 0;
 export const isGramProduct = (product) => product?.subcategory === 'tg-ton' && Number(product?.tonAmount) > 0;
 export const isPremiumProduct = (product) => product?.subcategory === 'tg-premium' && Number(PREMIUM_TOMAN_PRICES[product?.id]) > 0;
-export const isFixedTomanProduct = (product) => isStarsProduct(product) || isGramProduct(product) || isPremiumProduct(product);
+export const isFixedTomanProduct = (product) => Number(product?.priceTomanOverride) > 0 || isStarsProduct(product) || isGramProduct(product) || isPremiumProduct(product);
 // Undiscounted fixed Toman price, or null for rate-priced products.
-export const fixedTomanPrice = (product) => isPremiumProduct(product) ? PREMIUM_TOMAN_PRICES[product.id]
+export const fixedTomanPrice = (product) => Number(product?.priceTomanOverride) > 0 ? Math.round(Number(product.priceTomanOverride)) : isPremiumProduct(product) ? PREMIUM_TOMAN_PRICES[product.id]
   : isGramProduct(product) ? product.tonAmount * GRAM_TOMAN_EACH
   : isStarsProduct(product) ? product.starsAmount * STARS_TOMAN_EACH : null;
 export const isTelegramProduct = (product) => product?.category === 'telegram';
@@ -149,7 +149,7 @@ export const finalPriceTon = (product, tonUsd, discount = 0) => {
   return Math.round(base * (1 + SERVICE_MARGIN) * (1 - d / 100) * 10000) / 10000;
 };
 export const finalPriceUsd = (product, tonUsd = null) => {
-  if (isGramProduct(product) || isPremiumProduct(product)) return null; // fixed Toman; USD only via live rate where needed
+  if (Number(product?.priceTomanOverride) > 0 || isGramProduct(product) || isPremiumProduct(product)) return null; // fixed Toman; USD only via live rate where needed
   if (Number(product?.tonAmount) > 0)
     return Number(tonUsd) > 0 ? Math.round(product.tonAmount * tonUsd * (1 + SERVICE_MARGIN) * 100) / 100 : null;
   return Math.round(product.priceUsd * (1 + SERVICE_MARGIN) * 100) / 100;
@@ -711,3 +711,155 @@ export const popularProducts = () => POPULAR_PRODUCT_IDS.map((id) => shopProduct
 export const isProductAvailable = (product) => product?.available === true;
 export const categoryHasAvailableProducts = (category, subcategory = null) =>
   shopProducts(category, subcategory).some(isProductAvailable);
+
+
+// ---- Admin-managed catalog overlay (Martin, 2026-12-27) ----
+// Built-in products stay in code; admin edits/additions/deletions live in
+// one KV record and are merged into SHOP_PRODUCTS in place on every entry
+// point (loadCatalog), so bot, Mini App, inline and checkout all see the
+// same catalog. Existing orders keep their immutable snapshots.
+const BASE_PRODUCTS = SHOP_PRODUCTS.map((p) => ({ ...p }));
+const CATALOG_KEY = 'admin:catalog:v1';
+const emptyCatalog = () => ({ custom: [], overrides: {}, deleted: [], updatedAt: null });
+const cleanText = (v, max) => String(v ?? '').trim().slice(0, max);
+export function sanitizeCustomProduct(input = {}) {
+  const category = cleanText(input.category, 40);
+  if (!shopCategory(category) || category === 'telegram' || category === 'aihub' || category.startsWith('coin-')) return null;
+  const nameFa = cleanText(input.nameFa, 120), nameEn = cleanText(input.nameEn || input.nameFa, 120);
+  if (!nameFa || !nameEn) return null;
+  const priceUsd = Number(input.priceUsd), priceTomanOverride = Math.round(Number(input.priceTomanOverride) || 0);
+  if (!(priceTomanOverride > 0) && !(priceUsd > 0 && priceUsd <= 100000)) return null;
+  const id = cleanText(input.id, 48).toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  if (!/^cust-[a-z0-9][a-z0-9-]{2,42}$/.test(id)) return null;
+  return {
+    id, category, nameFa, nameEn,
+    priceUsd: priceTomanOverride > 0 ? null : Math.round(priceUsd * 100) / 100,
+    ...(priceTomanOverride > 0 ? { priceTomanOverride } : {}),
+    sold: 0, available: input.available !== false, custom: true,
+    durationMonths: Math.max(0, Math.min(60, Math.floor(Number(input.durationMonths) || 1))),
+    slaHours: 24, badges: [],
+    descriptionFa: cleanText(input.descriptionFa || 'اشتراک رسمی، فعال‌سازی توسط ما.', 800),
+    descriptionEn: cleanText(input.descriptionEn || input.descriptionFa || 'Official subscription, activated by us.', 800),
+    warrantyFa: cleanText(input.warrantyFa || 'اگه فعال نشد، مبلغ کامل برمی‌گرده.', 300),
+    warrantyEn: cleanText(input.warrantyEn || 'Full refund if activation fails.', 300),
+    formatFa: cleanText(input.formatFa || 'فعال‌سازی روی اکانت شما', 200),
+    formatEn: cleanText(input.formatEn || 'Activation on your account', 200),
+    details: [],
+  };
+}
+const OVERRIDE_FIELDS = ['nameFa','nameEn','descriptionFa','descriptionEn','warrantyFa','warrantyEn','formatFa','formatEn','category','priceUsd','priceTomanOverride','available','durationMonths'];
+export function sanitizeProductOverride(base, patch = {}) {
+  if (!base || !patch || typeof patch !== 'object') return null;
+  const out = {};
+  for (const f of OVERRIDE_FIELDS) {
+    if (!(f in patch)) continue;
+    const v = patch[f];
+    if (['nameFa','nameEn'].includes(f)) { const x = cleanText(v, 120); if (!x) return null; out[f] = x; }
+    else if (f.startsWith('description')) out[f] = cleanText(v, 800);
+    else if (f.startsWith('warranty')) out[f] = cleanText(v, 300);
+    else if (f.startsWith('format')) out[f] = cleanText(v, 200);
+    else if (f === 'category') {
+      // Special products (Stars/Gram/Premium/crypto/API) keep their
+      // category: moving them would break target/payment routing.
+      if (base.subcategory) continue;
+      const c = cleanText(v, 40);
+      if (!shopCategory(c) || c === 'telegram' || c === 'aihub' || c.startsWith('coin-')) return null;
+      out.category = c;
+    }
+    else if (f === 'priceUsd') { const n = Number(v); if (!(n > 0 && n <= 100000)) return null; out.priceUsd = Math.round(n * 100) / 100; out.priceTomanOverride = null; }
+    else if (f === 'priceTomanOverride') { const n = Math.round(Number(v) || 0); if (!(n > 0 && n <= 1000000000)) return null; out.priceTomanOverride = n; }
+    else if (f === 'available') out.available = v === true;
+    else if (f === 'durationMonths') out.durationMonths = Math.max(0, Math.min(60, Math.floor(Number(v) || 0)));
+  }
+  return out;
+}
+function applyCatalog(cat) {
+  const deleted = new Set(Array.isArray(cat?.deleted) ? cat.deleted : []);
+  const overrides = cat?.overrides && typeof cat.overrides === 'object' ? cat.overrides : {};
+  const merged = [];
+  for (const base of BASE_PRODUCTS) {
+    if (deleted.has(base.id)) continue;
+    const patch = overrides[base.id];
+    merged.push(patch ? { ...base, ...patch, id: base.id, subcategory: base.subcategory, starsAmount: base.starsAmount, tonAmount: base.tonAmount, cryptoSymbol: base.cryptoSymbol, cryptoUsdValue: base.cryptoUsdValue, apiCompany: base.apiCompany, apiInputPer1M: base.apiInputPer1M, apiOutputPer1M: base.apiOutputPer1M } : { ...base });
+  }
+  for (const raw of Array.isArray(cat?.custom) ? cat.custom.slice(0, 100) : []) {
+    const p = sanitizeCustomProduct(raw);
+    if (p && !deleted.has(p.id) && !merged.some((x) => x.id === p.id)) merged.push(p);
+  }
+  SHOP_PRODUCTS.splice(0, SHOP_PRODUCTS.length, ...merged);
+  return merged;
+}
+export async function loadCatalog() {
+  try {
+    const v = await kv.get(CATALOG_KEY);
+    return applyCatalog(v && typeof v === 'object' ? v : emptyCatalog());
+  } catch { return applyCatalog(emptyCatalog()); }
+}
+export async function getCatalogState() {
+  try { const v = await kv.get(CATALOG_KEY); return v && typeof v === 'object' ? { ...emptyCatalog(), ...v } : emptyCatalog(); }
+  catch { return emptyCatalog(); }
+}
+async function mutateCatalog(fn) {
+  const l = await withLock('admin:catalog', async () => {
+    let cur;
+    try { cur = await kv.get(CATALOG_KEY); } catch { return null; }
+    const cat = cur && typeof cur === 'object' ? { ...emptyCatalog(), ...cur } : emptyCatalog();
+    const next = fn(cat);
+    if (!next) return null;
+    next.updatedAt = Date.now();
+    if (JSON.stringify(next).length > 60000) return null;
+    try { await kv.set(CATALOG_KEY, next); } catch { return null; }
+    applyCatalog(next);
+    return next;
+  }, { retries: 25 });
+  return l.ok ? l.value : null;
+}
+export async function adminAddProduct(input) {
+  const p = sanitizeCustomProduct(input);
+  if (!p) return null;
+  const cat = await mutateCatalog((c) => {
+    if (c.custom.length >= 100 || BASE_PRODUCTS.some((x) => x.id === p.id) || c.custom.some((x) => x.id === p.id)) return null;
+    c.custom = [...c.custom, p]; c.deleted = c.deleted.filter((id) => id !== p.id);
+    return c;
+  });
+  return cat ? shopProduct(p.id) : null;
+}
+export async function adminUpdateProduct(id, patch) {
+  await loadCatalog();
+  const current = shopProduct(id);
+  if (!current) return null;
+  const clean = sanitizeProductOverride(current, patch);
+  if (!clean || !Object.keys(clean).length) return null;
+  const cat = await mutateCatalog((c) => {
+    const ci = c.custom.findIndex((x) => x.id === id);
+    if (ci >= 0) {
+      const merged = sanitizeCustomProduct({ ...c.custom[ci], ...clean, id });
+      if (!merged) return null;
+      c.custom = c.custom.map((x, i) => i === ci ? merged : x);
+    } else {
+      if (!BASE_PRODUCTS.some((x) => x.id === id)) return null;
+      c.overrides = { ...c.overrides, [id]: { ...(c.overrides[id] ?? {}), ...clean } };
+      if (c.overrides[id].priceTomanOverride === null) delete c.overrides[id].priceTomanOverride;
+    }
+    return c;
+  });
+  return cat ? shopProduct(id) : null;
+}
+export async function adminDeleteProduct(id) {
+  const cat = await mutateCatalog((c) => {
+    if (c.custom.some((x) => x.id === id)) { c.custom = c.custom.filter((x) => x.id !== id); return c; }
+    if (!BASE_PRODUCTS.some((x) => x.id === id)) return null;
+    if (!c.deleted.includes(id)) c.deleted = [...c.deleted, id];
+    return c;
+  });
+  return !!cat;
+}
+export async function adminRestoreProduct(id) {
+  const cat = await mutateCatalog((c) => {
+    c.deleted = c.deleted.filter((x) => x !== id);
+    if (c.overrides[id]) { const o = { ...c.overrides }; delete o[id]; c.overrides = o; }
+    return c;
+  });
+  return !!cat;
+}
+export const baseProduct = (id) => BASE_PRODUCTS.find((p) => p.id === id) ?? null;

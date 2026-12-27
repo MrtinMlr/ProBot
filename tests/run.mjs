@@ -2697,4 +2697,66 @@ await test('stars packs + English digits 2026-12-27: format, fa/ar input accepte
   const sent = __test.apiCalls.filter(c=>['sendMessage','sendPhoto'].includes(c.name)).at(-1);
   assert.match(sent.payload.caption ?? sent.payload.text ?? '', /500 استارز تلگرام/, 'Arabic digit custom stars opens product');
 });
+
+await test('admin panel: blue home button admin-only, product CRUD, wallet, security', async () => {
+  // Home: single full-width blue admin button at the very bottom, admins only.
+  const adminRows = mainMenu('fa', true).inline_keyboard;
+  assert.deepEqual(adminRows.at(-1), [{ text: '🛠️ پنل ادمین', callback_data: 'adm:home', style: 'primary' }], 'admin button bottom single blue');
+  assert.ok(!mainMenu('fa', false).inline_keyboard.flat().some(b => b.callback_data === 'adm:home'), 'non-admin home has no admin button');
+  assert.ok(!mainMenu('fa').inline_keyboard.flat().some(b => b.callback_data === 'adm:home'), 'default home has no admin button');
+  const tap = (data, id = ADMIN_CHAT_ID) => callbackHandler({ id: 'cbAdm', data, from: { id, first_name: 'A' }, message: { chat: { id, type: 'private' }, message_id: 1 } });
+  const msg = (text, id = ADMIN_CHAT_ID) => messageHandler({ chat: { id, type: 'private' }, from: { id, first_name: 'A' }, text });
+  const lastText = (id = ADMIN_CHAT_ID) => __test.apiCalls.filter(c => ['sendMessage','editMessageText','sendPhoto'].includes(c.name) && c.payload.chat_id === id).at(-1)?.payload.text ?? __test.apiCalls.filter(c => c.name === 'sendPhoto' && c.payload.chat_id === id).at(-1)?.payload.caption ?? '';
+  // Non-admin forged adm: callback is denied server-side, panel never renders.
+  __test.apiCalls.length = 0;
+  await tap('adm:home', 555001);
+  assert.match(lastText(555001), /فقط برای ادمینه/, 'non-admin adm callback denied');
+  assert.ok(!__test.apiCalls.some(c => JSON.stringify(c.payload).includes('adm:products')), 'panel buttons never sent to non-admin');
+  // Non-admin admin text state cannot route.
+  __test.store.set('input-state:555001', { kind: 'admin', action: 'broadcast', at: Date.now() });
+  await msg('سلام همگانی', 555001);
+  assert.match(lastText(555001), /فقط برای ادمینه/, 'non-admin admin prompt denied');
+  // Add product wizard end to end.
+  await tap('adm:add'); await msg('محصول تست ادمین'); await msg('Admin Test Product');
+  await tap('adm:cat:add:chatgpt'); await tap('adm:addprice:toman'); await msg('500000');
+  await msg('توضیحات محصول تست'); await tap('adm:addskip'); await msg('1');
+  assert.match(lastText(), /محصول جدید/, 'add wizard reaches confirm');
+  await tap('adm:addconfirm');
+  const custom = SHOP_PRODUCTS.find(p => p.nameFa === 'محصول تست ادمین');
+  assert.ok(custom && custom.custom && custom.priceTomanOverride === 500000, 'custom product persisted in catalog');
+  assert.equal(priceTomanFor(custom, null), 500000, 'fixed toman price needs no rate');
+  assert.ok(searchProducts('محصول تست').some(p => p.id === custom.id), 'custom product searchable');
+  // Mini App + inline see it.
+  const ctx = { initData: { user: { id: 555002, username: 'buyerx', first_name: 'B' } } };
+  const cat = await appEndpoint({ action: 'catalog', category: 'chatgpt', pageSize: 60 }, ctx);
+  assert.ok(cat.products.some(p => p.id === custom.id && p.priceToman === 500000), 'custom product in miniapp catalog');
+  __test.fetchHandler = async () => jsonResponse(tgjuPayload(100000000));
+  __test.apiCalls.length = 0;
+  await inlineHandler({ id: 'iq-adm', query: 'محصول تست', offset: '' });
+  assert.ok(__test.apiCalls.find(c => c.name === 'answerInlineQuery').payload.results.some(r => r.title.includes('محصول تست')), 'custom product in inline');
+  // Edit built-in price + description (override), order snapshot price follows.
+  await tap('adm:product:chatgpt-plus');
+  await tap('adm:edit:priceTomanOverride'); await msg('1234567');
+  assert.equal(shopProduct('chatgpt-plus').priceTomanOverride, 1234567, 'price override applied');
+  assert.equal(priceTomanFor(shopProduct('chatgpt-plus'), null), 1234567);
+  await tap('adm:edit:descriptionFa'); await msg('توضیحات ویرایش‌شده');
+  assert.equal(shopProduct('chatgpt-plus').descriptionFa, 'توضیحات ویرایش‌شده', 'description override applied');
+  // Delete hides everywhere; restore brings the original back.
+  await tap('adm:delete:ask'); await tap('adm:delete:yes');
+  assert.equal(shopProduct('chatgpt-plus'), null, 'deleted product gone from catalog');
+  assert.ok(!searchProducts('چت‌جی‌پی‌تی پلاس').some(p => p.id === 'chatgpt-plus'), 'deleted product not searchable');
+  await tap('adm:restore:chatgpt-plus');
+  assert.ok(shopProduct('chatgpt-plus'), 'restored product back');
+  assert.equal(shopProduct('chatgpt-plus').priceTomanOverride, undefined, 'restore clears overrides');
+  // Wallet adjust from panel.
+  __test.store.set('wallet:555003', { balance: 100000, topups: [], ledger: [], locked: false });
+  await tap('adm:user:555003'); await tap('adm:wallet:add'); await msg('250000');
+  assert.equal(await getBalance(555003), 350000, 'admin wallet credit applied');
+  await tap('adm:wallet:sub'); await msg('50000');
+  assert.equal(await getBalance(555003), 300000, 'admin wallet debit applied');
+  // Dashboard renders.
+  await tap('adm:home');
+  assert.match(lastText(), /پنل ادمین پروبات/, 'dashboard renders');
+});
+
 console.log(`TESTS PASS (${passed})`);
