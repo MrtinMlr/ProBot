@@ -199,6 +199,7 @@ async function handleApp(input, ctx) {
       let list;
       if (q) list = searchProducts(q, 60);
       else if (input.category === 'popular') list = popularProducts();
+      else if (input.category === 'all') list = SHOP_PRODUCTS;
       else if (input.category === 'aihub') list = shopProducts('aihub');
       else if (String(input.category ?? '').startsWith('api:')) list = shopProducts('aihub', String(input.category).slice(4));
       else if (String(input.category ?? '').startsWith('group:')) list = groupProducts(String(input.category).slice(6));
@@ -213,7 +214,7 @@ async function handleApp(input, ctx) {
       if (input.sort === 'priceAsc') list = [...list].sort((a, b) => (finalPriceUsd(a, rates.tonUsd) ?? Infinity) - (finalPriceUsd(b, rates.tonUsd) ?? Infinity));
       if (input.sort === 'priceDesc') list = [...list].sort((a, b) => (finalPriceUsd(b, rates.tonUsd) ?? -Infinity) - (finalPriceUsd(a, rates.tonUsd) ?? -Infinity));
       const [sold, favorites] = await Promise.all([soldCounts(), getFavorites(user.id)]);
-      const pg = paginate(list, Number(input.page) || 0, Math.min(60, Math.max(1, Number(input.pageSize) || 60)));
+      const pg = paginate(list, Number(input.page) || 0, Math.min(200, Math.max(1, Number(input.pageSize) || 60)));
       const withRatings = await Promise.all(pg.items.map(async (p) => ({ ...p, _rating: await productReviews(p.id).catch(() => null) })));
       return { ok: true, usdToman: rate, tonUsd: rates.tonUsd, tonToman: rates.tonToman, products: withRatings.map((p) => pub(p, rates, sold, favorites)), page: pg.page, totalPages: pg.totalPages, total: pg.total };
     }
@@ -319,18 +320,21 @@ async function handleApp(input, ctx) {
         const lockRes=await withLock(`cardgozar:order:${order.id}`,async()=>{
           const fresh=await getOrder(user.id,order.id);
           if(fresh?.cardgozarInvoiceId)return{existing:fresh};
+          if(fresh?.cardgozarCreatingAt&&Date.now()-fresh.cardgozarCreatingAt<45000)return{creating:true};
+          await updateOrder(user.id,order.id,{cardgozarCreatingAt:Date.now()}).catch(()=>null);
           const inv=await createCardGozarInvoice({amountToman:order.priceToman,reference:order.id,description:`ProBot order ${order.id}`});
           if(!inv.ok)return{inv};
-          const attached=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
+          const attached=await updateOrder(user.id,order.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null,cardgozarCreatingAt:null});
           return{inv,attached};
-        },{retries:0,ttlMs:20000,staleMs:7000});
+        },{retries:0,ttlMs:60000,staleMs:45000});
         if(lockRes.ok&&lockRes.value.existing)return{ok:true,order:orderPub(lockRes.value.existing),paymentUrl:normalizeCardGozarPaymentUrl(lockRes.value.existing.cardgozarPaymentUrl,lockRes.value.existing.cardgozarInvoiceId),cardgozar:true};
+        if(lockRes.ok&&lockRes.value.creating)return{ok:true,order:orderPub(order),cardgozar:true,cardgozarError:'LOCKED'};
         if(lockRes.ok&&lockRes.value.inv?.ok)return{ok:true,order:orderPub(lockRes.value.attached??{...order,paymentMethod:'card',cardgozarInvoiceId:lockRes.value.inv.invoiceId,cardgozarPaymentUrl:lockRes.value.inv.paymentUrl}),paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
         // Invoice creation failed: keep the real provider reason for the
         // admin instead of silently pretending support is the flow.
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 سفارش: ${orderLabel(order)}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
-        await updateOrder(user.id, order.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() } });
+        await updateOrder(user.id, order.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() }, cardgozarCreatingAt: null });
         return { ok: true, order: orderPub(order), cardgozar: true, cardgozarError: inv.code };
       }
       if (method === 'ton' && order.status === 'pending_payment') {
@@ -389,16 +393,19 @@ async function handleApp(input, ctx) {
         const lockRes=await withLock(`cardgozar:topup:${topup.id}`,async()=>{
           const fresh=await getTopup(user.id,topup.id);
           if(fresh?.cardgozarInvoiceId)return{existing:fresh};
+          if(fresh?.cardgozarCreatingAt&&Date.now()-fresh.cardgozarCreatingAt<45000)return{creating:true};
+          await updateTopup(user.id,topup.id,{cardgozarCreatingAt:Date.now()}).catch(()=>null);
           const inv=await createCardGozarInvoice({amountToman:topup.amountToman,reference:topup.id,description:`ProBot wallet top-up ${topup.id}`});
           if(!inv.ok)return{inv};
-          const attached=await updateTopup(user.id,topup.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null});
+          const attached=await updateTopup(user.id,topup.id,{paymentMethod:'card',cardgozarInvoiceId:inv.invoiceId,cardgozarPaymentUrl:inv.paymentUrl,cardgozarAmountRials:inv.amountRials,cardgozarFinalAmountRials:inv.finalAmountRials,cardgozarError:null,cardgozarCreatingAt:null});
           return{inv,attached};
-        },{retries:0,ttlMs:20000,staleMs:7000});
+        },{retries:0,ttlMs:60000,staleMs:45000});
         if(lockRes.ok&&lockRes.value.existing)return{ok:true,topup:lockRes.value.existing,paymentUrl:normalizeCardGozarPaymentUrl(lockRes.value.existing.cardgozarPaymentUrl,lockRes.value.existing.cardgozarInvoiceId),cardgozar:true};
+        if(lockRes.ok&&lockRes.value.creating)return{ok:true,topup,cardgozar:true,cardgozarError:'LOCKED'};
         if(lockRes.ok&&lockRes.value.inv?.ok)return{ok:true,topup:lockRes.value.attached??{...topup,paymentMethod:'card',cardgozarInvoiceId:lockRes.value.inv.invoiceId,cardgozarPaymentUrl:lockRes.value.inv.paymentUrl},paymentUrl:lockRes.value.inv.paymentUrl,cardgozar:true};
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 شارژ: ${topup.id}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
-        await updateTopup(user.id, topup.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() } });
+        await updateTopup(user.id, topup.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() }, cardgozarCreatingAt: null });
         return { ok: true, topup, cardgozar: true, cardgozarError: inv.code };
       }
       if (input.method === 'ton' && topup.status === 'pending_payment') {
@@ -431,9 +438,22 @@ async function handleApp(input, ctx) {
           // No stored invoice: create one so the user gets a real pay
           // link + check flow instead of a support dead-end.
           if (order.status === 'pending_payment' && order.priceToman) {
-            const inv = await createCardGozarInvoice({ amountToman: order.priceToman, reference: order.id, description: `ProBot order ${order.id}` });
+            // Same lock+claim as order:create (audit 2026-12-27): this
+            // path previously minted invoices with no lock at all.
+            const lockRes = await withLock(`cardgozar:order:${order.id}`, async () => {
+              const fresh = await getOrder(user.id, order.id);
+              if (fresh?.cardgozarInvoiceId) return { existing: fresh };
+              if (fresh?.cardgozarCreatingAt && Date.now() - fresh.cardgozarCreatingAt < 45000) return { creating: true };
+              await updateOrder(user.id, order.id, { cardgozarCreatingAt: Date.now() }).catch(() => null);
+              const inv = await createCardGozarInvoice({ amountToman: order.priceToman, reference: order.id, description: `ProBot order ${order.id}` });
+              if (!inv.ok) await updateOrder(user.id, order.id, { cardgozarCreatingAt: null }).catch(() => null);
+              return { inv };
+            }, { retries: 0, ttlMs: 60000, staleMs: 45000 });
+            if (lockRes.ok && lockRes.value.existing) return { ok: true, paid: false, code: 'INVOICE_EXISTS', order: orderPub(lockRes.value.existing), paymentUrl: normalizeCardGozarPaymentUrl(lockRes.value.existing.cardgozarPaymentUrl, lockRes.value.existing.cardgozarInvoiceId), profile: await profile(user) };
+            if (!lockRes.ok || lockRes.value.creating) return { ok: true, paid: false, code: 'LOCKED', order: orderPub(order), profile: await profile(user) };
+            const inv = lockRes.value.inv;
             if (inv.ok) {
-              const attached = await updateOrder(user.id, order.id, { paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials, cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null });
+              const attached = await updateOrder(user.id, order.id, { paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials, cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null, cardgozarCreatingAt: null });
               return { ok: true, paid: false, code: 'INVOICE_CREATED', order: orderPub(attached ?? { ...order, paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl }), paymentUrl: inv.paymentUrl, profile: await profile(user) };
             }
             return { ok: true, paid: false, code: inv.code, order: orderPub(order), profile: await profile(user) };
@@ -454,9 +474,20 @@ async function handleApp(input, ctx) {
       if (topup.status === 'paid') return { ok: true, paid: true, topup, profile: await profile(user) };
       if (!topup.cardgozarInvoiceId) {
         if (topup.status === 'pending_payment') {
-          const inv = await createCardGozarInvoice({ amountToman: topup.amountToman, reference: topup.id, description: `ProBot wallet top-up ${topup.id}` });
+          const lockRes = await withLock(`cardgozar:topup:${topup.id}`, async () => {
+            const fresh = await getTopup(user.id, topup.id);
+            if (fresh?.cardgozarInvoiceId) return { existing: fresh };
+            if (fresh?.cardgozarCreatingAt && Date.now() - fresh.cardgozarCreatingAt < 45000) return { creating: true };
+            await updateTopup(user.id, topup.id, { cardgozarCreatingAt: Date.now() }).catch(() => null);
+            const inv = await createCardGozarInvoice({ amountToman: topup.amountToman, reference: topup.id, description: `ProBot wallet top-up ${topup.id}` });
+            if (!inv.ok) await updateTopup(user.id, topup.id, { cardgozarCreatingAt: null }).catch(() => null);
+            return { inv };
+          }, { retries: 0, ttlMs: 60000, staleMs: 45000 });
+          if (lockRes.ok && lockRes.value.existing) return { ok: true, paid: false, code: 'INVOICE_EXISTS', topup: lockRes.value.existing, paymentUrl: normalizeCardGozarPaymentUrl(lockRes.value.existing.cardgozarPaymentUrl, lockRes.value.existing.cardgozarInvoiceId), profile: await profile(user) };
+          if (!lockRes.ok || lockRes.value.creating) return { ok: true, paid: false, code: 'LOCKED', topup, profile: await profile(user) };
+          const inv = lockRes.value.inv;
           if (inv.ok) {
-            const attached = await updateTopup(user.id, topup.id, { paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials, cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null });
+            const attached = await updateTopup(user.id, topup.id, { paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials, cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null, cardgozarCreatingAt: null });
             return { ok: true, paid: false, code: 'INVOICE_CREATED', topup: attached ?? { ...topup, paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl }, paymentUrl: inv.paymentUrl, profile: await profile(user) };
           }
           return { ok: true, paid: false, code: inv.code, topup, profile: await profile(user) };

@@ -13,7 +13,7 @@ import { checkoutWallet, checkoutSupport, refundOrder, activateOrder } from '../
 import { addToCart, getCartResult, toggleFavorite, getRecentViewed, recordRecentView, maintenanceOn, setMaintenance } from '../tgcloud/lib/extras.js';
 import { setPromoApplied } from '../tgcloud/lib/orders.js';
 import { api } from 'sdk';
-import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopComingSoonView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
+import { statusLabel, trackOrderView, purchasesView, termsView, cartView, topupsView, shopAiHubView, invoiceView, shopView, shopGroupView, shopComingSoonView, allProductsView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, shopProductView, favoritesView, inviteView, promoView, navRow, searchResultsView, cardGozarOrderView, cardGozarTopupView, mainMenu, homeView, profileView, profileGroupView, supportView, addFundsView, replyKeyboard, telegramTargetPromptView, paymentSuccessView } from '../tgcloud/lib/menu.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import callbackHandler from '../tgcloud/handlers/callback_query.js';
 import preCheckoutHandler from '../tgcloud/handlers/pre_checkout_query.js';
@@ -636,8 +636,12 @@ await test('catalog groups: API inside AI first green, groups -> brands -> plans
   assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers']);
   const shopBtns = shopView('fa').reply_markup.inline_keyboard.flat();
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:aihub'), 'API keys not on catalog top anymore');
-  for (const g of ['ai','social','tools','virtualnumbers'])
+  for (const g of ['ai','virtualnumbers'])
     assert.ok(shopBtns.some(b=>b.callback_data===`shop:group:${g}`), g);
+  // Martin 2026-12-27: Social/Tools/Coming-soon buttons gone, products kept.
+  for (const gone of ['shop:group:social','shop:group:tools','shop:coming'])
+    assert.ok(!shopBtns.some(b=>b.callback_data===gone), 'catalog button removed: '+gone);
+  assert.ok(shopBtns.some(b=>b.callback_data==='shop:all'), 'all products button');
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:chatgpt'), 'brands not flat in catalog');
   assert.deepEqual(brandsInGroup('ai').map(c=>c.id).slice(0,4), ['chatgpt','claude','gemini','grok']);
   for (const b of ['lovable','antigravity','huggingface','muse']) assert.ok(brandsInGroup('ai').some(c=>c.id===b), b);
@@ -906,7 +910,7 @@ await test('recently viewed: max 2 green paired side-by-side in catalog above ca
   const recent = (await getRecentViewed(uid)).map(id=>shopProduct(id)).filter(Boolean);
   const rows = shopView('fa', recent).reply_markup.inline_keyboard;
   const idx = (data) => rows.findIndex(r=>r.some(b=>b.callback_data===data));
-  const ent = idx('shop:group:social'), cart = idx('cart');
+  const ent = idx('shop:group:ai'), cart = idx('cart');
   assert.ok(ent >= 0 && cart > ent);
   const recentRows = rows.slice(ent+1, cart);
   assert.equal(recentRows.length, 1, 'one paired recent row between groups and cart/favorites');
@@ -914,30 +918,30 @@ await test('recently viewed: max 2 green paired side-by-side in catalog above ca
   for (const b of recentRows[0]) assert.equal(b.style, 'success', 'green');
   assert.deepEqual(recentRows[0].map(b=>b.callback_data),
     ['shop:product:netflix-standard','shop:product:claude-pro']);
-  // Catalog layout (Martin 2026-12-26, corrected same day): Telegram
-  // direct button with a SEPARATE Coming soon button beside it; Tools
-  // keeps its own name; Social + Tools side by side; Telegram still
-  // inside Social.
+  // Catalog layout (Martin 2026-12-27): no Social/Tools/Coming-soon
+  // buttons; All products beside Telegram; products of the removed
+  // groups still listed in All and reachable by search.
   const flat = rows.flat();
   assert.ok(flat.some(b=>b.callback_data==='shop:cat:telegram' && /تلگرام/.test(b.text)), 'telegram button in catalog');
-  assert.ok(brandsInGroup('social').some(c=>c.id==='telegram'), 'telegram still inside social');
+  for (const gone of ['shop:group:social','shop:group:tools','shop:coming'])
+    assert.ok(!flat.some(b=>b.callback_data===gone), 'removed catalog button: '+gone);
   const tgRow = rows.find(r=>r.some(b=>b.callback_data==='shop:cat:telegram'));
-  assert.deepEqual(tgRow.map(b=>b.callback_data).sort(), ['shop:cat:telegram','shop:coming'], 'coming soon is its own button beside telegram');
-  assert.match(tgRow.find(b=>b.callback_data==='shop:coming').text, /به‌زودی/);
-  const stRow = rows.find(r=>r.some(b=>b.callback_data==='shop:group:social'));
-  assert.deepEqual(stRow.map(b=>b.callback_data).sort(), ['shop:group:social','shop:group:tools'], 'social+tools side by side');
-  assert.match(stRow.find(b=>b.callback_data==='shop:group:tools').text, /ابزارها/, 'tools label restored');
-  assert.doesNotMatch(stRow.find(b=>b.callback_data==='shop:group:tools').text, /به‌زودی/, 'tools is not renamed coming soon');
-  // Coming soon page lists product-less brands (virtual numbers) with
-  // notify pages behind each.
-  const coming = shopComingSoonView('fa');
-  const comingBtns = coming.reply_markup.inline_keyboard.flat();
-  assert.ok(comingBtns.some(b=>b.callback_data==='shop:cat:vn-usa'), 'coming soon lists virtual-number brands');
-  assert.ok(!comingBtns.some(b=>b.callback_data==='shop:cat:chatgpt'), 'live brands not in coming soon');
-  // Mini App: tools chip label back, separate coming chip, decluttered card.
+  assert.deepEqual(tgRow.map(b=>b.callback_data).sort(), ['shop:all','shop:cat:telegram'], 'all products beside telegram');
+  const all1 = await allProductsView('fa', 0);
+  assert.match(all1.text, /همه محصولات/);
+  let seenAll = [];
+  for (let pg = 0; pg < 30; pg++) {
+    const v = await allProductsView('fa', pg);
+    seenAll.push(...v.reply_markup.inline_keyboard.flat().map(b=>b.callback_data));
+    if (!v.reply_markup.inline_keyboard.flat().some(b=>b.callback_data===`shop:all:${pg+1}`)) break;
+  }
+  assert.ok(seenAll.includes('shop:product:spotify-individual'), 'social product kept in all');
+  assert.ok(seenAll.some(c=>String(c).startsWith('shop:product:notion')), 'tools product kept in all');
+  // Mini App: no social/tools/coming chips, All chip instead.
   const html = (await import('node:fs')).readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
-  assert.ok(!html.includes("g.id==='tools'?'🛠️ به‌زودی'"), 'miniapp tools chip not renamed');
-  assert.ok(html.includes("{id:'coming',name:'⏳ به‌زودی'}"), 'miniapp separate coming soon chip');
+  assert.ok(html.includes("filter(g=>!['social','tools'].includes(g.id))"), 'miniapp social/tools chips removed');
+  assert.ok(html.includes("{id:'all',name:'🛍️ همه محصولات'}"), 'miniapp all chip');
+  assert.ok(!html.includes("id:'coming'") && !html.includes('comingSoonSection'), 'miniapp coming chip removed');
   assert.ok(!html.includes('قیمت نهایی با ۱۰٪ سود'), 'no margin wording on product card');
   // handler records a view on product tap
   await callbackHandler({ id:'cbR', data:'shop:product:duolingo-super', from:{id:uid,first_name:'M'}, message:{chat:{id:uid},message_id:1} });
@@ -2460,7 +2464,8 @@ await test('miniapp order cancel + admin cancel/deactivate + profile expiry', as
 
 await test('miniapp header: logo, no rate pill; admin button above loyalty', async () => {
   const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
-  assert.ok(html.includes('src="logo.png"'), 'PB logo in header');
+  assert.ok(html.includes('src="data:image/webp;base64,'), 'logo embedded (live logo.png was 404)');
+  assert.ok(!html.includes('src="logo.png"'), 'header logo not dependent on missing file');
   assert.ok(!html.includes('ratePill') && !html.includes('ratepill'), 'no rate pill markup/css/js');
   assert.ok(!html.includes('دلار آزاد</small>'), 'no free-dollar header label');
   const profile = html.slice(html.indexOf('function viewProfile()'));
@@ -2468,7 +2473,7 @@ await test('miniapp header: logo, no rate pill; admin button above loyalty', asy
   const loyaltyAt = profile.indexOf('سطح وفاداری');
   const infoAt = profile.indexOf('شناسه تلگرام');
   assert.ok(infoAt > -1 && adminAt > infoAt && adminAt < loyaltyAt, 'admin button under user info, above loyalty');
-  assert.equal((html.match(/پنل ادمین/g) || []).length, 2, 'admin button in profile and sidebar');
+  assert.equal((html.match(/پنل ادمین/g) || []).length, 3, 'admin button in profile+sidebar + admin error text');
   assert.ok(html.includes("adminConfirm('cancel'") && html.includes("adminConfirm('deactivate'"), 'admin cancel/deactivate buttons');
   assert.ok(html.includes('cancelOrderConfirm'), 'customer cancel button');
 });
@@ -2588,5 +2593,25 @@ await test('inline mode: product search/share, empty=popular, deep link button',
   call = __test.apiCalls.find((c) => c.name === 'answerInlineQuery');
   assert.equal(call.payload.results.length, 0);
   assert.ok(call.payload.button?.start_parameter, 'no-result button into bot');
+});
+await test('audit 2026-12-27: admin retry, asset preflight, node22, cardgozar claim, timeout note, catalog all', async () => {
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('adminError') && html.includes('پنل ادمین بارگذاری نشد') && html.includes('onclick="loadAdmin()"'), 'admin error page with retry, not eternal skeleton');
+  assert.ok(html.includes('!adminError&&!adminLoading'), 'no admin reload loop');
+  assert.ok(html.includes('سفارش یا شارژ تکراری'), 'timeout warns money action may be done');
+  const deploy = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
+  assert.ok(deploy.includes('gram-banner.jpg logo.png'), 'asset preflight covers gram + logo');
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.ok(ci.includes('node-version: 22') && !ci.includes('node-version: 20'), 'CI node unified with deploy');
+  for (const f of ['../tgcloud/handlers/callback_query.js','../tgcloud/endpoints/app.js']) {
+    const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.ok(!src.includes('staleMs:7000'), f+': no 7s cardgozar stale steal');
+    assert.ok(src.includes('staleMs:45000') && src.includes('cardgozarCreatingAt'), f+': lock + creating claim');
+  }
+  const uid = 920001, ctx = { initData: { user: { id: uid, username: 'alluser', first_name: 'A' } } };
+  const all = await appEndpoint({ action: 'catalog', category: 'all', pageSize: 200 }, ctx);
+  assert.equal(all.total, SHOP_PRODUCTS.length, 'catalog all returns every product');
+  assert.ok(all.products.some(p=>p.id==='spotify-individual'), 'social product in miniapp all');
+  assert.ok(all.products.some(p=>String(p.id).startsWith('notion')), 'tools product in miniapp all');
 });
 console.log(`TESTS PASS (${passed})`);

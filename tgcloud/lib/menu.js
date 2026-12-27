@@ -1,5 +1,5 @@
 import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL, GRAM_BANNER_URL } from './config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isGramProduct, isStarsProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, SHOP_PRODUCTS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isGramProduct, isStarsProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts, orderLabel } from './orders.js';
 import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -401,7 +401,7 @@ export async function shopAiHubView(lang='fa'){
 }
 export function shopTelegramView(lang='fa'){
  const fa=lang==='fa'; const rows=TELEGRAM_SUBCATEGORIES.map(c=>[cb(`${c.icon} ${fa?c.nameFa:c.name}`,`shop:tgsub:${c.id}`,'primary')]);
- rows.push(navRow(lang,'shop:group:social'));
+ rows.push(navRow(lang,'shop'));
  return {text:fa?'✈️ تلگرام\n\nیه بخش رو انتخاب کن:':'✈️ Telegram\n\nPick a section:',reply_markup:{inline_keyboard:rows}};
 }
 export async function shopTelegramStarsView(lang='fa'){
@@ -468,16 +468,15 @@ export function shopView(lang = 'fa', recentProducts = []) {
   const rows = [
     [cb(fa?'🔎 جستجو':'🔎 Search', 'shop:search', 'success'), cb(fa?'🔥 محبوب‌ها':'🔥 Popular', 'shop:popular', 'success')],
   ];
-  // Telegram keeps its place inside Social, but also gets a direct
-  // catalog button (Martin, 2026-12-26). Coming soon is its OWN button
-  // next to Telegram; Tools keeps its own name (Martin corrected the
-  // earlier relabel the same day). Social + Tools side by side below.
-  rows.push([cb(fa?'⏳ به‌زودی':'⏳ Coming soon', 'shop:coming', 'primary'), cb(fa?'✈️ تلگرام':'✈️ Telegram', 'shop:cat:telegram', 'primary')]);
+  // Martin (2026-12-27): no Social / Tools / Coming-soon catalog
+  // buttons. Their products stay reachable via All products, search,
+  // popular, recent and favorites; old buttons in old messages keep
+  // working in the handler.
+  rows.push([cb(fa?'\U0001F6CD\uFE0F \u0647\u0645\u0647 \u0645\u062D\u0635\u0648\u0644\u0627\u062A':'\U0001F6CD\uFE0F All products', 'shop:all', 'primary'), cb(fa?'\u2708\uFE0F \u062A\u0644\u06AF\u0631\u0627\u0645':'\u2708\uFE0F Telegram', 'shop:cat:telegram', 'primary')]);
   const groupBtn = (g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary');
   const byId = Object.fromEntries(SHOP_GROUPS.map((g) => [g.id, g]));
   // RTL: the second button in a row renders on the right.
   rows.push([byId.virtualnumbers, byId.ai].filter(Boolean).map(groupBtn));
-  rows.push([byId.tools, byId.social].filter(Boolean).map(groupBtn));
   // Last viewed (max 2): one paired side-by-side row, not two full rows.
   const recent = (recentProducts ?? []).slice(0, 2);
   if (recent.length) rows.push(recent.map((p) => cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')));
@@ -896,6 +895,21 @@ export async function searchResultsView(query, products, lang = 'fa', page = 0) 
 }
 export async function popularView(products, lang = 'fa') {
   return shopProductListView(lang === 'fa' ? '🔥 محصولات محبوب' : '🔥 Popular products', products, lang, 'shop');
+}
+export async function allProductsView(lang = 'fa', page = 0) {
+  const fa = lang === 'fa';
+  const pg = paginate(SHOP_PRODUCTS, page, SEARCH_PAGE_SIZE);
+  const title = fa ? `\U0001F6CD\uFE0F \u0647\u0645\u0647 \u0645\u062D\u0635\u0648\u0644\u0627\u062A (${SHOP_PRODUCTS.length})${pg.totalPages > 1 ? ` \u00B7 \u0635\u0641\u062D\u0647 ${pg.page + 1} \u0627\u0632 ${pg.totalPages}` : ''}`
+    : `\U0001F6CD\uFE0F All products (${SHOP_PRODUCTS.length})${pg.totalPages > 1 ? ` \u00B7 page ${pg.page + 1} of ${pg.totalPages}` : ''}`;
+  const v = await shopProductListView(title, pg.items, lang, 'shop');
+  if (pg.totalPages > 1) {
+    const prev = cb(fa ? '\u2B05\uFE0F \u0642\u0628\u0644\u06CC' : '\u2B05\uFE0F Prev', `shop:all:${pg.page - 1}`, 'primary');
+    const next = cb(fa ? '\u0628\u0639\u062F\u06CC \u27A1\uFE0F' : 'Next \u27A1\uFE0F', `shop:all:${pg.page + 1}`, 'primary');
+    const row = pg.hasPrev && pg.hasNext ? [prev, next] : pg.hasNext ? [next] : [prev];
+    const rows = v.reply_markup.inline_keyboard;
+    rows.splice(rows.length - 1, 0, row);
+  }
+  return v;
 }
 export function trackOrderView(order, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang);

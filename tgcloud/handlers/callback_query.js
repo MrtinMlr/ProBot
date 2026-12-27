@@ -4,7 +4,7 @@ import {
   helpView, settingsView, shopView, shopGroupView, shopComingSoonView, shopCategoryView, shopAiHubView, shopTelegramView, shopTelegramStarsView, shopTelegramGramView, shopTelegramPremiumView, starsCustomPromptView, gramCustomPromptView, shopProductListView, shopProductView, replyKeyboard,
   addFundsView, purchasesView, invoiceView, promoPromptView, paymentInstructionsView, cardGozarOrderView, cardGozarTopupView, tonOrderView, tonTopupView, usdtOrderView, usdtTopupView, starsInvoiceView, starsStatusView, starsForUsd, topupsView, promoView,
   apiKeyView, infoView, topupCustomView, topupInvoiceView, topupStarsView, topupStatusView, topupInstructionsView,
-  searchPromptView, searchResultsView, popularView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
+  searchPromptView, searchResultsView, popularView, allProductsView, trackOrderView, faqView, cartView, watchlistView, watchTargetPromptView, ledgerView, maintenanceView, termsView, aboutView, favoritesView, ticketPromptView, ticketsView, renewalsView, reviewPickView, spinView, giftCardView, giftPromptView, giftCreateView, giftCreatePromptView, vipView, systemStatusView, invoiceTextView, telegramTargetPromptView, paymentSuccessView,
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
@@ -71,7 +71,7 @@ async function attachCardGozarOrder(order0, user) {
   const l=await withLock(`cardgozar:order:${order0?.id}`,async()=>{
     const order=await getOrder(user.id,order0.id)??order0;
     return attachCardGozarOrderInner(order,user);
-  },{retries:0,ttlMs:20000,staleMs:7000});
+  },{retries:0,ttlMs:60000,staleMs:45000});
   if(l.ok)return l.value;
   // Another tap may have attached the invoice while this one was locked
   // out; show that existing link instead of a dead create button.
@@ -83,6 +83,11 @@ async function attachCardGozarOrderInner(order, user) {
   if (!order || order.status !== 'pending_payment' || !order.priceToman)
     return { record: null, error: { code: 'INVALID_ORDER' } };
   if (order.cardgozarInvoiceId) return { record: { ...order, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(order.cardgozarPaymentUrl, order.cardgozarInvoiceId) }, error: null };
+  // Persistent creating-claim (audit 2026-12-27): even if the KV lock
+  // is stolen after staleMs, a second runtime that sees a fresh claim
+  // must not mint a duplicate invoice; it reports LOCKED instead.
+  if (order.cardgozarCreatingAt && Date.now() - order.cardgozarCreatingAt < 45000) return { record: order, error: { code: 'LOCKED' } };
+  await updateOrder(user.id, order.id, { cardgozarCreatingAt: Date.now() }).catch(() => null);
   const inv = await createCardGozarInvoice({
     amountToman: order.priceToman, reference: order.id,
     description: `ProBot order ${order.id}`,
@@ -91,14 +96,14 @@ async function attachCardGozarOrderInner(order, user) {
     void notifyCardGozarError('order', order, user, inv);
     const record = await updateOrder(user.id, order.id, {
       paymentMethod: 'card',
-      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() },
+      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() }, cardgozarCreatingAt: null,
     });
     return { record: record ?? order, error: inv };
   }
   const patch = {
     paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
     cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
-    cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
+    cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null, cardgozarCreatingAt: null,
   };
   const record = await updateWithRetry(() => updateOrder(user.id, order.id, patch));
   // The invoice exists at the provider even if the KV write lost: never
@@ -109,7 +114,7 @@ async function attachCardGozarTopup(topup0, user) {
   const l=await withLock(`cardgozar:topup:${topup0?.id}`,async()=>{
     const topup=await getTopup(user.id,topup0.id)??topup0;
     return attachCardGozarTopupInner(topup,user);
-  },{retries:0,ttlMs:20000,staleMs:7000});
+  },{retries:0,ttlMs:60000,staleMs:45000});
   if(l.ok)return l.value;
   const fresh=await getTopup(user.id,topup0.id).catch(()=>null);
   if(fresh?.cardgozarInvoiceId)return{record:{...fresh,cardgozarPaymentUrl:normalizeCardGozarPaymentUrl(fresh.cardgozarPaymentUrl,fresh.cardgozarInvoiceId)},error:null};
@@ -119,6 +124,8 @@ async function attachCardGozarTopupInner(topup, user) {
   if (!topup || topup.status !== 'pending_payment')
     return { record: null, error: { code: 'INVALID_TOPUP' } };
   if (topup.cardgozarInvoiceId) return { record: { ...topup, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(topup.cardgozarPaymentUrl, topup.cardgozarInvoiceId) }, error: null };
+  if (topup.cardgozarCreatingAt && Date.now() - topup.cardgozarCreatingAt < 45000) return { record: topup, error: { code: 'LOCKED' } };
+  await updateTopup(user.id, topup.id, { cardgozarCreatingAt: Date.now() }).catch(() => null);
   const inv = await createCardGozarInvoice({
     amountToman: topup.amountToman, reference: topup.id,
     description: `ProBot wallet top-up ${topup.id}`,
@@ -127,14 +134,14 @@ async function attachCardGozarTopupInner(topup, user) {
     void notifyCardGozarError('topup', topup, user, inv);
     const record = await updateTopup(user.id, topup.id, {
       paymentMethod: 'card',
-      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() },
+      cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() }, cardgozarCreatingAt: null,
     });
     return { record: record ?? topup, error: inv };
   }
   const patch = {
     paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId,
     cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials,
-    cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null,
+    cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null, cardgozarCreatingAt: null,
   };
   const record = await updateWithRetry(() => updateTopup(user.id, topup.id, patch));
   return { record: record ?? { ...topup, ...patch }, error: record ? null : { code: 'UPDATE_FAILED' } };
@@ -296,6 +303,7 @@ export default async function (payload) {
     ledger: async () => { const w = await getWallet(user.id); return ledgerView(w.ledger ?? [], w.balance, lang); },
     'shop:search': async () => { await setSearchWaiting(user.id); return searchPromptView(lang); },
     'shop:popular': () => popularView(popularProducts(), lang),
+    'shop:all': () => allProductsView(lang, 0),
     'lang:toggle': () => settingsView(lang),
     terms: () => termsView(lang), about: () => aboutView(lang),
     favorites: () => favoritesView(user.id, lang, 'shop'),
@@ -325,6 +333,11 @@ export default async function (payload) {
       // keyboard; Telegram only swaps it on a newly sent message.
       await api.sendMessage({ chat_id: chatId, text: t(lang).langChanged, reply_markup: replyKeyboard(lang) });
     }
+    return;
+  }
+  const allPageM = /^shop:all:(\d+)$/.exec(data);
+  if (allPageM) {
+    try { await editMessageText({ chat_id: chatId, message_id: messageId, ...(await allProductsView(lang, Number(allPageM[1]))) }); } catch {}
     return;
   }
   const searchPageM = /^search:page:(\d+)$/.exec(data);

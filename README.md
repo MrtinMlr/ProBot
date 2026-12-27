@@ -88,6 +88,11 @@ reconciliation/analytics/expiry view. These mitigate races; they do not
 make KV atomic: two independent runtimes can still both pass a lock check,
 and there are no timers in serverless for lock renewal. A transactional
 database remains the production upgrade path for serious financial volume.
+CardGozar invoice creation holds a 60s lock (stealable only after 45s)
+plus a persistent `cardgozarCreatingAt` claim on the order/top-up, so a
+stolen lock alone cannot mint a duplicate invoice inside that window;
+the Mini App timeout does not cancel a server operation, so money
+actions warn the user to check orders/profile before retrying.
 GitHub Actions deploy additionally needs `TGCLOUD_TOKEN` in the exact
 `app<id>:<secret>` CLI format; a malformed secret fails `tgcloud push`
 even when CI is green.
