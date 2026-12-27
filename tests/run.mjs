@@ -2813,4 +2813,21 @@ await test('audit batch 2026-12-27: discount delete, user link, atomic kv, byte 
   }
 });
 
+await test('audit 2026-12-28: wallet atomic lock, utf8 bytes, gram embed, discount disable-first', async () => {
+  const walletSrc = readFileSync(new URL('../tgcloud/lib/wallet.js', import.meta.url), 'utf8');
+  assert.ok(walletSrc.includes('withLock(name,fn'), 'wallet lock delegates to atomic withLock');
+  assert.ok(!walletSrc.includes("kv.set(key,{owner"), 'old get/set wallet lock gone');
+  assert.ok(walletSrc.includes('kvBytes(w)'), 'utf8 byte size');
+  // Persian ledger notes: UTF-8 bytes > code units, still capped.
+  __test.store.set('wallet:960004', { balance: 5, locked: false, topups: [], ledger: Array.from({ length: 300 }, (_, i) => ({ id: 'TX' + i, type: 'credit', amountToman: 1, note: 'م'.repeat(300), at: Date.now() })) });
+  await creditWallet(960004, 1, 'utf8-check', 'credit');
+  assert.ok(new TextEncoder().encode(JSON.stringify(__test.store.get('wallet:960004'))).length <= 49000);
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(!html.includes('gram-banner.jpg'), 'no repo-missing gram file ref in miniapp');
+  assert.ok(html.includes('BANNERS.gram'), 'embedded gram banner used');
+  const shopSrc = readFileSync(new URL('../tgcloud/lib/shop.js', import.meta.url), 'utf8');
+  assert.ok(shopSrc.indexOf('active:false,deletedAt') < shopSrc.indexOf('saveReservations(c,[])'), 'discount disabled before cleanup');
+  assert.ok(!shopSrc.includes('saveReservations(c,[]).catch'), 'reservation errors not swallowed');
+});
+
 console.log(`TESTS PASS (${passed})`);

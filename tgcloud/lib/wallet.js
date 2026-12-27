@@ -1,6 +1,6 @@
 import { kv } from 'sdk';
 import { setInputState } from './inputstate.js';
-import { pruneToBytes, KV_BYTE_BUDGET } from './reliability.js';
+import { pruneToBytes, KV_BYTE_BUDGET, kvBytes, withLock } from './reliability.js';
 
 // Wallet: balance (toman) + top-up records, one kv entry per user.
 const key = (uid) => `wallet:${uid}`;
@@ -54,25 +54,12 @@ export async function getWallet(uid) {
   } catch { return { balance: 0, topups: [], ledger: [], locked: false, error: true }; }
 }
 
-// Wallet lock: local + atomic kv.add when available (see reliability).
-const _local=new Set();
-// Same approach as reliability.withLock: atomic add/CAS when present, verify-after-
-// write only narrows the race. Short wallet sections retry briefly so a
-// concurrent legitimate op waits instead of silently losing its update.
+// Wallet lock delegates to reliability.withLock: atomic kv.add acquire,
+// CAS steal/release, owner-token fallback only on old runtimes. Retries
+// let a concurrent legitimate op wait instead of losing its update.
 async function withWalletLock(name,fn){
- for(let attempt=0;attempt<25;attempt++){
-  if(_local.has(name)){try{await kv.get('lock:yield')}catch{return null}continue}
-  _local.add(name);
-  const key=`lock:${name}`,owner=randomId('LK');
-  try{const cur=await kv.get(key);
-   if(cur&&cur.expiresAt>Date.now()){try{await kv.get('lock:yield')}catch{return null}continue}
-   await kv.set(key,{owner,expiresAt:Date.now()+15000});
-   const verify=await kv.get(key);
-   if(verify?.owner!==owner)continue;
-   return await fn();
-  }catch{return null}finally{_local.delete(name);try{const c=await kv.get(key);if(c?.owner===owner)await kv.set(key,null)}catch{}}
- }
- return null;
+ const r=await withLock(name,fn,{ttlMs:15000,retries:25});
+ return r.ok?r.value:null;
 }
 
 // Global charge-id registry: one Telegram charge can credit exactly one record.
@@ -103,12 +90,18 @@ async function saveWallet(uid, w) {
   w.ledger = (w.ledger ?? []).slice(0, MAX_LEDGER);
   // Byte cap (KV 64KB): shed oldest ledger first, then oldest settled
   // top-ups; pending top-ups are never pruned (money in flight).
-  const size = () => JSON.stringify(w).length;
+  const size = () => kvBytes(w); // UTF-8 bytes, not UTF-16 code units (Persian text)
   while (size() > KV_BYTE_BUDGET && w.ledger.length > 1) w.ledger.pop();
   while (size() > KV_BYTE_BUDGET && w.topups.length > 1) {
     const i = [...w.topups].map((x, j) => [x, j]).reverse().find(([x]) => x.status !== 'pending_payment')?.[1];
     if (i == null) break;
     w.topups.splice(i, 1);
+  }
+  if (size() > KV_BYTE_BUDGET) {
+    // Protected records alone overflow: shed ledger entirely, then fail
+    // closed rather than write a value KV will reject/corrupt.
+    w.ledger = [];
+    if (size() > KV_BYTE_BUDGET) throw new Error('WALLET_TOO_LARGE');
   }
   await kv.set(key(uid), w);
   return w;
@@ -140,6 +133,7 @@ async function createTopupInner(user, amountToman, usdTomanRate, stars) {
   const now = Date.now();
   // Persist expiry of stale pending top-ups so they stop counting/displaying as pending.
   for (const x of w.topups) if (isExpired(x)) { x.status = 'expired'; x.expiredAt = now; }
+  if (w.topups.filter((x) => x.status === 'pending_payment' && !isExpired(x)).length >= 20) return null; // cap protected records
   const dup = w.topups.find((x) => x.amountToman === amountToman && x.status === 'pending_payment' && now - x.createdAt < 60000);
   if (dup) return dup;
   const topup = {

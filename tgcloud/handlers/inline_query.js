@@ -25,7 +25,7 @@ export function inlineResults(products, rates, botUsername) {
       id: p.id.slice(0, 64),
       title: p.nameFa,
       description: `${price} · ${p.subcategory==='crypto'?'ارسال دستی به کیف پول شما بعد از پرداخت ریالی':'فعال‌سازی روی اکانت شما'}`,
-      thumbnail_url: p.subcategory==='tg-ton'?GRAM_BANNER_URL:p.subcategory==='tg-stars'?STARS_BANNER_URL:p.subcategory==='tg-premium'?PREMIUM_BANNER_URL:p.category==='telegram'?TELEGRAM_BANNER_URL:`${MINI_APP_URL}logo.png`,
+      thumbnail_url: p.subcategory==='tg-ton'?`${MINI_APP_URL}catalog-banner.jpg`:p.subcategory==='tg-stars'?STARS_BANNER_URL:p.subcategory==='tg-premium'?PREMIUM_BANNER_URL:p.category==='telegram'?TELEGRAM_BANNER_URL:`${MINI_APP_URL}logo.png`,
       input_message_content: {
         message_text: [
           `🛍 ${p.nameFa}`,

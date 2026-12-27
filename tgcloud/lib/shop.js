@@ -247,21 +247,19 @@ export async function deleteAdminDiscountCode(code){
  const c=normalizeDiscountCode(code);if(!c||/^(REF|WINBACK|PROMO)-/.test(c))return false;
  const locked=await withLock(`discount:${c}`,async()=>{
   const existing=await adminDiscountEntry(c);if(!existing)return false;
-  // Deactivate + remove from the admin list; reservations for pending
-  // orders are released so quota is not held by a dead code. Orders
-  // already paid keep their snapshot (redeem claim stays).
-  try{
-   if(typeof kv.delete==='function')await kv.delete(adminDiscountKey(c));
-   else await kv.set(adminDiscountKey(c),{...existing,active:false,deletedAt:Date.now()});
-  }catch{return false}
-  await saveReservations(c,[]).catch(()=>{});
+  // Disable first: from here the code cannot validate even if a later
+  // step fails; no step error is swallowed, and a retry resumes cleanup
+  // because the disabled record still exists until the final delete.
+  try{await kv.set(adminDiscountKey(c),{...existing,active:false,deletedAt:Date.now()})}catch{return false}
+  try{await saveReservations(c,[])}catch{return false}
   const listLock=await withLock('admin-discount-codes',async()=>{
    const v=await kv.get('admin-discount-codes');
    if(v!=null&&!Array.isArray(v))return false;
-   const arr=(Array.isArray(v)?v:[]).filter(x=>x!==c);
-   await kv.set('admin-discount-codes',arr);return true;
+   await kv.set('admin-discount-codes',(Array.isArray(v)?v:[]).filter(x=>x!==c));return true;
   },{retries:25});
-  return listLock.ok;
+  if(!listLock.ok||listLock.value!==true)return false;
+  try{if(typeof kv.delete==='function')await kv.delete(adminDiscountKey(c))}catch{return false}
+  return true;
  },{retries:25});
  return locked.ok&&locked.value===true;
 }

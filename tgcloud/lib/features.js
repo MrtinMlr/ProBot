@@ -4,7 +4,7 @@ import { creditWallet, debitWallet, debitWalletClawback, refundWallet, getBalanc
 import { getOrder, orderLabel } from './orders.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
-import { withLock, pruneToBytes } from './reliability.js';
+import { withLock, pruneToBytes, kvBytes } from './reliability.js';
 import { setInputState } from './inputstate.js';
 
 // Round-5 audit features. Everything here is kv-backed and fail-soft for
@@ -112,7 +112,7 @@ export async function createTicket(user, text, orderId = null) {
   const body = String(text ?? '').trim().slice(0, 1500);
   if (!body) return null;
   const ticket = { id: randomId('TK'), userId: user.id, username: user.username ?? null, orderId, text: body, status: 'open', replies: [], createdAt: Date.now() };
-  const saved=await lockedList(TICKETS_KEY,async(list)=>{list.unshift(ticket);return{list:pruneToBytes(list.slice(0,2000),48000,(t)=>t.status==='open'),value:true};});
+  const saved=await lockedList(TICKETS_KEY,async(list)=>{const open=list.filter(t=>t.status==='open');if(kvBytes(open)+kvBytes(ticket)>44000)return{save:false,value:false};list.unshift(ticket);return{list:pruneToBytes(list.slice(0,2000),48000,(t)=>t.status==='open'),value:true};});
   if(saved!==true)return null;
   await lockedList(`tickets:${user.id}`,async(mine)=>{mine.unshift(ticket.id);return{list:mine.slice(0,200),value:true};});
   return ticket;
