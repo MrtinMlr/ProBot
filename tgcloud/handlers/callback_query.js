@@ -8,7 +8,7 @@ import {
 } from '../lib/menu.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
 import { referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct } from '../lib/shop.js';
+import { shopCategory, shopGroup, groupOfBrand, aiSubcategory, shopProducts, shopProduct, isNotified, toggleNotify, popularProducts, isProductAvailable, telegramSubcategory, searchProducts, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct } from '../lib/shop.js';
 import { getCart, addToCart, removeFromCart, clearCart, getWatchlist, removeWatch, evaluateWatchlist, setSearchWaiting, setWatchWaiting, setStarsWaiting, setGramWaiting, registerKnownUser, firstSeen, maintenanceOn, loyaltyFor, toggleFavorite, getFavorites, getRecentViewed, recordRecentView, getLastSearchQuery } from '../lib/extras.js';
 import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
@@ -416,10 +416,10 @@ export default async function (payload) {
     const ids=await getCart(user.id);
     const method=data.endsWith('wallet')?'wallet':'support';
     const items=ids.map(id=>shopProduct(id)).filter(Boolean);
-    const tgItem=items.find(x=>isTelegramProduct(x));
+    const tgItem=items.find(x=>isTelegramProduct(x)) ?? items.find(x=>isCryptoProduct(x));
     const ownTarget=data.startsWith('cart:self:') ? normalizeTelegramUsername(user.username) : null;
     if (!ids.length) view=await cartView([], lang, await getBalance(user.id));
-    else if (tgItem && !ownTarget) {
+    else if (tgItem && (!ownTarget || isCryptoProduct(tgItem))) {
       // Telegram items in a cart need a target account too; never create
       // a paid order with nobody to deliver to.
       await setTgTargetWaiting(user.id,{method:`cart:${method}`,productId:tgItem.id});
@@ -732,6 +732,16 @@ export default async function (payload) {
   if(pay && isGramProduct(shopProduct(pay[2])) && ['ton','stars'].includes(pay[1])){
     view={text:lang==='fa'?'💎 گرام(تون) با تون یا استارز قابل پرداخت نیست؛ کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.':'💎 Gram (TON) cannot be paid with TON or Stars; choose card, wallet or USDT.',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};
     await show(view); return;
+  }
+  if(pay && isCryptoProduct(shopProduct(pay[2])) && !['card','wallet'].includes(pay[1])){
+    view={text:lang==='fa'?'🪙 ارز دیجیتال فقط با پرداخت ریالی (کارت‌به‌کارت یا کیف پول) فروخته می‌شه.':'🪙 Crypto is sold with rial payment only (card or wallet).',reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${pay[2]}`)]}};
+    await show(view); return;
+  }
+  if(pay && isProductAvailable(shopProduct(pay[2])) && isCryptoProduct(shopProduct(pay[2]))){
+    await setTgTargetWaiting(user.id,{method:pay[1],productId:pay[2]});
+    view=telegramTargetPromptView(shopProduct(pay[2]),lang,pay[1],null);
+    try{await editMessageText({ chat_id: chatId, message_id: messageId, ...view });}catch{try{await api.sendMessage({chat_id:chatId,...view});}catch{}}
+    return;
   }
   if(pay && isProductAvailable(shopProduct(pay[2])) && isTelegramProduct(shopProduct(pay[2])) && !targetUsername){
     await setTgTargetWaiting(user.id,{method:pay[1],productId:pay[2]});

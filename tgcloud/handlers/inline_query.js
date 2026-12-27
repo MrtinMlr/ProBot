@@ -2,7 +2,7 @@ import { api } from 'sdk';
 import { searchProducts, popularProducts, priceTomanFor, finalPriceUsd, isProductAvailable } from '../lib/shop.js';
 import { getPricingRates } from '../lib/rates.js';
 import { getBotUsername } from '../lib/user.js';
-import { MINI_APP_URL } from '../lib/config.js';
+import { MINI_APP_URL, GRAM_BANNER_URL, TELEGRAM_BANNER_URL, STARS_BANNER_URL, PREMIUM_BANNER_URL } from '../lib/config.js';
 
 // Inline mode (Martin, 2026-12-26): typing @PromplyBot <query> in ANY chat
 // searches the shop; picking a result shares a product card whose button
@@ -24,8 +24,8 @@ export function inlineResults(products, rates, botUsername) {
       type: 'article',
       id: p.id.slice(0, 64),
       title: p.nameFa,
-      description: `${price} · فعال‌سازی روی اکانت شما`,
-      thumbnail_url: `${MINI_APP_URL}logo.png`,
+      description: `${price} · ${p.subcategory==='crypto'?'ارسال دستی به کیف پول شما بعد از پرداخت ریالی':'فعال‌سازی روی اکانت شما'}`,
+      thumbnail_url: p.subcategory==='tg-ton'?GRAM_BANNER_URL:p.subcategory==='tg-stars'?STARS_BANNER_URL:p.subcategory==='tg-premium'?PREMIUM_BANNER_URL:p.category==='telegram'?TELEGRAM_BANNER_URL:`${MINI_APP_URL}logo.png`,
       input_message_content: {
         message_text: [
           `🛍 ${p.nameFa}`,

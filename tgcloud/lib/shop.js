@@ -56,6 +56,16 @@ export const SHOP_CATEGORIES = [
   { id: 'vn-uae', icon: '🇦🇪', name: 'UAE', nameFa: 'امارات' },
   { id: 'vn-canada', icon: '🇨🇦', name: 'Canada', nameFa: 'کانادا' },
   { id: 'vn-spain', icon: '🇪🇸', name: 'Spain', nameFa: 'اسپانیا' },
+  { id: 'coin-ton', icon: '💎', name: 'Gram (TON)', nameFa: 'گرام(تون)' },
+  { id: 'coin-usdt', icon: '🟢', name: 'Tether (USDT)', nameFa: 'تتر (USDT)' },
+  { id: 'coin-btc', icon: '₿', name: 'Bitcoin (BTC)', nameFa: 'بیت‌کوین (BTC)' },
+  { id: 'coin-eth', icon: 'Ξ', name: 'Ethereum (ETH)', nameFa: 'اتریوم (ETH)' },
+  { id: 'coin-trx', icon: '🔺', name: 'Tron (TRX)', nameFa: 'ترون (TRX)' },
+  { id: 'coin-bnb', icon: '🟡', name: 'BNB', nameFa: 'بی‌ان‌بی (BNB)' },
+  { id: 'coin-sol', icon: '◎', name: 'Solana (SOL)', nameFa: 'سولانا (SOL)' },
+  { id: 'coin-doge', icon: 'Ð', name: 'Dogecoin (DOGE)', nameFa: 'دوج‌کوین (DOGE)' },
+  { id: 'coin-xrp', icon: '✕', name: 'XRP', nameFa: 'ریپل (XRP)' },
+  { id: 'coin-ltc', icon: 'Ł', name: 'Litecoin (LTC)', nameFa: 'لایت‌کوین (LTC)' },
 ];
 
 export const shopCategory = (id) => SHOP_CATEGORIES.find((c) => c.id === id) ?? null;
@@ -69,6 +79,9 @@ export const SHOP_GROUPS = [
   { id: 'social', icon: '🌐', name: 'Social', nameFa: 'شبکه اجتماعی', brands: ['youtube','telegram','discord','linkedin','x','facebook','tiktok','kick','twitch','spotify','netflix','applemusic','youtubemusic','soundcloud'] },
   { id: 'tools', icon: '🛠️', name: 'Tools', nameFa: 'ابزارها', brands: ['notion','canva','duolingo','capcut','grammarly','tradingview','figma','inshot','adobe','microsoft365','googleone'] },
   { id: 'virtualnumbers', icon: '📱', name: 'Virtual Numbers', nameFa: 'شماره مجازی', brands: ['vn-usa','vn-germany','vn-turkey','vn-italy','vn-uk','vn-france','vn-netherlands','vn-uae','vn-canada','vn-spain'] },
+  // Crypto (Martin, 2026-12-27): rial payment, manual delivery to the
+  // customer's wallet after payment. No hot wallet / auto transfer.
+  { id: 'crypto', icon: '🪙', name: 'Crypto', nameFa: 'ارز دیجیتال', brands: ['coin-ton','coin-usdt','coin-btc','coin-eth','coin-trx','coin-bnb','coin-sol','coin-doge','coin-xrp','coin-ltc'] },
 ];
 export const shopGroup = (id) => SHOP_GROUPS.find((g) => g.id === id) ?? null;
 export const groupOfBrand = (brandId) => SHOP_GROUPS.find((g) => g.brands.includes(brandId)) ?? null;
@@ -96,6 +109,29 @@ export const fixedTomanPrice = (product) => isPremiumProduct(product) ? PREMIUM_
   : isGramProduct(product) ? product.tonAmount * GRAM_TOMAN_EACH
   : isStarsProduct(product) ? product.starsAmount * STARS_TOMAN_EACH : null;
 export const isTelegramProduct = (product) => product?.category === 'telegram';
+export const isCryptoProduct = (product) => product?.subcategory === 'crypto' && !!product?.cryptoSymbol;
+export const CRYPTO_COINS = [
+  { id:'coin-ton', symbol:'TON', nameFa:'گرام(تون)', nameEn:'Gram (TON)' },
+  { id:'coin-usdt', symbol:'USDT', nameFa:'تتر (USDT)', nameEn:'Tether (USDT)' },
+  { id:'coin-btc', symbol:'BTC', nameFa:'بیت‌کوین (BTC)', nameEn:'Bitcoin (BTC)' },
+  { id:'coin-eth', symbol:'ETH', nameFa:'اتریوم (ETH)', nameEn:'Ethereum (ETH)' },
+  { id:'coin-trx', symbol:'TRX', nameFa:'ترون (TRX)', nameEn:'Tron (TRX)' },
+  { id:'coin-bnb', symbol:'BNB', nameFa:'بی‌ان‌بی (BNB)', nameEn:'BNB' },
+  { id:'coin-sol', symbol:'SOL', nameFa:'سولانا (SOL)', nameEn:'Solana (SOL)' },
+  { id:'coin-doge', symbol:'DOGE', nameFa:'دوج‌کوین (DOGE)', nameEn:'Dogecoin (DOGE)' },
+  { id:'coin-xrp', symbol:'XRP', nameFa:'ریپل (XRP)', nameEn:'XRP' },
+  { id:'coin-ltc', symbol:'LTC', nameFa:'لایت‌کوین (LTC)', nameEn:'Litecoin (LTC)' },
+];
+// Generic destination-wallet check (networks differ): one token, no
+// spaces, plausible length. Admin verifies network/address before sending.
+export const normalizeCryptoWallet = (v) => { const s=String(v??'').trim(); return /^[A-Za-z0-9:_-]{20,140}$/.test(s) ? s : null; };
+// Coin amount the customer receives for a USD-denominated pack, at the
+// live coin price locked into the order. Null = no live price, fail closed.
+export const cryptoAmountFor = (product, rates) => {
+  if (!isCryptoProduct(product)) return null;
+  const px = product.cryptoSymbol === 'TON' ? rates?.tonUsd : rates?.cryptoUsd?.[product.cryptoSymbol];
+  return Number(px) > 0 && Number(product.priceUsd) > 0 ? product.priceUsd / Number(px) : null;
+};
 // Stars/Gram/Premium are fixed-Toman (above); paying for them in TON,
 // USDT or Stars converts the fixed Toman price at the live rate at order
 // time. Never hardcode a TON/USD value here (it was stale at $1.60 while
@@ -122,7 +158,7 @@ export const finalPriceUsd = (product, tonUsd = null) => {
 export const normalizeRates = (rates) => typeof rates === 'number'
   ? { usdToman: rates, tonUsd: null, tonToman: null }
   : { usdToman: rates?.usdToman ?? null, tonUsd: rates?.tonUsd ?? null,
-      tonToman: rates?.tonToman ?? (rates?.tonUsd && rates?.usdToman ? rates.tonUsd * rates.usdToman : null) };
+      tonToman: rates?.tonToman ?? (rates?.tonUsd && rates?.usdToman ? rates.tonUsd * rates.usdToman : null), cryptoUsd: rates?.cryptoUsd ?? null };
 export const priceTomanFor = (product, rates, discount = 0) => {
   if (isFixedTomanProduct(product)) {
     const d = Math.min(90, Math.max(0, Number(discount) || 0));
@@ -616,6 +652,16 @@ export const SHOP_PRODUCTS = [
   officialPlan("huggingface-pro", "huggingface", null, "Hugging Face PRO — 1 month", "هاگینگ‌فیس پرو — یک ماه", 9),
   officialPlan("huggingface-team", "huggingface", null, "Hugging Face Team (per user) — 1 month", "هاگینگ‌فیس تیم (هر کاربر) — یک ماه", 20),
   officialPlan("huggingface-enterprise", "huggingface", null, "Hugging Face Enterprise (per user) — 1 month", "هاگینگ‌فیس اینترپرایز (هر کاربر) — یک ماه", 500),
+  // Crypto packs: USD-denominated value, live price + 10% margin in
+  // Toman, rial payment (card/wallet), manual delivery to target wallet.
+  ...CRYPTO_COINS.flatMap((c) => [10, 25, 50, 100].map((usd) => ({
+    ...officialPlan(`crypto-${c.symbol.toLowerCase()}-${usd}`, c.id, 'crypto',
+      `${c.nameEn} — $${usd} worth`, `${c.nameFa} — معادل ${usd} دلار`, usd),
+    durationMonths: 0, cryptoSymbol: c.symbol, cryptoUsdValue: usd,
+    descriptionFa: `خرید ${c.nameFa} معادل ${usd} دلار، پرداخت ریالی، قیمت لحظه‌ای + ۱۰٪. مقدار ارز هنگام پرداخت قفل و دستی به کیف پولت ارسال می‌شه.`,
+    descriptionEn: `Buy $${usd} worth of ${c.nameEn} with rial payment at the live price + 10%. The coin amount locks at payment time and is sent manually to your wallet address. Check network and address carefully; a wrong address cannot be reversed.`,
+    formatFa: 'ارسال دستی به کیف پول مقصد بعد از پرداخت ریالی', formatEn: 'Manual delivery to your wallet after rial payment',
+  }))),
   ...API_PRODUCTS,
 ];
 export const shopProducts = (category, subcategory=null) => SHOP_PRODUCTS.filter(p=>
@@ -653,7 +699,7 @@ export function searchProducts(query, limit = 20) {
   const q = normText(query); if (!q) return [];
   const tokens = q.split(' ').filter(Boolean);
   return SHOP_PRODUCTS.filter((p) => {
-    const hay = normText(`${p.nameFa} ${p.nameEn} ${p.category} ${p.subcategory ?? ''} ${p.id} ${p.subcategory==='tg-ton'?'گرام تون gram ton':p.subcategory==='tg-premium'?'پریمیوم تلگرام premium telegram':''}`);
+    const hay = normText(`${p.nameFa} ${p.nameEn} ${p.category} ${p.subcategory ?? ''} ${p.id} ${p.subcategory==='tg-ton'?'گرام تون gram ton':p.subcategory==='tg-premium'?'پریمیوم تلگرام premium telegram':p.subcategory==='crypto'?'ارز دیجیتال کریپتو crypto '+(p.cryptoSymbol??'')+'':''}`);
     return tokens.every((tok) => hay.includes(tok));
   }).slice(0, limit);
 }

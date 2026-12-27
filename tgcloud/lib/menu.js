@@ -1,5 +1,5 @@
-import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL, GRAM_BANNER_URL } from './config.js';
-import { SHOP_CATEGORIES, SHOP_GROUPS, SHOP_PRODUCTS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isGramProduct, isStarsProduct, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
+import { CHANNELS, SUPPORT_USERNAME, MINI_APP_URL, HOME_BANNER_URL, SUPPORT_BANNER_URL, TOPUP_BANNER_URL, PROFILE_BANNER_URL, CATALOG_BANNER_URL, ORDERS_BANNER_URL, GRAM_BANNER_URL, TELEGRAM_BANNER_URL, STARS_BANNER_URL, PREMIUM_BANNER_URL } from './config.js';
+import { SHOP_CATEGORIES, SHOP_GROUPS, SHOP_PRODUCTS, shopGroup, brandsInGroup, groupOfBrand, aiHubSubcategories, shopProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isGramProduct, isStarsProduct, isCryptoProduct, cryptoAmountFor, roundToman, discountedToman, isProductAvailable, durationMonthsOf, TELEGRAM_SUBCATEGORIES } from './shop.js';
 import { orderFulfillmentStatus, soldCounts, orderLabel } from './orders.js';
 import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
@@ -402,12 +402,12 @@ export async function shopAiHubView(lang='fa'){
 export function shopTelegramView(lang='fa'){
  const fa=lang==='fa'; const rows=TELEGRAM_SUBCATEGORIES.map(c=>[cb(`${c.icon} ${fa?c.nameFa:c.name}`,`shop:tgsub:${c.id}`,'primary')]);
  rows.push(navRow(lang,'shop'));
- return {text:fa?'✈️ تلگرام\n\nیه بخش رو انتخاب کن:':'✈️ Telegram\n\nPick a section:',reply_markup:{inline_keyboard:rows}};
+ return {photo:TELEGRAM_BANNER_URL,caption:'',reply_markup:{inline_keyboard:rows}};
 }
 export async function shopTelegramStarsView(lang='fa'){
  const fa=lang==='fa'; const view=await shopProductListView(fa?'⭐ خرید استارز':'⭐ Buy Stars',shopProducts('telegram','tg-stars'),lang,'shop:cat:telegram');
  view.reply_markup.inline_keyboard.unshift([cb(fa?'✏️ تعداد دلخواه (حداقل ۵۰)':'✏️ Custom amount (min 50)','shop:stars-custom','success')]);
- return view;
+ return { photo: STARS_BANNER_URL, caption: '', reply_markup: view.reply_markup };
 }
 export async function shopTelegramGramView(lang='fa'){
  const fa=lang==='fa'; const view=await shopProductListView(fa?'💎 خرید گرام(تون)':'💎 Buy Gram (TON)',shopProducts('telegram','tg-ton'),lang,'shop:cat:telegram');
@@ -415,7 +415,8 @@ export async function shopTelegramGramView(lang='fa'){
  return { photo: GRAM_BANNER_URL, caption: '', reply_markup: view.reply_markup };
 }
 export async function shopTelegramPremiumView(lang='fa'){
- const fa=lang==='fa'; return shopProductListView(fa?'✈️ خرید پریمیوم':'✈️ Buy Premium',shopProducts('telegram','tg-premium'),lang,'shop:cat:telegram');
+ const fa=lang==='fa'; const view=await shopProductListView(fa?'✈️ خرید پریمیوم':'✈️ Buy Premium',shopProducts('telegram','tg-premium'),lang,'shop:cat:telegram');
+ return { photo: PREMIUM_BANNER_URL, caption: '', reply_markup: view.reply_markup };
 }
 export function gramCustomPromptView(lang='fa'){
  const fa=lang==='fa';
@@ -435,12 +436,14 @@ export async function shopProductListView(title,products,lang='fa',back='shop'){
 export async function shopProductView(p,lang='fa',botUsername=null,isFavorite=false){
  const fa=lang==='fa'; const [rates, soldMap, rev] = await Promise.all([getPricingRates().catch(()=>null), soldCounts().catch(()=>({})), productReviews(p.id).catch(()=>({count:0,average:null}))]); const sold = soldMap[p.id] ?? 0; const badgeText=(p.badges??[]).map(b=>b==='popular'?(fa?'🔥 پرفروش':'🔥 Bestseller'):(fa?'🆕 جدید':'🆕 New')).join(' · ');
  const icon=SHOP_CATEGORIES.find(c=>c.id===p.category)?.icon??'🛍️';
- const dur=p.apiInputPer1M!=null?(fa?'💳 اعتبار: ۱۰ دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):isGramProduct(p)?(fa?`💎 مقدار: ${p.tonAmount} عدد گرام(تون)`:`💎 Amount: ${p.tonAmount} Gram (TON)`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
+ const cryptoAmt=isCryptoProduct(p)?cryptoAmountFor(p,rates):null;
+ const dur=isCryptoProduct(p)?(fa?`🪙 مقدار تقریبی: ${cryptoAmt?cryptoAmt.toLocaleString('en-US',{maximumFractionDigits:8}):'—'} ${p.cryptoSymbol}`:`🪙 Approx amount: ${cryptoAmt?cryptoAmt.toLocaleString('en-US',{maximumFractionDigits:8}):'—'} ${p.cryptoSymbol}`):p.apiInputPer1M!=null?(fa?'💳 اعتبار: ۱۰ دلار':'💳 Credit: $10'):p.subcategory==='tg-stars'?(fa?`⭐ تعداد: ${p.starsAmount} استارز`:`⭐ Amount: ${p.starsAmount} Stars`):isGramProduct(p)?(fa?`💎 مقدار: ${p.tonAmount} عدد گرام(تون)`:`💎 Amount: ${p.tonAmount} Gram (TON)`):(fa?`📅 مدت: ${p.durationMonths>=12?'یک سال':p.durationMonths===6?'شش ماه':p.durationMonths===3?'سه ماه':'یک ماه'}`:`📅 Duration: ${p.durationMonths>=12?'1 year':p.durationMonths===6?'6 months':p.durationMonths===3?'3 months':'1 month'}`);
  const lines=[`${icon} ${fa?p.nameFa:p.nameEn}`,'',`💰 ${fa?'قیمت':'Price'}: ${priceLabel(p,rates,lang)}`,dur,`📦 ${fa?p.formatFa:p.formatEn}`,...(badgeText?[`🏷️ ${badgeText}`]:[]),...(sold?[`🛒 ${fa?'فروخته‌شده':'Sold'}: ${sold}`]:[]),...(rev.count?[`⭐ ${rev.average}/5 (${rev.count} ${fa?'نظر':'reviews'})`]:[]),...(isProductAvailable(p)?[]:[fa?'❌ فعلاً ناموجود':'❌ Currently unavailable']),'',fa?p.descriptionFa:p.descriptionEn,'','—',`🛡️ ${fa?p.warrantyFa:p.warrantyEn}`,`⏱️ ${fa?'فعال‌سازی تا ۲۴ ساعت بعد از پرداخت؛ رمز لازم نیست.':'Activation within 24h after payment; no password needed.'}`];
  const actionRows=[...(isProductAvailable(p)?[[cb(t(lang).orderBtn,`shop:order:${p.id}`,'success')],[cb(fa?'🛒 افزودن به سبد':'🛒 Add to cart',`cart:add:${p.id}`),cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]:[[cb(isFavorite?(fa?'❤️ در علاقه‌مندی‌ها':'❤️ Favorited'):(fa?'🤍 علاقه‌مندی':'🤍 Favorite'),`fav:toggle:${p.id}`)]]),
  [cb(fa?'⭐ امتیاز بده (خریداران)':'⭐ Rate (buyers)',`review:pick:${p.id}`)]];
- const kb={inline_keyboard:[...actionRows,navRow(lang,p.subcategory==='tg-ton'?'shop:tgsub:tg-ton':p.subcategory==='tg-stars'?'shop:tgsub:tg-stars':p.subcategory==='tg-premium'?'shop:tgsub:tg-premium':p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]};
- return isGramProduct(p)?{photo:GRAM_BANNER_URL,caption:lines.join('\n').slice(0,1024),reply_markup:kb}:{text:lines.join('\n'),reply_markup:kb};
+ const kb={inline_keyboard:[...actionRows,navRow(lang,p.subcategory==='tg-ton'?'shop:tgsub:tg-ton':p.subcategory==='tg-stars'?'shop:tgsub:tg-stars':p.subcategory==='tg-premium'?'shop:tgsub:tg-premium':isCryptoProduct(p)?'shop:group:crypto':p.category==='aihub'&&p.subcategory?`shop:sub:${p.subcategory}`:`shop:cat:${p.category}`)]};
+ const banner=isGramProduct(p)?GRAM_BANNER_URL:p.subcategory==='tg-stars'?STARS_BANNER_URL:p.subcategory==='tg-premium'?PREMIUM_BANNER_URL:p.category==='telegram'?TELEGRAM_BANNER_URL:null;
+ return banner?{photo:banner,caption:lines.join('\n').slice(0,1024),reply_markup:kb}:{text:lines.join('\n'),reply_markup:kb};
 }
 export async function orderConfirmView(p, lang = 'fa') {
   const fa = lang === 'fa', s = t(lang), rates = await getPricingRates().catch(()=>null);
@@ -472,11 +475,14 @@ export function shopView(lang = 'fa', recentProducts = []) {
   // buttons. Their products stay reachable via All products, search,
   // popular, recent and favorites; old buttons in old messages keep
   // working in the handler.
-  rows.push([cb(fa?'\U0001F6CD\uFE0F \u0647\u0645\u0647 \u0645\u062D\u0635\u0648\u0644\u0627\u062A':'\U0001F6CD\uFE0F All products', 'shop:all', 'primary'), cb(fa?'\u2708\uFE0F \u062A\u0644\u06AF\u0631\u0627\u0645':'\u2708\uFE0F Telegram', 'shop:cat:telegram', 'primary')]);
+  // Martin (2026-12-27): All products single full-width on top; below it
+  // AI right / Telegram left; below that Virtual Numbers right / Crypto
+  // left. RTL: the second button in a row renders on the right.
+  rows.push([cb(fa?'🛍️ همه محصولات':'🛍️ All products', 'shop:all', 'primary')]);
   const groupBtn = (g) => cb(`${g.icon} ${fa ? g.nameFa : g.name}`, `shop:group:${g.id}`, 'primary');
   const byId = Object.fromEntries(SHOP_GROUPS.map((g) => [g.id, g]));
-  // RTL: the second button in a row renders on the right.
-  rows.push([byId.virtualnumbers, byId.ai].filter(Boolean).map(groupBtn));
+  rows.push([cb(fa?'✈️ تلگرام':'✈️ Telegram', 'shop:cat:telegram', 'primary'), groupBtn(byId.ai)]);
+  rows.push([groupBtn(byId.crypto), groupBtn(byId.virtualnumbers)]);
   // Last viewed (max 2): one paired side-by-side row, not two full rows.
   const recent = (recentProducts ?? []).slice(0, 2);
   if (recent.length) rows.push(recent.map((p) => cb(`👁 ${fa ? p.nameFa : p.nameEn}`, `shop:product:${p.id}`, 'success')));
@@ -570,12 +576,12 @@ export async function invoiceView(p, lang='fa', discount=0, walletBalance=0){
   const ton=isTelegramProduct(p)&&!isGramProduct(p)?finalPriceTon(p,rates?.tonUsd,discount):null;
   const lines=[fa?'🧾 پیش‌فاکتور سفارش':'🧾 Order invoice','━━━━━━━━━━━━━━━','',
     `📦 ${fa?'پلن انتخابی':'Selected plan'}: ${fa?p.nameFa:p.nameEn}`,
-    `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(p.subcategory==='tg-stars'||isGramProduct(p))?(fa?'تعداد':'Amount'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):p.subcategory==='tg-stars'?`${p.starsAmount} ${fa?'استارز':'Stars'}`:isGramProduct(p)?`${p.tonAmount} ${fa?'عدد گرام(تون)':'Gram (TON)'}`:durationOf(p,fa)}`,
+    `⏳ ${p.apiInputPer1M!=null?(fa?'نوع اعتبار':'Credit type'):(p.subcategory==='tg-stars'||isGramProduct(p))?(fa?'تعداد':'Amount'):(fa?'مدت اعتبار':'Duration')}: ${p.apiInputPer1M!=null?(fa?'اعتبار API؛ مصرف بر اساس توکن ورودی و خروجی':'API credit; usage priced per input/output token'):p.subcategory==='tg-stars'?`${p.starsAmount} ${fa?'استارز':'Stars'}`:isGramProduct(p)?`${p.tonAmount} ${fa?'عدد گرام(تون)':'Gram (TON)'}`:isCryptoProduct(p)?`${p.cryptoSymbol} ${fa?'معادل':'worth'} $${p.cryptoUsdValue}`:durationOf(p,fa)}`,
     `💵 ${fa?'مبلغ قابل پرداخت':'Amount due'}: ${p.subcategory==='tg-premium'?(toman?`${money(toman,0)} ${fa?'تومان':'Toman'}`:(fa?'نرخ در دسترس نیست':'Rate unavailable')):`${ton?`${tonText(ton)} · `:''}${toman?`${money(toman,0)} ${fa?'تومان':'Toman'} · `:''}${usd?`$${money(usd)}`:''}`}`,
     ...(discount?[`🏷️ ${fa?'تخفیف اعمال شد':'Discount applied'}: ${discount}٪`]:[]),
     `👛 ${fa?'موجودی کیف پول شما':'Your wallet balance'}: ${balText(walletBalance, lang)}`,'',
     fa?'👇 روش پرداخت رو انتخاب کن:':'👇 Choose a payment method:'];
-  const rows=PAYMENT_METHODS.filter(m=>!isGramProduct(p)||!['ton','stars'].includes(m.id)).map(m=>{
+  const rows=PAYMENT_METHODS.filter(m=>(!isGramProduct(p)||!['ton','stars'].includes(m.id))&&(!isCryptoProduct(p)||['card','wallet'].includes(m.id))).map(m=>{
     let label=fa?m.fa:m.en;
     const usdLabel=usd??(toman&&rates?.usdToman?toman/rates.usdToman:null); // fixed-Toman converts at live rate
     if(m.id==='stars'&&usdLabel) label+=` (${starsApprox(usdLabel)} ⭐)`;
@@ -592,10 +598,10 @@ export const supportRows=(lang='fa')=>{const fa=lang==='fa';return [
  [cb(fa?'🤖 پیام به پشتیبانی ربات':'🤖 Message bot support','ticket:new','success')],
  [{text:fa?'💬 پیام به اکانت پشتیبانی':'💬 Message support account',url:`https://t.me/${SUPPORT_USERNAME}`}],
  [{text:fa?'👥 پرسش در گروه':'👥 Ask in the group',url:'https://t.me/pgapy'}]];};
-export function telegramTargetPromptView(p,lang='fa',method=null,ownUsername=null){const fa=lang==='fa',gram=isGramProduct(p);const own=/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(ownUsername??'').replace(/^@/,''))?String(ownUsername).replace(/^@/,''):null;return{text:[
- gram?(fa?'💎 آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید':'💎 Enter the target account username or wallet address'):fa?'✈️ آیدی اکانت موردنظر رو وارد کن':'✈️ Enter the target account username','',
+export function telegramTargetPromptView(p,lang='fa',method=null,ownUsername=null){const fa=lang==='fa',gram=isGramProduct(p),crypto=isCryptoProduct(p);const own=/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(ownUsername??'').replace(/^@/,''))?String(ownUsername).replace(/^@/,''):null;return{text:[
+ crypto?(fa?`🪙 آدرس کیف پول مقصد برای ${p.cryptoSymbol} رو وارد کن`:`🪙 Enter the destination wallet address for ${p.cryptoSymbol}`):gram?(fa?'💎 آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید':'💎 Enter the target account username or wallet address'):fa?'✈️ آیدی اکانت موردنظر رو وارد کن':'✈️ Enter the target account username','',
  `📦 ${fa?p.nameFa:p.nameEn}`,'',
- gram?(fa?'مثال: @username یا آدرس کیف پول TON':'Example: @username or a TON wallet address'):fa?'مثال: @username':'Example: @username',
+ crypto?(fa?'شبکه و آدرس رو دقیق بررسی کن؛ ارسال دستی بعد از پرداخت ریالی انجام می‌شه و آدرس اشتباه قابل برگشت نیست.':'Check network and address carefully; manual delivery after rial payment, wrong address cannot be reversed.'):gram?(fa?'مثال: @username یا آدرس کیف پول TON':'Example: @username or a TON wallet address'):fa?'مثال: @username':'Example: @username',
  ...(method?[fa?'یا اگه برای اکانت خودت می‌خری، دکمه زیر رو بزن تا یوزرنیمت خودکار برداشته بشه.':'Or tap the button below to use your own username automatically.']:[]),'',
  fa?'⚠️ آیدی رو دقیق بررسی کن؛ فعال‌سازی برای همین اکانت انجام می‌شه و اگه اشتباه بدی یا بعداً تغییرش بدی، ممکنه قابل برگشت نباشه.':'⚠️ Check it carefully; activation is for this account and a wrong/changed username may not be reversible.'].join('\n'),
  reply_markup:{inline_keyboard:[
@@ -899,8 +905,8 @@ export async function popularView(products, lang = 'fa') {
 export async function allProductsView(lang = 'fa', page = 0) {
   const fa = lang === 'fa';
   const pg = paginate(SHOP_PRODUCTS, page, SEARCH_PAGE_SIZE);
-  const title = fa ? `\U0001F6CD\uFE0F \u0647\u0645\u0647 \u0645\u062D\u0635\u0648\u0644\u0627\u062A (${SHOP_PRODUCTS.length})${pg.totalPages > 1 ? ` \u00B7 \u0635\u0641\u062D\u0647 ${pg.page + 1} \u0627\u0632 ${pg.totalPages}` : ''}`
-    : `\U0001F6CD\uFE0F All products (${SHOP_PRODUCTS.length})${pg.totalPages > 1 ? ` \u00B7 page ${pg.page + 1} of ${pg.totalPages}` : ''}`;
+  const title = fa ? `🛍️\uFE0F \u0647\u0645\u0647 \u0645\u062D\u0635\u0648\u0644\u0627\u062A (${SHOP_PRODUCTS.length})${pg.totalPages > 1 ? ` \u00B7 \u0635\u0641\u062D\u0647 ${pg.page + 1} \u0627\u0632 ${pg.totalPages}` : ''}`
+    : `🛍️\uFE0F All products (${SHOP_PRODUCTS.length})${pg.totalPages > 1 ? ` \u00B7 page ${pg.page + 1} of ${pg.totalPages}` : ''}`;
   const v = await shopProductListView(title, pg.items, lang, 'shop');
   if (pg.totalPages > 1) {
     const prev = cb(fa ? '\u2B05\uFE0F \u0642\u0628\u0644\u06CC' : '\u2B05\uFE0F Prev', `shop:all:${pg.page - 1}`, 'primary');

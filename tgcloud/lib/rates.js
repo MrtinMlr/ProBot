@@ -166,7 +166,7 @@ const LOADERS = {
   crypto: async () => {
     try {
       const [j, cb] = await Promise.all([
-        getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd&include_24hr_change=true'),
+        getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether,tron,binancecoin,solana,dogecoin,ripple,litecoin&vs_currencies=usd&include_24hr_change=true'),
         getJson('https://api.coinbase.com/v2/prices/TON-USD/spot').catch(() => null),
       ]);
       if (!plausible(j?.bitcoin?.usd, 100, 10000000) || !plausible(j?.tether?.usd, 0.5, 2) || !plausible(j?.['the-open-network']?.usd, 0.01, 100)) throw new Error('implausible crypto price');
@@ -178,11 +178,13 @@ const LOADERS = {
       return { ...j, _source: 'CoinGecko+Coinbase' };
     } catch (e) { if(e?.message==='ton sources disagree')throw e; /* CoinGecko rate-limits shared IPs: Coinbase spot fallback */ }
     const spot = async (pair) => { try { const j = await getJson(`https://api.coinbase.com/v2/prices/${pair}/spot`); return Number(j?.data?.amount) || null; } catch { return null; } };
-    const [btc, eth, ton] = await Promise.all([spot('BTC-USD'), spot('ETH-USD'), spot('TON-USD')]);
+    const [btc, eth, ton, usdt, trx, bnb, sol, doge, xrp, ltc] = await Promise.all(['BTC','ETH','TON','USDT','TRX','BNB','SOL','DOGE','XRP','LTC'].map((x)=>spot(x+'-USD')));
     if (!plausible(btc, 100, 10000000)) throw new Error('crypto unavailable');
     if (!plausible(ton, 0.01, 100)) throw new Error('ton price unavailable');
-    return { bitcoin: { usd: btc }, ethereum: eth ? { usd: eth } : null,
-      'the-open-network': { usd: ton }, tether: { usd: 1 }, _source: 'Coinbase' };
+    const m=(v)=>Number(v)>0?{usd:Number(v)}:null;
+    return { bitcoin: { usd: btc }, ethereum: m(eth), 'the-open-network': { usd: ton },
+      tether: m(usdt) ?? { usd: 1 }, tron: m(trx), binancecoin: m(bnb), solana: m(sol),
+      dogecoin: m(doge), ripple: m(xrp), litecoin: m(ltc), _source: 'Coinbase' };
   },
 };
 
@@ -201,10 +203,19 @@ export async function getTonUsd() {
     if(c?._stale&&Date.now()-(c._at??0)>RATE_MAX_STALE_MS)return null;
     const v = c?.['the-open-network']?.usd; return plausible(v, 0.01, 100) ? v : null; } catch { return null; }
 }
+const COIN_IDS = { TON:'the-open-network', USDT:'tether', BTC:'bitcoin', ETH:'ethereum', TRX:'tron', BNB:'binancecoin', SOL:'solana', DOGE:'dogecoin', XRP:'ripple', LTC:'litecoin' };
+// Live USD price per famous coin for the crypto section; missing coin =
+// null entry and that pack fails closed at order time.
+export async function getCryptoUsd() {
+  try { const c = await cached('crypto', LOADERS.crypto, false);
+    if(c?._stale&&Date.now()-(c._at??0)>RATE_MAX_STALE_MS)return null;
+    const out = {}; for (const [sym,id] of Object.entries(COIN_IDS)) { const v=Number(c?.[id]?.usd); out[sym]=v>0?v:null; }
+    return out; } catch { return null; }
+}
 export async function getPricingRates() {
-  const [usdToman, tonUsd] = await Promise.all([
-    getUsdToman().catch(() => null), getTonUsd().catch(() => null)]);
-  return { usdToman, tonUsd, tonToman: usdToman && tonUsd ? tonUsd * usdToman : null };
+  const [usdToman, tonUsd, cryptoUsd] = await Promise.all([
+    getUsdToman().catch(() => null), getTonUsd().catch(() => null), getCryptoUsd().catch(() => null)]);
+  return { usdToman, tonUsd, tonToman: usdToman && tonUsd ? tonUsd * usdToman : null, cryptoUsd };
 }
 export async function currentPrices() {
   const out = { USD: null, GOLD18: null, BTC: null, ETH: null, TON: null };

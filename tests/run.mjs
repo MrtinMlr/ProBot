@@ -295,7 +295,7 @@ await test('round4: extras cart/favorites error honesty', async () => {
 
 await test('round5: product warranty/SLA/badges/duration filled', async () => {
   for (const p of SHOP_PRODUCTS) {
-    assert.ok(p.slaHours > 0 && (p.durationMonths >= 1 || p.apiInputPer1M != null || p.tonAmount > 0) && Array.isArray(p.badges));
+    assert.ok(p.slaHours > 0 && (p.durationMonths >= 1 || p.apiInputPer1M != null || p.tonAmount > 0 || p.subcategory === 'crypto') && Array.isArray(p.badges));
     assert.match(p.warrantyFa, /اگه فعال نشد/);
     assert.ok(Array.isArray(p.details) && p.descriptionFa.length < 190, 'clean short copy');
   }
@@ -633,10 +633,10 @@ await test('UI: favorites replaces compare, no shop refresh, back/home nav every
 
 
 await test('catalog groups: API inside AI first green, groups -> brands -> plans, no orphan brand', async () => {
-  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers']);
+  assert.deepEqual(SHOP_GROUPS.map(g=>g.id), ['ai','social','tools','virtualnumbers','crypto']);
   const shopBtns = shopView('fa').reply_markup.inline_keyboard.flat();
   assert.ok(!shopBtns.some(b=>b.callback_data==='shop:cat:aihub'), 'API keys not on catalog top anymore');
-  for (const g of ['ai','virtualnumbers'])
+  for (const g of ['ai','virtualnumbers','crypto'])
     assert.ok(shopBtns.some(b=>b.callback_data===`shop:group:${g}`), g);
   // Martin 2026-12-27: Social/Tools/Coming-soon buttons gone, products kept.
   for (const gone of ['shop:group:social','shop:group:tools','shop:coming'])
@@ -708,7 +708,7 @@ await test('waiting states: /start and menu taps cancel stale search/stars promp
   const uid = 301;
   const msg = (text) => messageHandler({ chat: { id: uid, type: 'private' }, from: { id: uid, first_name: 'M' }, text });
   const tap = (data) => callbackHandler({ id: 'cb1', data, from: { id: uid, first_name: 'M' }, message: { chat: { id: uid }, message_id: 1 } });
-  const lastText = () => __test.apiCalls.filter((c) => c.name === 'sendMessage' && c.payload.chat_id === uid).at(-1)?.payload.text ?? '';
+  const lastText = () => __test.apiCalls.filter((c) => ['sendMessage','sendPhoto'].includes(c.name) && c.payload.chat_id === uid).at(-1)?.payload.text ?? __test.apiCalls.filter((c) => c.name === 'sendPhoto' && c.payload.chat_id === uid).at(-1)?.payload.caption ?? '';
   // Screenshot bug: custom-Stars prompt and search prompt both pending,
   // /start shown, then the search query was rejected as invalid Stars.
   __test.store.set(`stars-wait:${uid}`, 1);
@@ -881,12 +881,13 @@ await test('deep links: brand and product lists, admin /links, no share button',
   assert.equal(last('sendPhoto')?.caption, '', 'gram list deep link: no caption under image');
   assert.ok(last('sendPhoto').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:gram-custom'));
   await msg('/start brand_telegram');
-  assert.match(last('sendMessage')?.text ?? '', /تلگرام/, 'telegram brand link opens telegram sections');
-  assert.ok(last('sendMessage').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:tgsub:tg-ton'));
+  assert.match(last('sendPhoto')?.photo ?? '', /telegram-banner\.jpg$/, 'telegram brand link opens telegram banner');
+  assert.ok(last('sendPhoto').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:tgsub:tg-ton'));
   await msg('/start brand_chatgpt');
   assert.ok(last('sendMessage').reply_markup.inline_keyboard.flat().some(b=>/^shop:product:chatgpt-/.test(b.callback_data??'')), 'brand link opens its product list');
   await msg('/start list_tg-stars');
-  assert.ok(last('sendMessage').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:stars-custom'), 'stars list link');
+  assert.match(last('sendPhoto')?.photo ?? '', /stars-banner\.jpg$/, 'stars list banner');
+  assert.ok(last('sendPhoto').reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='shop:stars-custom'), 'stars list link');
   await msg('/links', ADMIN_CHAT_ID);
   const links = last('sendMessage', ADMIN_CHAT_ID)?.text ?? '';
   assert.match(links, /\?start=list_tg-ton/, 'admin links include gram list');
@@ -910,7 +911,7 @@ await test('recently viewed: max 2 green paired side-by-side in catalog above ca
   const recent = (await getRecentViewed(uid)).map(id=>shopProduct(id)).filter(Boolean);
   const rows = shopView('fa', recent).reply_markup.inline_keyboard;
   const idx = (data) => rows.findIndex(r=>r.some(b=>b.callback_data===data));
-  const ent = idx('shop:group:ai'), cart = idx('cart');
+  const ent = idx('shop:group:crypto'), cart = idx('cart');
   assert.ok(ent >= 0 && cart > ent);
   const recentRows = rows.slice(ent+1, cart);
   assert.equal(recentRows.length, 1, 'one paired recent row between groups and cart/favorites');
@@ -926,7 +927,8 @@ await test('recently viewed: max 2 green paired side-by-side in catalog above ca
   for (const gone of ['shop:group:social','shop:group:tools','shop:coming'])
     assert.ok(!flat.some(b=>b.callback_data===gone), 'removed catalog button: '+gone);
   const tgRow = rows.find(r=>r.some(b=>b.callback_data==='shop:cat:telegram'));
-  assert.deepEqual(tgRow.map(b=>b.callback_data).sort(), ['shop:all','shop:cat:telegram'], 'all products beside telegram');
+  assert.deepEqual(tgRow.map(b=>b.callback_data), ['shop:cat:telegram','shop:group:ai'], 'AI right / Telegram left');
+  assert.equal(rows.find(r=>r.some(b=>b.callback_data==='shop:all')).length, 1, 'all products single');
   const all1 = await allProductsView('fa', 0);
   assert.match(all1.text, /همه محصولات/);
   let seenAll = [];
@@ -939,7 +941,7 @@ await test('recently viewed: max 2 green paired side-by-side in catalog above ca
   assert.ok(seenAll.some(c=>String(c).startsWith('shop:product:notion')), 'tools product kept in all');
   // Mini App: no social/tools/coming chips, All chip instead.
   const html = (await import('node:fs')).readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
-  assert.ok(html.includes("filter(g=>!['social','tools'].includes(g.id))"), 'miniapp social/tools chips removed');
+  assert.ok(!html.includes("gchip('social')") && !html.includes("gchip('tools')"), 'miniapp social/tools chips removed');
   assert.ok(html.includes("{id:'all',name:'🛍️ همه محصولات'}"), 'miniapp all chip');
   assert.ok(!html.includes("id:'coming'") && !html.includes('comingSoonSection'), 'miniapp coming chip removed');
   assert.ok(!html.includes('قیمت نهایی با ۱۰٪ سود'), 'no margin wording on product card');
@@ -1640,9 +1642,9 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.ok(premBtns.includes('پریمیوم تلگرام یک سال: 10,000,000 تومان'), 'fixed 12m button');
   assert.ok(!premBtns.some(t=>/TON|\$|استارز/.test(t)), 'no TON/USD/stars clutter on premium buttons');
   const premView = await shopProductView(prem, 'fa', 'ProBotTest', false);
-  assert.match(premView.text, /پریمیوم تلگرام یک سال/);
-  assert.match(premView.text, /بدون نیاز به رمز عبور/);
-  assert.doesNotMatch(premView.text, /TON|\$/, 'premium product price is toman-only');
+  assert.match(premView.caption, /پریمیوم تلگرام یک سال/);
+  assert.match(premView.caption, /بدون نیاز به رمز عبور/);
+  assert.doesNotMatch(premView.caption, /TON|\$/, 'premium product price is toman-only');
   const premInvoice = await invoiceView(prem, 'fa', 0, 0);
   assert.match(premInvoice.text, /مبلغ قابل پرداخت: 10,000,000 تومان/);
   assert.doesNotMatch(premInvoice.text.split('روش پرداخت')[0], /TON|\$/, 'premium invoice amount clean');
@@ -1655,9 +1657,9 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.match(telegramTargetPromptView(ton1,'fa','card','buyer').text, /آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید/);
   assert.ok(telegramTargetPromptView(ton1,'fa','card','buyer').reply_markup.inline_keyboard.flat().some(b=>/برای همین اکانت ارسال کن/.test(b.text)));
   const view = await shopProductView(prem, 'fa', 'ProBotTest', false);
-  assert.match(view.text, /قیمت: 10,000,000 تومان/, 'premium product page shows fixed toman price');
-  assert.doesNotMatch(view.text, /TON/, 'no TON clutter on premium product page');
-  assert.doesNotMatch(view.text, /کارمزد/, 'no fee lecture on product page');
+  assert.match(view.caption, /قیمت: 10,000,000 تومان/, 'premium product page shows fixed toman price');
+  assert.doesNotMatch(view.caption, /TON/, 'no TON clutter on premium product page');
+  assert.doesNotMatch(view.caption, /کارمزد/, 'no fee lecture on product page');
   assert.ok(!view.reply_markup.inline_keyboard.flat().some(b=>/اشتراک‌گذاری|Share/.test(b.text)), 'no share button in shop');
 });
 
@@ -1679,7 +1681,7 @@ await test('Stars fixed 5,000 Toman each and clean product descriptions', async 
   assert.match(view.text, /🛡️ اگه فعال نشد/); assert.match(view.text, /⏱️ فعال‌سازی تا ۲۴ ساعت/);
   assert.ok((view.text.match(/⭐/g) ?? []).length <= 1, 'few stars on product page');
   const sv = await shopProductView(shopProduct('tg-stars-50'), 'fa', 'ProBotTest', false);
-  assert.match(sv.text, /250,000 تومان/);
+  assert.match(sv.caption, /250,000 تومان/);
 });
 
 await test('fixed-price Stars order needs no live rate anywhere', async () => {
@@ -2613,5 +2615,54 @@ await test('audit 2026-12-27: admin retry, asset preflight, node22, cardgozar cl
   assert.equal(all.total, SHOP_PRODUCTS.length, 'catalog all returns every product');
   assert.ok(all.products.some(p=>p.id==='spotify-individual'), 'social product in miniapp all');
   assert.ok(all.products.some(p=>String(p.id).startsWith('notion')), 'tools product in miniapp all');
+});
+
+await test('crypto+banners 2026-12-27: layout, U000 gone, banners, rial manual crypto', async () => {
+  const rows = shopView('fa').reply_markup.inline_keyboard;
+  const flat = rows.flat();
+  assert.ok(!flat.some(b=>String(b.text).includes('U000')), 'no stray U000 text');
+  const allRow = rows.find(r=>r.some(b=>b.callback_data==='shop:all'));
+  assert.equal(allRow.length, 1, 'all products single full-width');
+  assert.equal(allRow[0].text, '🛍️ همه محصولات');
+  const aiRow = rows.find(r=>r.some(b=>b.callback_data==='shop:group:ai'));
+  assert.deepEqual(aiRow.map(b=>b.callback_data), ['shop:cat:telegram','shop:group:ai'], 'AI right / Telegram left (RTL 2nd=right)');
+  const vnRow = rows.find(r=>r.some(b=>b.callback_data==='shop:group:virtualnumbers'));
+  assert.deepEqual(vnRow.map(b=>b.callback_data), ['shop:group:crypto','shop:group:virtualnumbers'], 'VN right / Crypto left');
+  assert.match(shopTelegramView('fa').photo, /telegram-banner\.jpg$/);
+  assert.match((await shopTelegramStarsView('fa')).photo, /stars-banner\.jpg$/);
+  assert.match((await shopTelegramPremiumView('fa')).photo, /premium-banner\.jpg$/);
+  assert.match((await shopProductView(shopProduct('tg-stars-50'),'fa')).photo, /stars-banner\.jpg$/);
+  assert.match((await shopProductView(shopProduct('tg-premium-3m'),'fa')).photo, /premium-banner\.jpg$/);
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('const BANNERS={') && html.includes('data:image/webp;base64,'), 'miniapp banners embedded, no 404');
+  assert.ok(html.includes("gchip('crypto')") && html.includes('isCrypto'), 'miniapp crypto chip + card');
+  // 10 famous coins x 4 USD packs, live pricing +10%
+  const coins = [...new Set(SHOP_PRODUCTS.filter(p=>p.subcategory==='crypto').map(p=>p.cryptoSymbol))];
+  assert.deepEqual(coins, ['TON','USDT','BTC','ETH','TRX','BNB','SOL','DOGE','XRP','LTC']);
+  assert.equal(SHOP_PRODUCTS.filter(p=>p.subcategory==='crypto').length, 40);
+  const rates = { usdToman: 100000, tonUsd: 2, tonToman: 200000, cryptoUsd: { BTC: 100000, USDT: 1 } };
+  const btc = shopProduct('crypto-btc-10');
+  assert.equal(priceTomanFor(btc, rates), 1100000, '$10 +10% x 100k toman');
+  const uid = 930001, wallet = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
+  const order = await createOrder({ id: uid, username: 'cryptouser' }, btc, rates, { paymentMethod: 'card', targetWallet: wallet });
+  assert.ok(order, 'crypto order created');
+  assert.equal(order.targetWallet, wallet);
+  assert.equal(order.cryptoSymbol, 'BTC');
+  assert.ok(Math.abs(order.cryptoAmount - 0.0001) < 1e-12, 'amount locked at live price');
+  assert.equal(order.status, 'pending_payment', 'manual delivery after rial payment, no auto transfer');
+  assert.equal(await createOrder({ id: uid+1 }, btc, { usdToman: 100000 }, { paymentMethod: 'card', targetWallet: wallet }), null, 'no live coin price = fail closed');
+  assert.equal(await createOrder({ id: uid+2 }, btc, rates, { paymentMethod: 'card' }), null, 'no wallet = no order');
+  const inv = await invoiceView(btc, 'fa', 0, 0);
+  const methods = inv.reply_markup.inline_keyboard.flat().map(b=>b.callback_data).filter(Boolean);
+  assert.ok(methods.includes('shop:pay:card:crypto-btc-10') && methods.includes('shop:pay:wallet:crypto-btc-10'), 'rial methods present');
+  assert.ok(!methods.some(m=>/shop:pay:(stars|ton|usdt):/.test(m)), 'crypto rial only');
+  const ctx = { initData: { user: { id: uid+3, username: 'cryptomini', first_name: 'C' } } };
+  await assert.rejects(() => appEndpoint({ action:'order:create', productId:'crypto-btc-10', method:'usdt', targetWallet: wallet }, ctx), /ریالی/);
+  const cat = await appEndpoint({ action:'catalog', category:'group:crypto', pageSize: 60 }, ctx);
+  assert.equal(cat.total, 40, 'miniapp crypto group catalog');
+  __test.apiCalls.length = 0;
+  await inlineHandler({ id: 'iq-stars', query: 'استارز', offset: '' });
+  const call = __test.apiCalls.find((c) => c.name === 'answerInlineQuery');
+  assert.ok(call.payload.results.length && call.payload.results.every(r=>/stars-banner\.jpg$/.test(r.thumbnail_url)), 'inline stars thumbnail');
 });
 console.log(`TESTS PASS (${passed})`);

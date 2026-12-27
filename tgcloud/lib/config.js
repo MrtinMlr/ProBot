@@ -9,6 +9,9 @@ export const PROFILE_BANNER_URL = `${MINI_APP_URL}profile-banner.jpg`;
 export const CATALOG_BANNER_URL = `${MINI_APP_URL}catalog-banner.jpg`;
 export const ORDERS_BANNER_URL = `${MINI_APP_URL}orders-banner.png`;
 export const GRAM_BANNER_URL = `${MINI_APP_URL}gram-banner.jpg`;
+export const TELEGRAM_BANNER_URL = `${MINI_APP_URL}telegram-banner.jpg`;
+export const STARS_BANNER_URL = `${MINI_APP_URL}stars-banner.jpg`;
+export const PREMIUM_BANNER_URL = `${MINI_APP_URL}premium-banner.jpg`;
 export const SUPPORT_USERNAME = 'prmpli';
 // Martin's Telegram chat — gets a notification on successful Stars payments only.
 export const ADMIN_CHAT_ID = 7404680630;

@@ -1,9 +1,11 @@
 import { kv } from 'sdk';
 import { setInputState } from './inputstate.js';
-import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
+import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, isProductAvailable, isCryptoProduct, normalizeCryptoWallet, cryptoAmountFor, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
 export { isExpired };
+// Destination wallet: TON format for Gram, generic per-network token for crypto packs.
+export const normalizeTargetWallet = (product, v) => isCryptoProduct(product) ? normalizeCryptoWallet(v) : normalizeTonWallet(v);
 
 // Orders live in kv as one array per user (newest first, capped).
 // No passwords or account credentials are ever collected here.
@@ -189,7 +191,7 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   const now = Date.now();
   // Double-tap guard: same product still PENDING within a minute = same
   // order. A recently PAID order must never block buying the product again.
-  const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && (o.targetUsername??null)===normalizeTelegramUsername(opts.targetUsername) && (o.targetWallet??null)===normalizeTonWallet(opts.targetWallet) && o.status === 'pending_payment' && !isExpired(o) && now - o.createdAt < 60000);
+  const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && (o.targetUsername??null)===normalizeTelegramUsername(opts.targetUsername) && (o.targetWallet??null)===normalizeTargetWallet(product, opts.targetWallet) && o.status === 'pending_payment' && !isExpired(o) && now - o.createdAt < 60000);
   if (dup) return dup;
   const discount = Math.min(90, Math.max(0, Number(opts.discount) || 0));
   const rates = normalizeRates(usdTomanRate);
@@ -201,12 +203,15 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   const priceTon = isTelegramProduct(product) ? finalPriceTon(product, rates.tonUsd, discount) : null;
   const priceToman = priceTomanFor(product, rates, discount);
   if (priceToman == null) return null; // rate-priced item without its live rate: fail closed (Stars are fixed-Toman)
+  const cryptoAmount = isCryptoProduct(product) ? cryptoAmountFor(product, rates) : null;
+  if (isCryptoProduct(product) && !(cryptoAmount > 0)) return null; // no live coin price: never sell an unknown amount
+  if (isCryptoProduct(product) && !normalizeCryptoWallet(opts.targetWallet)) return null; // manual delivery needs a destination wallet
   const order = {
     id: randomId('PB'),
     userId: user.id,
     username: user.username ?? null,
     targetUsername: normalizeTelegramUsername(opts.targetUsername),
-    targetWallet: normalizeTonWallet(opts.targetWallet),
+    targetWallet: normalizeTargetWallet(product, opts.targetWallet),
     productId: product.id,
     nameFa: product.nameFa,
     nameEn: product.nameEn,
@@ -215,12 +220,12 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
     productSnapshot: {
       id: product.id, category: product.category, subcategory: product.subcategory ?? null,
       nameFa: product.nameFa, nameEn: product.nameEn,
-      listPriceUsd: product.priceUsd ?? null, tonAmount: product.tonAmount ?? null, pricing: isFixedTomanProduct(product) ? 'toman' : isTelegramProduct(product) ? 'ton' : 'usd', available: product.available === true, durationMonths: product.durationMonths ?? null, slaHours: product.slaHours ?? null, badges: product.badges ?? [],
+      listPriceUsd: product.priceUsd ?? null, tonAmount: product.tonAmount ?? null, cryptoSymbol: product.cryptoSymbol ?? null, cryptoAmount, cryptoUsdRate: isCryptoProduct(product) ? (product.cryptoSymbol==='TON' ? rates.tonUsd : rates.cryptoUsd?.[product.cryptoSymbol] ?? null) : null, pricing: isFixedTomanProduct(product) ? 'toman' : isTelegramProduct(product) ? 'ton' : 'usd', available: product.available === true, durationMonths: product.durationMonths ?? null, slaHours: product.slaHours ?? null, badges: product.badges ?? [],
     },
     serviceMargin: SERVICE_MARGIN, durationMonths: product.durationMonths ?? null,
     usdTomanRate: rates.usdToman, tonUsdRate: rates.tonUsd, tonTomanRate: rates.tonToman, priceLockedAt: now, rateLocked: isFixedTomanProduct(product) || rates.usdToman != null,
     priceUsd,
-    priceTon, priceToman,
+    priceTon, priceToman, cryptoSymbol: product.cryptoSymbol ?? null, cryptoAmount,
     paymentMethod: opts.paymentMethod ?? null,
     discountCode: opts.discountCode ?? null,
     stars: opts.stars ?? null,
@@ -263,7 +268,7 @@ export async function clearPromoApplied(uid,pid){try{await kv.set(promoAppliedKe
 // the old pending order payable too (double payment). Cancel superseded
 // pending orders; a late payment on one alerts admin as paid-after-expiry.
 export async function cancelSupersededPending(userId, productId, targetUsername, keepMethod, targetWallet = null) {
-  const target = normalizeTelegramUsername(targetUsername); const wallet = normalizeTonWallet(targetWallet);
+  const target = normalizeTelegramUsername(targetUsername); const wallet = normalizeTonWallet(targetWallet) ?? normalizeCryptoWallet(targetWallet);
   const orders = await listOrders(userId);
   let cancelled = 0;
   for (const o of orders) {

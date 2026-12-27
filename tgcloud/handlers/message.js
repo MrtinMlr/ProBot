@@ -12,7 +12,7 @@ import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWai
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonInvoicePatch, usdtMicroForOrder, usdtInvoicePatch } from '../lib/ton.js';
-import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, shopProducts, shopCategory, groupOfBrand, aiSubcategory, aiHubSubcategories, telegramSubcategory, isNotified, SHOP_CATEGORIES, } from '../lib/shop.js';
+import { shopProduct, starsCustomProduct, gramCustomProduct, validateDiscountForUser, checkDiscountLimits, searchProducts, popularProducts, finalPriceUsd, createAdminDiscountCode, listAdminDiscountCodes, isStarsProduct, isTelegramProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, isCryptoProduct, normalizeCryptoWallet, shopProducts, shopCategory, groupOfBrand, aiSubcategory, aiHubSubcategories, telegramSubcategory, isNotified, SHOP_CATEGORIES, } from '../lib/shop.js';
 import { getCart, clearCart, getWatchlist, addWatch, evaluateWatchlist, getSearchWaiting, setSearchWaiting, getWatchWaiting, setWatchWaiting, getStarsWaiting, setStarsWaiting, getGramWaiting, setGramWaiting, registerKnownUser, listKnownUsers, firstSeen, maintenanceOn, setMaintenance, getRecentViewed, recordRecentView, setLastSearchQuery } from '../lib/extras.js';
 import { currentPrices } from '../lib/rates.js';
 import { invoiceView } from '../lib/menu.js';
@@ -514,15 +514,17 @@ export default async function (payload) {
     const tgWaiting=promptIs('tgTarget') ? await getTgTargetWaiting(user.id) : null;
     if(tgWaiting){
       const product=shopProduct(tgWaiting?.productId);
-      const targetWallet=isGramProduct(product)?normalizeTonWallet(text):null;
+      const targetWallet=isCryptoProduct(product)?normalizeCryptoWallet(text):isGramProduct(product)?normalizeTonWallet(text):null;
       const target=targetWallet?null:normalizeTelegramUsername(text);
       if(!product||!tgWaiting?.method){await clearAllWaiting(user.id);return send({text:lang==='fa'?'❌ محصول پیدا نشد؛ دوباره از فروشگاه انتخاب کن.':'❌ Product not found.',reply_markup:mainMenu(lang)});}
-      if(!target&&!targetWallet)return send({text:isGramProduct(product)?(lang==='fa'?'❌ معتبر نیست. آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید. مثال: @username یا آدرس کیف پول TON':'❌ Enter the target account username or wallet address.'):(lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و ۵ تا ۳۲ کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username'),reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
+      if(!target&&!targetWallet)return send({text:isCryptoProduct(product)?(lang==='fa'?'❌ آدرس کیف پول معتبر نیست؛ آدرس مقصد رو بدون فاصله و دقیق بفرست.':'❌ Invalid wallet address; send the exact destination address with no spaces.'):isGramProduct(product)?(lang==='fa'?'❌ معتبر نیست. آیدی اکانت مورد نظر یا آدرس کیف پول مورد نظر را وارد کنید. مثال: @username یا آدرس کیف پول TON':'❌ Enter the target account username or wallet address.'):(lang==='fa'?'❌ آیدی معتبر نیست. آیدی باید با حرف شروع بشه و ۵ تا ۳۲ کاراکتر حرف، عدد یا _ داشته باشه. مثال: @username':'❌ Invalid username. Example: @username'),reply_markup:{inline_keyboard:[navRow(lang,`shop:order:${product.id}`)]}});
       await clearAllWaiting(user.id);
       // No second confirmation: a valid username goes straight to payment.
       if(user.id!==ADMIN_CHAT_ID && !await featureOn('shop'))
         return send({text:lang==='fa'?'🛠️ فروشگاه موقتاً غیرفعاله.':'🛠️ Shop is temporarily disabled.',reply_markup:mainMenu(lang)});
       const method=tgWaiting.method;
+      if(isCryptoProduct(product)&&!['card','wallet','cart:wallet','cart:support'].includes(method))
+        return send({text:lang==='fa'?'🪙 ارز دیجیتال فقط با پرداخت ریالی (کارت‌به‌کارت یا کیف پول) فروخته می‌شه.':'🪙 Crypto is sold with rial payment only (card or wallet).',reply_markup:mainMenu(lang)});
       if(isGramProduct(product)&&['ton','stars'].includes(method))
         return send({text:lang==='fa'?'💎 گرام(تون) با تون یا استارز قابل پرداخت نیست؛ از فروشگاه کارت‌به‌کارت، کیف پول یا تتر رو انتخاب کن.':'💎 Gram (TON) cannot be paid with TON or Stars.',reply_markup:mainMenu(lang)});
       if(method==='trx')

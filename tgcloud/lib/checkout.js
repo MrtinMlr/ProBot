@@ -1,7 +1,7 @@
 import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord, normalizeTonWallet, orderLabel } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
-import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, validateDiscountForUser } from './shop.js';
+import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, isCryptoProduct, normalizeCryptoWallet, cryptoAmountFor, validateDiscountForUser } from './shop.js';
 import { loyaltyFor } from './extras.js';
 import { grantOrderRewards, revokeOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent, featureOn } from './features.js';
 import { journal, enqueueNotification, withLock } from './reliability.js';
@@ -112,6 +112,14 @@ async function checkoutWalletInner(user, productIds, rateInput, opts={}) {
     return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
   if (products.some((p) => isGramProduct(p)) && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(opts.targetUsername ?? '').replace(/^@/, '')) && !normalizeTonWallet(opts.targetWallet))
     return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
+  if (products.some((p) => isCryptoProduct(p)) && !normalizeCryptoWallet(opts.targetWallet))
+    return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
+  if (products.some((p) => isCryptoProduct(p) && !(cryptoAmountFor(p, rate) > 0)))
+    return { ok: false, code: 'NO_RATE', orders: [] };
+  if (products.some((p) => isCryptoProduct(p)) && !normalizeCryptoWallet(opts.targetWallet))
+    return { ok: false, code: 'TARGET_REQUIRED', orders: [] };
+  if (products.some((p) => isCryptoProduct(p) && !(cryptoAmountFor(p, rate) > 0)))
+    return { ok: false, code: 'NO_RATE', orders: [] };
   // Fixed-Toman Stars never need a live rate; only rate-priced items do.
   if (!rate.usdToman && products.some((p) => !isFixedTomanProduct(p))) return { ok: false, code: 'NO_RATE', orders: [] };
 
