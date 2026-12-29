@@ -8,7 +8,7 @@ import {
 } from '../lib/menu.js';
 import { getLang, getBotUsername } from '../lib/user.js';
 import { parseReferrer, parseStartParam, recordStart, referralCount, referralStats, joinDate, listReferrals } from '../lib/referral.js';
-import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, getOrderByRef, findOrderSummaryByRef } from '../lib/orders.js';
+import { createOrder, listOrders, listOrdersResult, getPromoWaiting, setPromoWaiting, getOrder, updateOrder, setPromoApplied, listAllOrders, rebuildOrderIndex, getTgTargetWaiting, setTgTargetWaiting, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, lifetimeSpentToman, getOrderByRef, findOrderSummaryByRef } from '../lib/orders.js';
 import { activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingTopup, notifyPendingOrder, notifyPaidOrder, checkoutWallet, checkoutSupport } from '../lib/checkout.js';
 import { createCardGozarInvoice } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonInvoicePatch, usdtMicroForOrder, usdtInvoicePatch } from '../lib/ton.js';
@@ -197,7 +197,7 @@ export default async function (payload) {
     profile: async () => { const [w, orders, jd, fs] = await Promise.all([getWallet(user.id), listOrders(user.id), joinDate(user.id), firstSeen(user)]);
       const paid = orders.filter((o) => o.status === 'paid');
       return profileView(user, lang, { balance: w.error ? null : w.balance, orders: orders.length, successfulOrders: paid.length, joinDate: jd ?? fs,
-        spent: paid.reduce((a, o) => a + (o.priceToman ?? 0), 0) }); },
+        spent: await lifetimeSpentToman(user.id, orders) }); },
     invite: async () => inviteView(await getBotUsername(), user.id, lang, await referralCount(user.id), await referralStats(user.id), await listReferrals(user.id), await listReferralEvents(user.id)),
     faq: () => faqView(lang),
     search: async () => { await setSearchWaiting(user.id); return searchPromptView(lang); },
@@ -218,7 +218,7 @@ export default async function (payload) {
     spin: async () => spinView(await spinStatus(user.id), lang),
     gift: async () => giftCardView(lang, await getBalance(user.id), await listUserGiftCards(user.id).catch(() => [])),
     'gift:create': async () => giftCreateView(lang, await getBalance(user.id)),
-    vip: async () => { const orders = await listOrders(user.id); const spent = orders.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman??0),0); return vipView(await vipStatus(user.id, spent), lang); },
+    vip: async () => { const spent = await lifetimeSpentToman(user.id); return vipView(await vipStatus(user.id, spent), lang); },
     status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
   };
 

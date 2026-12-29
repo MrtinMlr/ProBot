@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { withLock } from './reliability.js';
+import { withLock, kvBytes } from './reliability.js';
 
 // ProShop categories. Activation service: no inventory/stock anywhere;
 // products are not live yet, so a category tap lands on a "coming soon"
@@ -364,8 +364,20 @@ export async function redeemDiscount(code, userId, ref = null) {
       const userUses=Number(await kv.get(userUsesKey(code,userId))||0);
       if(e.maxUses&&uses+others.length>=e.maxUses)return false;
       if(e.perUserLimit&&userUses+others.filter(x=>x.userId===userId).length>=e.perUserLimit)return false;
-      if(typeof kv.incr==='function'){await kv.incr(usesKey(code),1);await kv.incr(userUsesKey(code,userId),1)}
-      else{await kv.set(usesKey(code),uses+1);await kv.set(userUsesKey(code,userId),userUses+1)}
+      // Per-ref counted markers (#16): a crash/retry between counter
+      // increments can never count the same order twice. Marker first:
+      // worst case under-counts by one, never double-counts quota.
+      const counted=async(kind)=>{
+        if(!ref)return true;
+        const k=`discount-counted:${kind}:${ref}`;
+        try{
+          if(typeof kv.add==='function')return await kv.add(k,normalizeDiscountCode(code));
+          if(await kv.get(k))return false;
+          await kv.set(k,normalizeDiscountCode(code));return true;
+        }catch{return false}
+      };
+      if(await counted('uses')){if(typeof kv.incr==='function')await kv.incr(usesKey(code),1);else await kv.set(usesKey(code),uses+1)}
+      if(await counted('user')){if(typeof kv.incr==='function')await kv.incr(userUsesKey(code,userId),1);else await kv.set(userUsesKey(code,userId),userUses+1)}
       await saveReservations(code,others);
       if(ref)try{await kv.delete(reservationRecordKey(code,ref))}catch{}
       if(claimKey)await kv.set(claimKey,normalizeDiscountCode(code));
@@ -789,23 +801,26 @@ function applyCatalog(cat) {
   SHOP_PRODUCTS.splice(0, SHOP_PRODUCTS.length, ...merged);
   return merged;
 }
-let catalogLoadedAt = 0, catalogInflight = null, catalogEverLoaded = false;
+let catalogLoadedAt = 0, catalogInflight = null, catalogEverLoaded = false, catalogLoadError = false;
+export const getCatalogLoadError = () => catalogLoadError;
 export async function loadCatalog(force = false) {
   // Dedupe within an invocation + 5s warm cache: handlers, panel and
   // endpoint used to each re-read the same KV record per request.
   if (!force && catalogEverLoaded && Date.now() - catalogLoadedAt < 5000) return SHOP_PRODUCTS;
   if (catalogInflight) return catalogInflight;
   catalogInflight = (async () => {
-    try {
-      const v = await kv.get(CATALOG_KEY);
-      catalogLoadedAt = Date.now(); catalogEverLoaded = true;
-      return applyCatalog(v && typeof v === 'object' ? v : emptyCatalog());
-    } catch {
-      // A KV error is NOT an empty catalog: keep the last applied
-      // catalog (custom products must not vanish on a transient read).
-      return SHOP_PRODUCTS;
-    } finally { catalogInflight = null; }
-  })();
+    // Cold-start KV error (#20): retry before falling back, and flag it
+    // so callers/admin can tell base-only catalog from a real one.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const v = await kv.get(CATALOG_KEY);
+        catalogLoadedAt = Date.now(); catalogEverLoaded = true; catalogLoadError = false;
+        return applyCatalog(v && typeof v === 'object' ? v : emptyCatalog());
+      } catch { /* retry */ }
+    }
+    catalogLoadError = true;
+    return SHOP_PRODUCTS; // last applied (or base on cold start), flagged
+  })().finally(() => { catalogInflight = null; });
   return catalogInflight;
 }
 export async function getCatalogState() {
@@ -820,7 +835,7 @@ async function mutateCatalog(fn) {
     const next = fn(cat);
     if (!next) return null;
     next.updatedAt = Date.now();
-    if (JSON.stringify(next).length > 60000) return null;
+    if (kvBytes(next) > 60000) return null; // UTF-8 bytes, Persian text (#19)
     try { await kv.set(CATALOG_KEY, next); } catch { return null; }
     catalogLoadedAt = Date.now(); catalogEverLoaded = true;
     applyCatalog(next);

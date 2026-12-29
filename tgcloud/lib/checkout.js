@@ -1,4 +1,4 @@
-import { createOrder, listOrders, updateOrder, getOrder, getPromoAppliedRecord, normalizeTonWallet, orderLabel } from './orders.js';
+import { createOrder, listOrders, lifetimeSpentToman, updateOrder, getOrder, getPromoAppliedRecord, normalizeTonWallet, orderLabel } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
 import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, validateDiscountForUser } from './shop.js';
@@ -11,11 +11,7 @@ import { journal, enqueueNotification, withLock } from './reliability.js';
 // inputs first, moves money exactly once, and compensates (refund/cancel)
 // if a later step fails. Success is only reported after the money moved.
 
-export async function spentToman(userId) {
-  const orders = await listOrders(userId);
-  return orders.filter((o) => o.status === 'paid')
-    .reduce((s, o) => s + (o.priceToman || 0), 0);
-}
+export async function spentToman(userId){return lifetimeSpentToman(userId)}
 export async function loyaltyDiscountPercent(userId) {
   return loyaltyFor(await spentToman(userId)).bonusPercent;
 }
@@ -225,7 +221,16 @@ export async function activateOrder(api,userId,order,deliveryNote=null){const l=
 async function activateOrderInner(api, userId, order, deliveryNote = null) {
   if (!order) return { ok: false, code: 'NOT_FOUND' };
   order = (await getOrder(userId, order.id)) ?? order; // never act on a stale copy
-  if (order.activationStatus === 'activated') return { ok: true, order, already: true };
+  if (order.activationStatus === 'activated') {
+    // Rewards recovery (#9): a crash/failure after activation used to
+    // strand cashback/referral forever. Granting is idempotent by order
+    // ref, so re-running on every activate tap is safe.
+    if (order.status === 'paid' && order.rewardsStatus !== 'done') {
+      const rewards = await grantOrderRewards(order).catch(() => null);
+      if (rewards) { const u = await updateOrder(userId, order.id, { rewardsStatus: 'done', rewardsGrantedAt: Date.now() }).catch(() => null); return { ok: true, order: u ?? order, already: true, rewards }; }
+    }
+    return { ok: true, order, already: true };
+  }
   // Repair a manual-paid record whose status write was lost/stale:
   // manualPaidAt is only set by the audited admin override.
   if (order.status === 'pending_payment' && order.manualPaidAt) {
@@ -243,11 +248,13 @@ async function activateOrderInner(api, userId, order, deliveryNote = null) {
     else updated = await updateOrder(userId, order.id, patch);
   }
   if (!updated || updated.activationStatus !== 'activated') return { ok: false, code: 'UPDATE_FAILED', order };
-  const rewards = await grantOrderRewards(updated).catch(() => ({ cashback: 0, referralReward: 0 }));
-  await auditLog('order.activate', userId, { orderId: order.id, cashback: rewards.cashback }).catch(() => {});
+  const rewards = await grantOrderRewards(updated).catch(() => null);
+  if (rewards) updated = await updateOrder(userId, order.id, { rewardsStatus: 'done', rewardsGrantedAt: Date.now() }).catch(() => updated) ?? updated;
+  else await updateOrder(userId, order.id, { rewardsStatus: 'pending' }).catch(() => null);
+  await auditLog('order.activate', userId, { orderId: order.id, cashback: rewards?.cashback ?? 0 }).catch(() => {});
   try {
-    await enqueueNotification(userId, `✅ سفارشت فعال شد!\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}${rewards.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}`, `activate:${order.id}`);
-    if (rewards.referrerId && rewards.referralCode && !rewards.referralAlreadyIssued)
+    await enqueueNotification(userId, `✅ سفارشت فعال شد!\n🧾 ${orderLabel(order)}\n🛍 ${order.nameFa}${rewards?.cashback ? `\n🎁 کش‌بک ${rewards.cashback.toLocaleString('en-US')} تومان به کیف پولت اضافه شد.` : ''}`, `activate:${order.id}`);
+    if (rewards?.referrerId && rewards.referralCode && !rewards.referralAlreadyIssued)
       await api.sendMessage({ chat_id: rewards.referrerId, text: `🎁 پاداش معرفی!\nیکی از رفرال‌هات خرید کرد و کد تخفیف ${rewards.referralPercent}٪ گرفتی:\n\n🏷️ ${rewards.referralCode}\n\nاین کد فقط برای خودته، یک‌بار قابل استفاده‌ست و 90 روز اعتبار داره. موقع خرید توی بخش «ثبت کد تخفیف» واردش کن.` });
   } catch { /* customer unreachable; activation itself succeeded */ }
   return { ok: true, order: updated, already: false, rewards };

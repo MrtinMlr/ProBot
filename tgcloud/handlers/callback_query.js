@@ -14,7 +14,7 @@ import { clearAllWaiting } from '../lib/waiting.js';
 import { rateLimit, isBlacklisted, featureOn, addReview, setTicketWaiting, listUserTickets, spinStatus, spinWheel, setGiftWaiting, setGiftCreateWaiting, createGiftCardFromWallet, listUserGiftCards, vipStatus, systemStatus, featureFlags, orderInvoiceText, listReferralCodes, listReferralEvents } from '../lib/features.js';
 import { currentPrices } from '../lib/rates.js';
 import { ADMIN_CHAT_ID } from '../lib/config.js';
-import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, expirePendingOrders } from '../lib/orders.js';
+import { createOrder, listOrders, listOrdersResult, setPromoWaiting, getOrder, updateOrder, getPromoApplied, setTgTargetWaiting, normalizeTelegramUsername, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, expirePendingOrders, lifetimeSpentToman } from '../lib/orders.js';
 import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired, starsForTopupToman } from '../lib/wallet.js';
@@ -29,7 +29,7 @@ async function profileStats(user) {
   const paid = orders.filter((o) => o.status === 'paid');
   return { balance: w.error ? null : w.balance, orders: orders.length, successfulOrders: paid.length,
     joinDate: jd ?? fs,
-    spent: paid.reduce((a, o) => a + (o.priceToman ?? 0), 0) };
+    spent: await lifetimeSpentToman(user.id, orders) };
 }
 const cartItems = async (uid) => (await getCart(uid)).map((id) => shopProduct(id)).filter(Boolean);
 const cartViewFor = async (user, lang) => {
@@ -328,7 +328,7 @@ export default async function (payload) {
     'gift:redeem': async () => { await setGiftWaiting(user.id); return giftPromptView(lang); },
     'gift:create': async () => giftCreateView(lang, await getBalance(user.id)),
     'gift:create:custom': async () => { await setGiftCreateWaiting(user.id); return giftCreatePromptView(lang); },
-    vip: async () => { const orders = await listOrders(user.id); const spent = orders.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman??0),0); return vipView(await vipStatus(user.id, spent), lang); },
+    vip: async () => { const spent = await lifetimeSpentToman(user.id); return vipView(await vipStatus(user.id, spent), lang); },
     status: async () => systemStatusView(systemStatus({ maintenance: await maintenanceOn(), usdToman: await getUsdToman().catch(()=>null), flags: await featureFlags() }), lang),
     noop: () => ({ text: '…', reply_markup: mainMenu(lang, isAdminUser(user)) }),
   };

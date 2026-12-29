@@ -3104,4 +3104,83 @@ await test('audit 2026-12-28c: id reconciliation, retry DLQ, wallet marker recov
   assert.ok(html.includes('sha256-' + hash), 'CSP hash matches after edits');
 });
 
+await test('audit 2026-12-29: 20 confirmed problems batch', async () => {
+  __test.reset();
+  const mirror = await import('../tgcloud/lib/sqlmirror.js');
+  const orders = await import('../tgcloud/lib/orders.js');
+  const features = await import('../tgcloud/lib/features.js');
+  const extras = await import('../tgcloud/lib/extras.js');
+  const shop = await import('../tgcloud/lib/shop.js');
+  const checkout = await import('../tgcloud/lib/checkout.js');
+  const wallet = await import('../tgcloud/lib/wallet.js');
+  // #1 complete requires extra=0 too.
+  await mirror.mirrorOrder({id:'PB-X1',userId:1,status:'paid',createdAt:Date.now()});
+  __test.dbTables.get('probot_orders').push({orderId:'PB-EXTRA',userId:1,status:'paid'});
+  let st = await mirror.sqliteMigrationStatus({orders:['PB-X1'],tickets:[],audit:[],knownUsers:[],walletOps:null});
+  assert.ok(st.reconciliation.orders.extra>=1,'extra counted');
+  assert.equal(st.reconciliation.orders.complete,false,'extra blocks complete');
+  st = await mirror.sqliteMigrationStatus({orders:['PB-X1'],tickets:[],audit:[],knownUsers:[],walletOps:null},{partial:true});
+  assert.equal(st.reconciliation.orders.complete,false,'partial scan blocks complete');
+  // #14 DLQ replay.
+  __test.failDb=true;
+  await mirror.mirrorOrder({id:'PB-XDLQ',userId:1,status:'paid',createdAt:Date.now()});
+  __test.failDb=false;
+  const dk=[...__test.store.keys()].find(k=>k.startsWith('mirror:retry:order:')&&__test.store.get(k)?.id==='PB-XDLQ');
+  __test.store.set(dk,{...__test.store.get(dk),status:'dead',tries:10});
+  assert.equal((await mirror.listDeadLetters()).length,1,'dead listed');
+  assert.equal((await mirror.replayDeadLetters()).replayed,1,'dead replayed');
+  assert.equal(__test.store.get(dk).status,'pending','replayed pending');
+  await mirror.processMirrorRetry(50);
+  // #10/#11 lifetime spend + sold survive list prune (counters).
+  const user={id:991001,username:'life'};
+  const prod=shop.shopProduct('chatgpt-plus');
+  const o1=await orders.createOrder(user,prod,{usdToman:100000,tonUsd:2},{paymentMethod:'wallet'});
+  await orders.updateOrder(user.id,o1.id,{status:'paid',paidAt:Date.now()});
+  const spent1=await orders.lifetimeSpentToman(user.id);
+  assert.ok(spent1>0,'lifetime seeded');
+  __test.store.set('orders:'+user.id,[]); // simulate prune
+  assert.equal(await orders.lifetimeSpentToman(user.id,[]),spent1,'lifetime survives prune');
+  assert.ok((await orders.soldCounts())['chatgpt-plus']>=1,'sold counter');
+  // #12 known users sharded registry beyond legacy list.
+  await extras.registerKnownUser({id:991002,username:'known1'});
+  __test.store.set('admin:known-users',[]); // legacy wiped
+  const known=await extras.listKnownUsers();
+  assert.ok(known.some(u=>u.id===991002),'known user from shard registry');
+  // #17/#18 ticket self-heal + error honesty.
+  const tk=await features.createTicket({id:991003,username:'t'},'hello');
+  __test.store.set('tickets:991003',[]); // index write lost
+  assert.ok((await features.listUserTickets(991003)).some(t=>t.id===tk.id),'ticket self-heals');
+  __test.failKvGet=true;
+  assert.equal((await features.listUserTicketsResult(991003)).error,true,'ticket read error != empty');
+  __test.failKvGet=false;
+  // #8 gift recovery via applied marker, ledger pruned.
+  await wallet.creditWallet(991004,500000,'seed-gift','credit');
+  const gift=await features.createGiftCardFromWallet(991004,200000);
+  assert.equal(gift.ok,true,'gift created');
+  const w=__test.store.get('wallet:991004'); w.ledger=[]; __test.store.set('wallet:991004',w);
+  const gkey=[...__test.store.keys()].find(k=>k.startsWith('gift:')&&__test.store.get(k)?.status==='active');
+  __test.store.set(gkey,{...__test.store.get(gkey),status:'pending_funding',createdAt:Date.now()-120000});
+  const idx=__test.store.get('admin:gift-cards'); idx.forEach(r=>{if('gift:'+r.id===gkey)r.status='pending_funding'}); __test.store.set('admin:gift-cards',idx);
+  const rec=await features.recoverPendingGiftCards();
+  assert.equal(rec.activated,1,'gift recovered via marker despite pruned ledger');
+  // #9 rewards recovery on already-activated order.
+  const o2=await orders.createOrder({id:991005,username:'rw'},prod,{usdToman:100000,tonUsd:2},{paymentMethod:'wallet'});
+  await orders.updateOrder(991005,o2.id,{status:'paid',paidAt:Date.now(),activationStatus:'activated',activatedAt:Date.now()});
+  const api={sendMessage:async()=>({})};
+  const act=await checkout.activateOrder(api,991005,await orders.getOrder(991005,o2.id));
+  assert.equal(act.already,true,'already activated');
+  assert.ok(act.rewards?.cashback>0,'cashback recovered on re-activate');
+  const bal1=await wallet.getBalance(991005);
+  await checkout.activateOrder(api,991005,await orders.getOrder(991005,o2.id));
+  assert.equal(await wallet.getBalance(991005),bal1,'rewards not double-granted');
+  // #19/#20 catalog bytes + load error flag exported.
+  assert.equal(typeof shop.getCatalogLoadError,'function','catalog error flag');
+  const shopSrc=readFileSync(new URL('../tgcloud/lib/shop.js',import.meta.url),'utf8');
+  assert.ok(shopSrc.includes('kvBytes(next) > 60000'),'catalog utf8 byte cap');
+  assert.ok(shopSrc.includes('discount-counted:'),'discount counted markers');
+  // #7 deploy migrate step present.
+  const deploy=readFileSync(new URL('../.github/workflows/deploy.yml',import.meta.url),'utf8');
+  assert.ok(deploy.includes('tgcloud migrate --safe'),'deploy runs migrate');
+});
+
 console.log(`TESTS PASS (${passed})`);

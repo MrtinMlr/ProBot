@@ -82,14 +82,16 @@ __test.dbRows = [];
 __test.dbTables = new Map();
 const tableRows=(t)=>{if(!__test.dbTables.has(t.name))__test.dbTables.set(t.name,[]);return __test.dbTables.get(t.name)};
 const seedRows=(t)=>t.name==='users'?(__test.dbRows??[]):[];
-const matchCond=(row,cond)=>!cond||String(row[cond.__key])===String(cond.value);
+const matchCond=(row,cond)=>!cond||(cond.__op==='gt'?row[cond.__key]>cond.value:String(row[cond.__key])===String(cond.value));
 export const tasks = { enqueue: async (name, payload, opts) => { (__test.enqueuedTasks ??= []).push({ name, payload, opts }); return { id: 'task-1' }; } };
-function selectChain(){const c={_t:null,_cond:null,_limit:null,_offset:0,
+function selectChain(){const c={_t:null,_cond:null,_limit:null,_offset:0,_order:null,
  from(t){c._t=t;return c},where(cond){c._cond=cond;return c},
- orderBy(){return c},limit(n){c._limit=n;return c},offset(n){c._offset=n;return c},
+ orderBy(o){c._order=o;return c},limit(n){c._limit=n;return c},offset(n){c._offset=n;return c},
  groupBy(){return c},having(){return c},distinct(){return c},
  async all(){if(__test.failDb)throw new Error('db down');
    let rows=[...seedRows(c._t),...tableRows(c._t)].filter(r=>matchCond(r,c._cond)).map(r=>({...r}));
+   if(c._order?.asc)rows.sort((a,b)=>a[c._order.asc.__key]<b[c._order.asc.__key]?-1:1);
+   if(c._order?.desc)rows.sort((a,b)=>a[c._order.desc.__key]>b[c._order.desc.__key]?-1:1);
    if(c._offset)rows=rows.slice(c._offset);
    if(c._limit!=null)rows=rows.slice(0,c._limit);
    return rows},
@@ -115,6 +117,7 @@ export const db = { select: () => selectChain(), insert: (t) => insertChain(t),
  $count: async (t, cond) => { if (__test.failDb) throw new Error('db down');
    return [...seedRows(t),...tableRows(t)].filter(r=>matchCond(r,cond)).length; } };
 export const eq = (col, value) => ({ __key: col?.__key, value });
+export const gt = (col, value) => ({ __key: col?.__key, value, __op:'gt' });
 export const desc = (a) => ({ desc: a });
 export const asc = (a) => ({ asc: a });
 export const index = (name) => ({ on: (...cols) => ({ name, cols }) });

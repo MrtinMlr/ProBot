@@ -1,8 +1,8 @@
-import { api, tasks, EndpointError } from 'sdk';
+import { api, tasks, kv, EndpointError } from 'sdk';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME, CHANNELS } from '../lib/config.js';
 import { SHOP_CATEGORIES, SHOP_GROUPS, groupProducts, aiHubSubcategories, SHOP_PRODUCTS, shopProduct, shopProducts, searchProducts, popularProducts, finalPriceUsd, finalPriceTon, priceTomanFor, isTelegramProduct, isStarsProduct, isGramProduct, isPremiumProduct, isFixedTomanProduct, roundToman, discountedToman, isProductAvailable, TELEGRAM_SUBCATEGORIES, loadCatalog} from '../lib/shop.js';
 import { getUsdToman, getPricingRates, currentPrices } from '../lib/rates.js';
-import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, listAllOrdersResult, listIndexErrorsResult, orderFulfillmentStatus, soldCounts, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
+import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, listAllOrdersResult, listIndexErrorsResult, orderFulfillmentStatus, soldCounts, lifetimeSpentToman, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
@@ -15,8 +15,8 @@ import { referralCount, referralStats, listReferrals } from '../lib/referral.js'
 import { isMarketingOptedOut } from '../lib/marketing.js';
 import { withLock } from '../lib/reliability.js';
 import { listJournal, listJournalResult, listNotificationQueue, listNotificationQueueResult, processNotificationQueue, enqueueBroadcast, reconciliation, analytics, expirySweep } from '../lib/reliability.js';
-import { sqliteMigrationStatus } from '../lib/sqlmirror.js';
-import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, listAuditLogResult, auditLog, createTicket, listTickets, listTicketsResult, listBlacklistResult, listUserTickets, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listUserGiftCards, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
+import { sqliteMigrationStatus, replayDeadLetters, listDeadLetters, processMirrorRetry } from '../lib/sqlmirror.js';
+import { featureFlags, setFeatureFlag, featureOn, rateLimit, isBlacklisted, setBlacklisted, listBlacklist, addAdminNote, listAdminNotes, listAuditLog, listAuditLogResult, auditLog, createTicket, listTickets, listTicketsResult, listBlacklistResult, listUserTickets, listUserTicketsResult, updateTicket, addReview, productReviews, renewalReminders, monthlySpend, dailyRevenue, paginate, spinStatus, spinWheel, listReferralCodes, listReferralEvents, redeemGiftCard, createGiftCard, createGiftCardFromWallet, listUserGiftCards, listGiftCards, vipStatus, setVip, systemStatus, orderInvoiceText, ordersCsv, usersCsv } from '../lib/features.js';
 
 // Single Mini App RPC endpoint. Identity comes only from verified initData;
 // admin actions are re-checked server-side against ADMIN_CHAT_ID.
@@ -88,16 +88,16 @@ async function reconcileCardOrders(orders, notifyUser) {
 
 async function profile(user) {
   await ensureOrderDisplayNumbers().catch(() => 0);
-  const [wallet, ordersResult, joined, refs, refStats, favorites, tickets, referralList, referralEvents, referralCodes, spin, myGiftCards] = await Promise.all([
+  const [wallet, ordersResult, joined, refs, refStats, favorites, ticketsR, referralList, referralEvents, referralCodes, spin, myGiftCards] = await Promise.all([
     getWallet(user.id), listOrdersResult(user.id), firstSeen(user),
     referralCount(user.id).catch(() => 0), referralStats(user.id).catch(() => null), getFavoritesResult(user.id),
-    listUserTickets(user.id).catch(() => []), listReferrals(user.id).catch(() => []),
+    listUserTicketsResult(user.id).catch(() => ({tickets:[],error:true})), listReferrals(user.id).catch(() => []),
     listReferralEvents(user.id).catch(() => []), listReferralCodes(user.id).catch(() => []),
     spinStatus(user.id).catch(() => null), listUserGiftCards(user.id).catch(() => []),
   ]);
   const orders = await expirePendingOrders(user.id, await reconcileCardOrders(ordersResult.orders, user));
   const paid = orders.filter((o) => o.status === 'paid');
-  const spent = paid.reduce((s, o) => s + (o.priceToman || 0), 0);
+  const spent = await lifetimeSpentToman(user.id, orders);
   const vip = await vipStatus(user.id, spent).catch(() => null);
   return {
     user: { id: user.id, username: user.username ?? null, firstName: user.first_name ?? null },
@@ -109,7 +109,7 @@ async function profile(user) {
       serviceStatus: o.status === 'refunded' ? 'refunded' : o.activationStatus === 'activated' ? 'active' : o.activationStatus === 'deactivated' ? 'deactivated' : o.activationStatus === 'failed' ? 'failed' : 'pending_activation',
     })),
     topups: (wallet.topups ?? []).slice(0, 20).map((x) => ({ ...x, tonPaymentUrl: tonPaymentUrl(x), usdtPaymentUrl: usdtPaymentUrl(x) })),
-    orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets,
+    orders: orders.map(orderPub), paidCount: paid.length, spentToman: spent, spendChart: monthlySpend(orders), renewals: renewalReminders(orders, 30).map(x=>({orderId:x.order.id,nameFa:x.order.nameFa,productId:x.order.productId,expiresAt:x.expiresAt,daysLeft:x.daysLeft})), tickets: ticketsR.tickets, ticketsError: ticketsR.error,
     joinedAt: joined, referrals: refs, referralStats: refStats, referralList, referralEvents, referralCodes,
     loyalty: loyaltyFor(spent), support: SUPPORT_USERNAME,
     vip, spin, myGiftCards,
@@ -663,24 +663,36 @@ async function handleApp(input, ctx) {
         const full = await getOrder(summary.userId, summary.id).catch(() => null);
         if (full?.cardgozarInvoiceId) await reconcileCardOrder(full, { username: full.username });
       }
-      const reconciled = pendingCard.length ? await listAllOrders(2000) : indexed;
+      const reconciled = pendingCard.length ? await listAllOrders(100000) : indexed;
       const orders = (await expireAllPendingOrders(reconciled)).orders;
       // Full ID reconciliation (audit 2026-12-28c): pass actual ID sets
       // from the complete KV lists (not capped slices / counts), plus a
       // per-user order scan so orders pruned from the admin index still
       // backfill. walletOps has no KV list; its id-index is the truth.
-      const scanUsers=users.slice(0,200);const scannedOrderIds=[];let scanErrors=0;
+      // Rotating cursor scan (#2/#13): 50 users per stats load, cursor
+      // persisted, wraps around; partial until a full cycle completes.
+      // input.reconcile=1 scans 200. Opportunistic mirror drain (#15).
+      await processMirrorRetry(5).catch(()=>null);
+      const scanSize=input.reconcile?200:50;
+      let cursor=0;try{cursor=Number(await kv.get('admin:scan-cursor'))||0}catch{}
+      if(cursor>=users.length)cursor=0;
+      const scanUsers=users.slice(cursor,cursor+scanSize);
+      const nextCursor=cursor+scanUsers.length>=users.length?0:cursor+scanUsers.length;
+      try{await kv.set('admin:scan-cursor',nextCursor)}catch{}
+      const scannedOrderIds=[];let scanErrors=0;
       for(let i=0;i<scanUsers.length;i+=20){
         const chunk=await Promise.all(scanUsers.slice(i,i+20).map(u=>listOrdersResult(u.id).catch(()=>({orders:[],error:true}))));
         for(const r of chunk){if(r.error)scanErrors++;for(const o of r.orders)scannedOrderIds.push(o.id)}
       }
+      const scanPartial=nextCursor!==0||scanErrors>0;
       const sqlite = await sqliteMigrationStatus({
         orders:[...new Set([...orders.map(o=>o.id),...scannedOrderIds])],
         tickets:ticketsR.items.map(x=>x.id),
         audit:auditR.items.map(x=>x.id),
         knownUsers:users.map(u=>u.id),
-        walletOps:null});
-      sqlite.scan={usersScanned:scanUsers.length,usersTotal:users.length,partial:users.length>200||scanErrors>0,errors:scanErrors};
+        walletOps:null},{partial:scanPartial});
+      sqlite.scan={usersScanned:scanUsers.length,usersTotal:users.length,cursor,nextCursor,partial:scanPartial,errors:scanErrors};
+      sqlite.deadLetters=await listDeadLetters(20).catch(()=>[]);
       const paid = orders.filter((o) => o.status === 'paid');
       return {
         ok: true, maintenance: await maintenanceOn(),
@@ -822,6 +834,11 @@ async function handleApp(input, ctx) {
       return { ok: true, kind, filename: `probot-${kind}.csv`, csv };
     }
     case 'admin:queue-process': return { ok: true, ...(await processNotificationQueue(api)) };
+    case 'admin:mirror-replay': {
+      const r=await replayDeadLetters(100);
+      await auditLog('admin.mirror-replay',user.id,r).catch(()=>{});
+      return { ok:true, ...r, deadLetters: await listDeadLetters(20).catch(()=>[]) };
+    }
     case 'admin:maintenance': {
       if (!await setMaintenance(!!input.on)) throw new EndpointError('تغییر حالت تعمیر ذخیره نشد؛ دوباره تلاش کن.');
       return { ok: true, maintenance: !!input.on };

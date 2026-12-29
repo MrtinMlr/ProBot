@@ -87,29 +87,79 @@ export const setLastSearchQuery = (uid, query) => setVal(searchQueryKey(uid), St
 export async function getLastSearchQuery(uid) { try { const v = await kv.get(searchQueryKey(uid)); return typeof v === 'string' ? v : null; } catch { return null; } }
 
 // ---- Known users registry (admin stats / broadcast) ----
+// Sharded registry (audit #12): per-user record + 64 bucket id-lists
+// with overflow shards, so the audience is not capped at 5000/byte-prune.
+// Legacy single list is still read (merged) and kept updated best-effort.
 const KNOWN_KEY = 'admin:known-users';
 const knownSeenAt = new Map();
+const knownBucket=(id)=>{let h=0;for(const c of String(id))h=(Math.imul(h,31)+c.charCodeAt(0))>>>0;return h%64};
+const knownBucketKey=(id)=>`admin:known-users:${knownBucket(id)}`;
+async function readKnownBucket(base){
+ const ids=[];let error=false;
+ for(let shard=0;shard<64;shard++){
+  let v;try{v=await kv.get(shard?`${base}:${shard}`:base)}catch{error=true;break}
+  if(v==null){if(shard===0)continue;break}
+  if(!Array.isArray(v)){error=true;break}
+  ids.push(...v);
+ }
+ return{ids,error};
+}
+async function addKnownToBucket(id){
+ const base=knownBucketKey(id);
+ const l=await withLock(`known-bucket:${base}`,async()=>{
+  const {ids,error}=await readKnownBucket(base);if(error)return false;
+  if(ids.includes(id))return true;
+  for(let shard=0;shard<64;shard++){
+   const k=shard?`${base}:${shard}`:base;
+   const cur=await kv.get(k);
+   if(cur!=null&&!Array.isArray(cur))return false;
+   const arr=Array.isArray(cur)?cur:[];
+   if(JSON.stringify([...arr,id]).length<=40000){await kv.set(k,[...arr,id]);return true}
+  }
+  return false;
+ },{retries:25});
+ return l.ok&&l.value===true;
+}
 export async function registerKnownUser(user) {
   if (!user?.id) return;
-  // Throttle: this runs on every tap and takes a global lock; once an
-  // hour per user per runtime is plenty for lastSeen/stats.
   if (Date.now() - (knownSeenAt.get(user.id) ?? 0) < 3600000) return true;
-  const l=await withLock('known-users',async()=>{
+  const now=Date.now();
+  let firstSeen=now;
+  try{
+   const prev=await kv.get(`known-user:${user.id}`);
+   if(prev?.firstSeen)firstSeen=prev.firstSeen;
+   if(prev&&now-(prev.lastSeen??0)<3600000){knownSeenAt.set(user.id,now);return true}
+   await kv.set(`known-user:${user.id}`,{id:user.id,username:user.username??null,firstSeen,lastSeen:now});
+  }catch{return false}
+  if(!await addKnownToBucket(user.id))return false;
+  // Legacy list best-effort for old readers; no longer the source of truth.
+  await withLock('known-users',async()=>{
     const v=await kv.get(KNOWN_KEY);
-    if(v!=null&&!Array.isArray(v))return false; // corrupt: never wipe registry
+    if(v!=null&&!Array.isArray(v))return false;
     const list=Array.isArray(v)?v:[];
     const i=list.findIndex((u)=>u.id===user.id);
-    const entry={id:user.id,username:user.username??null,lastSeen:Date.now()};
-    if(i>=0){if(Date.now()-(list[i].lastSeen??0)<3600000)return true;list[i]={...list[i],...entry};}
-    else list.unshift({...entry,firstSeen:Date.now()});
+    const entry={id:user.id,username:user.username??null,lastSeen:now};
+    if(i>=0)list[i]={...list[i],...entry};else list.unshift({...entry,firstSeen});
     await kv.set(KNOWN_KEY,pruneToBytes(list.slice(0,5000)));return true;
-  },{retries:25});
-  const ok=l.ok&&l.value===true;
-  if(ok){knownSeenAt.set(user.id, Date.now());await mirrorKnownUser({id:user.id,username:user.username??null,lastSeen:Date.now()}).catch(()=>false);} // only after success, else retry next tap
-  return ok;
+  },{retries:5}).catch(()=>null);
+  knownSeenAt.set(user.id,now);
+  await mirrorKnownUser({id:user.id,username:user.username??null,firstSeen,lastSeen:now}).catch(()=>false);
+  return true;
 }
-export const listKnownUsers = () => getArr(KNOWN_KEY);
-export const listKnownUsersResult = async () => { const r=await getArrResult(KNOWN_KEY); return {users:r.items,error:r.error}; };
+export async function listKnownUsersResult(){
+ const legacy=await getArrResult(KNOWN_KEY);
+ const byId=new Map(legacy.items.map(u=>[u.id,u]));
+ let error=legacy.error;
+ const buckets=await Promise.all(Array.from({length:64},(_,i)=>readKnownBucket(`admin:known-users:${i}`)));
+ const missing=[];
+ for(const b of buckets){if(b.error)error=true;for(const id of b.ids)if(!byId.has(id))missing.push(id)}
+ for(let i=0;i<missing.length;i+=50){
+  const recs=await Promise.all(missing.slice(i,i+50).map(id=>kv.get(`known-user:${id}`).catch(()=>null)));
+  recs.forEach((r,j)=>{if(r?.id)byId.set(r.id,r);else byId.set(missing[i+j],{id:missing[i+j],username:null})});
+ }
+ return{users:[...byId.values()].sort((a,b)=>(b.lastSeen??0)-(a.lastSeen??0)),error};
+}
+export const listKnownUsers = async () => (await listKnownUsersResult()).users;
 
 // ---- First seen (join date) ----
 export async function firstSeen(user) {

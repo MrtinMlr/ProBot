@@ -1,5 +1,5 @@
 import { db, kv, tasks } from 'sdk';
-import { desc } from 'sdk/db';
+import { desc, asc, gt } from 'sdk/db';
 import { probotOrders, probotTickets, probotAudit, probotWalletOps, probotKnownUsers } from '../schema.js';
 
 // Staged SQLite migration: KV remains source of truth (audit 2026-12-28c).
@@ -18,7 +18,8 @@ import { probotOrders, probotTickets, probotAudit, probotWalletOps, probotKnownU
 const json=(v)=>{try{return JSON.stringify(v??null)}catch{return 'null'}};
 const hash=(v)=>{let h1=2166136261,h2=424242;for(const c of String(v)){h1=Math.imul(h1^c.charCodeAt(0),16777619)>>>0;h2=Math.imul(h2^c.charCodeAt(0),31)>>>0}return h1.toString(36)+h2.toString(36)};
 const bucketOf=(id,n)=>{let h=0;for(const c of String(id))h=(Math.imul(h,31)+c.charCodeAt(0))>>>0;return h%n};
-const ID_BUCKETS=32, RETRY_BUCKETS=16, MAX_TRIES=10, CLAIM_MS=120000;
+const ID_BUCKETS=256, LEGACY_ID_BUCKETS=32, RETRY_BUCKETS=128, LEGACY_RETRY_BUCKETS=16, MAX_TRIES=10, CLAIM_MS=120000, BUCKET_BYTE_BUDGET=40000;
+const bucketBytes=(v)=>{try{return new TextEncoder().encode(JSON.stringify(v)).length}catch{return JSON.stringify(v).length*2}};
 const KINDS={
  order:{table:probotOrders,idField:'orderId'},
  ticket:{table:probotTickets,idField:'ticketId'},
@@ -92,23 +93,63 @@ async function metaCas(name,value,onlyIfNewer=false){
 }
 const metaGet=async(name)=>{try{return await kv.get(`mirror:meta:${name}`)}catch{return null}};
 
+
+// Bucket lists spill to overflow shards (key:1, key:2, ...) before the KV
+// 64KB value cap, so a bucket can grow without bound (audit #5). Readers
+// merge base + overflow shards; legacy 32/16-bucket keys are still read.
+async function readBucketList(baseKey){
+ const out=[];let error=false;
+ for(let shard=0;shard<64;shard++){
+  const k=shard?`${baseKey}:${shard}`:baseKey;
+  let v;try{v=await kv.get(k)}catch{error=true;break}
+  if(v==null){if(shard===0)continue;break}
+  if(!Array.isArray(v)){error=true;break}
+  out.push(...v);
+ }
+ return{items:out,error};
+}
+async function appendBucketList(baseKey,values){
+ // values: array of strings to add if absent. Returns true on success.
+ const l=await withBucketLock(baseKey,async()=>{
+  const existing=new Set((await readBucketList(baseKey)).items.map(String));
+  const fresh=[...new Set(values.map(String))].filter(v=>!existing.has(v));
+  if(!fresh.length)return true;
+  for(let shard=0;shard<64&&fresh.length;shard++){
+   const k=shard?`${baseKey}:${shard}`:baseKey;
+   const cur=await kv.get(k);
+   if(cur!=null&&!Array.isArray(cur))return false;
+   const arr=Array.isArray(cur)?[...cur]:[];
+   while(fresh.length&&bucketBytes([...arr,fresh[0]])<=BUCKET_BYTE_BUDGET)arr.push(fresh.shift());
+   if(arr.length!==(Array.isArray(cur)?cur.length:0))await kv.set(k,arr);
+   else if(fresh.length&&bucketBytes(arr)>BUCKET_BYTE_BUDGET)continue;
+   else if(fresh.length&&shard>0&&cur==null){/* unreachable guard */}
+  }
+  return fresh.length===0;
+ });
+ return l.ok&&l.value===true;
+}
+async function removeBucketList(baseKey,value){
+ const l=await withBucketLock(baseKey,async()=>{
+  for(let shard=0;shard<64;shard++){
+   const k=shard?`${baseKey}:${shard}`:baseKey;
+   const cur=await kv.get(k).catch(()=>null);
+   if(cur==null){if(shard===0)continue;break}
+   if(!Array.isArray(cur))continue;
+   const arr=cur.filter(x=>x!==value);
+   if(arr.length!==cur.length)await kv.set(k,arr);
+  }
+  return true;
+ });
+ return l.ok&&l.value===true;
+}
+
 // ---- id index ----
 const idBucketKey=(kind,id)=>`mirror:ids:${kind}:${bucketOf(id,ID_BUCKETS)}`;
 export async function indexMirrorId(kind,id){
  if(id==null||id==='')return false;
- const sid=String(id),key=idBucketKey(kind,sid);
+ const sid=String(id);
  try{
-  const cur=await kv.get(key);
-  if(Array.isArray(cur)&&cur.includes(sid))return true;
-  const l=await withBucketLock(key,async()=>{
-   const list=await kv.get(key);
-   if(list!=null&&!Array.isArray(list))return false;
-   const arr=Array.isArray(list)?list:[];
-   if(!arr.includes(sid)){arr.push(sid);await kv.set(key,arr)}
-   return true;
-  });
-  if(l.ok&&l.value===true){
-   // First indexed entity stamps the honest coverage boundary.
+  if(await appendBucketList(idBucketKey(kind,sid),[sid])){
    if(await metaGet('indexedSince')==null)await metaCas('indexedSince',Date.now());
    return true;
   }
@@ -118,57 +159,39 @@ export async function indexMirrorId(kind,id){
 }
 export async function backfillMirrorIds(kind,ids){
  const uniq=[...new Set((ids??[]).filter(x=>x!=null&&x!=='').map(String))];
- let added=0,errors=0;
- const byBucket=new Map();
+ let errors=0;const byBucket=new Map();
  for(const id of uniq){const k=idBucketKey(kind,id);byBucket.set(k,[...(byBucket.get(k)??[]),id])}
- for(const [key,list] of byBucket){
-  const l=await withBucketLock(key,async()=>{
-   const cur=await kv.get(key);
-   if(cur!=null&&!Array.isArray(cur))return -1;
-   const arr=Array.isArray(cur)?cur:[];let n=0;
-   for(const id of list)if(!arr.includes(id)){arr.push(id);n++}
-   if(n)await kv.set(key,arr);
-   return n;
-  });
-  if(l.ok&&l.value>=0)added+=l.value;else errors++;
- }
- if(added&&await metaGet('indexedSince')==null)await metaCas('indexedSince',Date.now());
- return{added,errors,total:uniq.length};
+ for(const [key,list] of byBucket)if(!await appendBucketList(key,list))errors++;
+ if(uniq.length&&await metaGet('indexedSince')==null)await metaCas('indexedSince',Date.now());
+ return{added:uniq.length,errors,total:uniq.length};
 }
 async function readIndexedIds(kind){
  const ids=new Set();let error=false;
- const keys=Array.from({length:ID_BUCKETS},(_,i)=>`mirror:ids:${kind}:${i}`);
- const lists=await Promise.all(keys.map(k=>kv.get(k).catch(()=>{error=true;return null})));
- for(const l of lists)if(Array.isArray(l))for(const id of l)ids.add(String(id));
+ const keys=[...Array.from({length:ID_BUCKETS},(_,i)=>`mirror:ids:${kind}:${i}`),
+  ...Array.from({length:LEGACY_ID_BUCKETS},(_,i)=>`mirror:ids:${kind}:${i}`)];
+ // Dedupe: new bucket numbers 0..31 overlap legacy keys (same key space).
+ for(const k of [...new Set(keys)]){
+  const r=await readBucketList(k);if(r.error)error=true;
+  for(const id of r.items)ids.add(String(id));
+ }
  return{ids,error};
 }
 
 // ---- retry queue: per-entity records, CAS claim, DLQ, never dropped ----
 const retryKey=(kind,id)=>`mirror:retry:${kind}:${hash(id)}`;
 const retryBucketKey=(key)=>`mirror:retry-idx:${bucketOf(key,RETRY_BUCKETS)}`;
-async function retryIndexAdd(key){
- const bk=retryBucketKey(key);
- const cur=await kv.get(bk).catch(()=>null);
- if(Array.isArray(cur)&&cur.includes(key))return true;
- const l=await withBucketLock(bk,async()=>{
-  const list=await kv.get(bk);
-  if(list!=null&&!Array.isArray(list))return false;
-  const arr=Array.isArray(list)?list:[];
-  if(!arr.includes(key)){arr.push(key);await kv.set(bk,arr)}
-  return true;
- });
- return l.ok&&l.value===true;
-}
+async function retryIndexAdd(key){return appendBucketList(retryBucketKey(key),[key])}
 async function retryIndexRemove(key){
- const bk=retryBucketKey(key);
- const l=await withBucketLock(bk,async()=>{
-  const list=await kv.get(bk);
-  if(!Array.isArray(list))return true;
-  const arr=list.filter(k=>k!==key);
-  if(arr.length!==list.length)await kv.set(bk,arr);
-  return true;
- });
- return l.ok;
+ const legacy=`mirror:retry-idx:${bucketOf(key,LEGACY_RETRY_BUCKETS)}`;
+ const a=await removeBucketList(retryBucketKey(key),key);
+ const b=legacy===retryBucketKey(key)?true:await removeBucketList(legacy,key);
+ return a&&b;
+}
+async function readRetryKeys(){
+ const keys=new Set();let error=false;
+ const bases=[...Array.from({length:RETRY_BUCKETS},(_,i)=>`mirror:retry-idx:${i}`)];
+ for(const k of bases){const r=await readBucketList(k);if(r.error)error=true;for(const x of r.items)keys.add(x)}
+ return{keys:[...keys],error};
 }
 export async function enqueueMirrorRetry(kind,args,entityId){
  const id=entityId??args?.[0]?.id??args?.[0]?.ref??json(args).slice(0,80);
@@ -193,7 +216,7 @@ export async function enqueueMirrorRetry(kind,args,entityId){
   }
   const indexed=await retryIndexAdd(key);
   if(!indexed){await metaIncr('indexErrors');return false}
-  try{await tasks.enqueue('mirror',{})}catch{}
+  try{await tasks.enqueue('mirror',{})}catch{await metaIncr('enqueueErrors')} // record kept; daily task + admin stats also drain
   return true;
  }catch{await metaIncr('indexErrors');return false}
 }
@@ -215,11 +238,7 @@ async function claimRetry(key){
  return null;
 }
 export async function processMirrorRetry(limit=20){
- let keys=[];let error=false;
- const buckets=await Promise.all(Array.from({length:RETRY_BUCKETS},(_,i)=>
-  kv.get(`mirror:retry-idx:${i}`).catch(()=>{error=true;return null})));
- for(const b of buckets)if(Array.isArray(b))keys.push(...b);
- keys=[...new Set(keys)];
+ const {keys,error}=await readRetryKeys();
  let done=0,attempted=0,dead=0;
  for(const key of keys){
   if(attempted>=limit)break;
@@ -229,42 +248,63 @@ export async function processMirrorRetry(limit=20){
   const fn=M[rec.kind];
   const ok=fn?await fn(rec.args?.[0],{noRetry:true}).catch(()=>false):false;
   if(ok){
-   // Delete only after success, and only our claimed version.
+   // Delete only after success AND only our claimed version. If CAS
+   // fails the record was updated concurrently (newer payload): keep
+   // it indexed so the new version is retried, never orphan it (#4).
+   let removed=false;
    try{
     if(typeof kv.compareAndSwap==='function'){
      const r=await kv.compareAndSwap(key,rec,{...rec,status:'done',doneAt:Date.now()});
-     if(r?.ok)await kv.delete(key);
-    }else await kv.delete(key);
+     if(r?.ok){await kv.delete(key);removed=true}
+    }else{await kv.delete(key);removed=true}
    }catch{}
-   await retryIndexRemove(key);
-   done++;
+   if(removed){await retryIndexRemove(key);done++}
   }else{
    const tries=(rec.tries||0)+1;
    const isDead=tries>=MAX_TRIES;
-   const next={...rec,tries,status:isDead?'dead':'pending',claimOwner:null,claimExpiresAt:null,
-    lastErrorAt:Date.now()};
+   const next={...rec,tries,status:isDead?'dead':'pending',claimOwner:null,claimExpiresAt:null,lastErrorAt:Date.now()};
+   let saved=false;
    try{
-    if(typeof kv.compareAndSwap==='function')await kv.compareAndSwap(key,rec,next);
-    else await kv.set(key,next);
+    if(typeof kv.compareAndSwap==='function'){const r=await kv.compareAndSwap(key,rec,next);saved=r?.ok===true}
+    else{await kv.set(key,next);saved=true}
    }catch{}
-   if(isDead){dead++;await metaIncr('dead')}
+   if(saved&&isDead){dead++;await metaIncr('dead')}
   }
  }
- // Remaining = indexed records not done (pending+processing+dead).
- let pending=0;
- const after=await Promise.all(Array.from({length:RETRY_BUCKETS},(_,i)=>
-  kv.get(`mirror:retry-idx:${i}`).catch(()=>null)));
- for(const b of after)if(Array.isArray(b))pending+=b.length;
- if(pending>dead)try{await tasks.enqueue('mirror',{})}catch{}
- return{done,pending,dead,error};
+ const after=await readRetryKeys();
+ const pending=after.keys.length;
+ if(pending>dead)try{await tasks.enqueue('mirror',{})}catch{await metaIncr('enqueueErrors')}
+ return{done,pending,dead,error:error||after.error};
+}
+// Admin DLQ replay (#14): dead records return to pending with tries reset.
+export async function replayDeadLetters(limit=100){
+ const {keys}=await readRetryKeys();let replayed=0;
+ for(const key of keys){
+  if(replayed>=limit)break;
+  const cur=await kv.get(key).catch(()=>null);
+  if(!cur||cur.status!=='dead')continue;
+  const next={...cur,status:'pending',tries:0,claimOwner:null,claimExpiresAt:null,replayedAt:Date.now()};
+  let ok=false;
+  try{
+   if(typeof kv.compareAndSwap==='function'){const r=await kv.compareAndSwap(key,cur,next);ok=r?.ok===true}
+   else{await kv.set(key,next);ok=true}
+  }catch{}
+  if(ok){replayed++;await metaIncr('dead',-1)}
+ }
+ if(replayed)try{await tasks.enqueue('mirror',{})}catch{await metaIncr('enqueueErrors')}
+ return{replayed};
+}
+export async function listDeadLetters(limit=20){
+ const {keys}=await readRetryKeys();const out=[];
+ for(const key of keys){if(out.length>=limit)break;
+  const cur=await kv.get(key).catch(()=>null);
+  if(cur?.status==='dead')out.push({kind:cur.kind,id:cur.id,tries:cur.tries,at:cur.at,lastErrorAt:cur.lastErrorAt??null});}
+ return out;
 }
 export async function mirrorRetryStatus(){
- let indexed=0,error=false;
- const buckets=await Promise.all(Array.from({length:RETRY_BUCKETS},(_,i)=>
-  kv.get(`mirror:retry-idx:${i}`).catch(()=>{error=true;return null})));
- for(const b of buckets)if(Array.isArray(b))indexed+=b.length;
+ const {keys,error}=await readRetryKeys();
  const dead=Number(await metaGet('dead'))||0;
- return{queued:indexed,deadLetter:dead,pending:Math.max(0,indexed-dead),error};
+ return{queued:keys.length,deadLetter:dead,pending:Math.max(0,keys.length-dead),error};
 }
 
 // ---- upserts ----
@@ -273,6 +313,10 @@ async function upsert(kind,entityId,table,target,values,args,opts={}){
  try{
   await db.insert(table).values(values).onConflictDoUpdate({target,set:values}).run();
   await metaCas('lastSyncAt',{at:Date.now()},true);
+  // Index failure must not be lost (#3): retry re-runs index+upsert
+  // (upsert is idempotent). In noRetry mode return false so the retry
+  // record itself stays queued instead of being deleted as done.
+  if(!indexed&&!opts.noRetry)await enqueueMirrorRetry(kind,args,entityId);
   return indexed;
  }catch(e){
   await metaIncr('errors');
@@ -300,11 +344,15 @@ export async function listMirroredOrders(limit=50,offset=0){
 
 // Paginated SQLite id listing for set comparison (cap reported honestly).
 async function sqliteIds(kind){
+ // Keyset pagination on the unique id column with stable order (#6):
+ // offset paging without ORDER BY can skip/duplicate rows under inserts.
  const {table,idField}=KINDS[kind];
- const ids=new Set();const PAGE=500,MAX_PAGES=40;let truncated=false;
+ const ids=new Set();const PAGE=500,MAX_PAGES=200;let truncated=false,cursor=null;
  for(let page=0;page<MAX_PAGES;page++){
-  const rows=await db.select().from(table).limit(PAGE).offset(page*PAGE).all();
-  for(const r of rows)if(r?.[idField]!=null)ids.add(String(r[idField]));
+  let q=db.select().from(table);
+  if(cursor!=null)q=q.where(gt(table[idField],cursor));
+  const rows=await q.orderBy(asc(table[idField])).limit(PAGE).all();
+  for(const r of rows)if(r?.[idField]!=null){ids.add(String(r[idField]));cursor=r[idField]}
   if(rows.length<PAGE)break;
   if(page===MAX_PAGES-1)truncated=true;
  }
@@ -314,7 +362,7 @@ async function sqliteIds(kind){
 // walletOps:null} — full current KV list ids, backfilled into the index
 // before comparing. A plain number is accepted as a list count only
 // (no backfill). walletOps has no KV list; its index is the KV truth.
-export async function sqliteMigrationStatus(kvIds={}){
+export async function sqliteMigrationStatus(kvIds={},opts={}){
  const counts={},reconciliation={};let error=false;
  for(const [kind,name] of Object.entries(KIND_NAMES)){
   const input=kvIds[name];
@@ -336,18 +384,18 @@ export async function sqliteMigrationStatus(kvIds={}){
    missingIds:missingIds.slice(0,10),extraIds:extraIds.slice(0,10),
    diff:(counts[name]!=null)?counts[name]-indexed.ids.size:null,
    truncated,
-   complete:!!sql&&!indexed.error&&!truncated&&missingIds.length===0,
+   complete:!!sql&&!indexed.error&&!truncated&&!opts.partial&&missingIds.length===0&&extraIds.length===0,
   };
  }
  const retry=await mirrorRetryStatus();
- const [errors,lastSync,lastError,indexedSince,indexErrors]=await Promise.all([
-  metaGet('errors'),metaGet('lastSyncAt'),metaGet('lastError'),metaGet('indexedSince'),metaGet('indexErrors')]);
+ const [errors,lastSync,lastError,indexedSince,indexErrors,enqueueErrors]=await Promise.all([
+  metaGet('errors'),metaGet('lastSyncAt'),metaGet('lastError'),metaGet('indexedSince'),metaGet('indexErrors'),metaGet('enqueueErrors')]);
  return{stage:'dual-write-mirror',sourceOfTruth:'kv',counts,reconciliation,
   retryPending:retry.pending,retryQueued:retry.queued,deadLetter:retry.deadLetter,
-  mirrorErrors:Number(errors)||0,indexErrors:Number(indexErrors)||0,
+  mirrorErrors:Number(errors)||0,indexErrors:Number(indexErrors)||0,enqueueErrors:Number(enqueueErrors)||0,partial:opts.partial===true,
   lastSyncAt:lastSync?.at??lastSync??null,
   lastError:lastError?.message??null,lastErrorAt:lastError?.at??null,
   indexedSince:indexedSince??null,legacyUnknown:true,
   error:error||retry.error,
-  note:'KV is source of truth; do not switch reads until every kind complete=true (missing=0 by ID). Entities pruned from KV before indexedSince cannot be enumerated (no KV scan).'};
+  note:'KV is source of truth; do not switch reads until every kind complete=true (missing=0 AND extra=0 by ID, full scan). Entities pruned from KV before indexedSince cannot be enumerated (no KV scan).'};
 }

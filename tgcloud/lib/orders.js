@@ -1,6 +1,6 @@
 import { kv } from 'sdk';
 import { setInputState } from './inputstate.js';
-import { finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
+import { SHOP_PRODUCTS, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
 import { mirrorOrder } from './sqlmirror.js';
@@ -342,6 +342,8 @@ async function updateOrderInner(userId, orderId, patch) {
   if (!await saveOrders(userId, orders, orders[i].id)) return null;
   if(!await indexOrder(orders[i]))orders[i].indexSyncError=true;
   // Discount quota is consumed exactly here: first transition to paid.
+  if (wasPending && orders[i].status === 'paid') await recordPaidCounters(orders[i], orders);
+  if (orders[i].status === 'refunded' && patch.status === 'refunded') await recordRefundCounters(orders[i], orders);
   if (wasPending && orders[i].status === 'paid' && orders[i].discountCode)
     await redeemDiscount(orders[i].discountCode, userId, orders[i].id);
   if (wasPending && ['cancelled', 'expired'].includes(orders[i].status) && orders[i].discountCode)
@@ -421,6 +423,7 @@ export async function updateOrdersBatch(userId, patches) {
     }, { retries: 25 });
     if(!il.ok||il.value!==true)for(const {order} of changed){order.indexSyncError=true;await recordIndexError(order).catch(()=>null)}
     for (const { order, wasPending } of changed) {
+      if (wasPending && order.status === 'paid') await recordPaidCounters(order, orders);
       if (wasPending && order.status === 'paid' && order.discountCode)
         await redeemDiscount(order.discountCode, userId, order.id).catch(() => null);
       if (wasPending && ['cancelled', 'expired'].includes(order.status) && order.discountCode)
@@ -466,11 +469,79 @@ export async function listAllOrders(limit = 50) {
   return (await listAllOrdersResult(limit)).orders;
 }
 
-// Real sold counts from the admin order index (paid, not refunded).
+// Durable lifetime counters (audit #10/#11): paid spend per user and
+// sold count per product live in atomic kv.incr counters, seeded once
+// from the current (capped) lists. After seeding, prune of order lists
+// / admin index no longer shrinks lifetime spend, loyalty or sold stats.
+// A per-ref marker makes each transition count exactly once.
+const spendKey=(uid)=>`spend-lifetime:${uid}`;
+const SOLD_KEY='sold-counts:v1';
+async function countedOnce(ref){
+ try{
+  if(typeof kv.add==='function')return await kv.add(`counted:${ref}`,1);
+  if(await kv.get(`counted:${ref}`))return false;
+  await kv.set(`counted:${ref}`,1);return true;
+ }catch{return false}
+}
+async function bumpCounter(key,delta,seed){
+ try{
+  const cur=await kv.get(key);
+  if(cur==null){await kv.set(key,Math.max(0,seed));return true}
+  if(typeof kv.incr==='function'){await kv.incr(key,delta);return true}
+  await kv.set(key,Math.max(0,Number(cur)+delta));return true;
+ }catch{return false}
+}
+async function bumpSold(pid,delta){
+ // One map record (bootstrap reads it in 1 KV op); seeded from index.
+ const l=await withLock('sold-counts',async()=>{
+  let map;try{map=await kv.get(SOLD_KEY)}catch{return false}
+  if(!map||typeof map!=='object'||Array.isArray(map)){
+   map={};const idx=await listAllOrders(100000).catch(()=>[]);
+   for(const o of idx)if(o.status==='paid'&&o.productId)map[o.productId]=(map[o.productId]??0)+1;
+   // Seed already includes the just-paid order (index updated first);
+   // only apply delta for refunds / when seed missed it.
+   if(delta>0&&!map[pid])map[pid]=1;
+   else if(delta<0)map[pid]=Math.max(0,(map[pid]??0)+delta);
+  }else map[pid]=Math.max(0,(Number(map[pid])||0)+delta);
+  try{await kv.set(SOLD_KEY,map);return true}catch{return false}
+ },{retries:25});
+ return l.ok&&l.value===true;
+}
+export async function recordPaidCounters(order,userOrders=null){
+ if(!order?.id||order.status!=='paid')return;
+ if(await countedOnce(`paid:${order.id}`)){
+  const listSum=(userOrders??[]).filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman||0),0);
+  await bumpCounter(spendKey(order.userId),order.priceToman||0,listSum);
+  if(order.productId)await bumpSold(order.productId,1);
+ }
+}
+export async function recordRefundCounters(order,userOrders=null){
+ if(!order?.id)return;
+ if(await countedOnce(`refunded:${order.id}`)){
+  const listSum=(userOrders??[]).filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman||0),0);
+  await bumpCounter(spendKey(order.userId),-(order.priceToman||0),listSum);
+  if(order.productId)await bumpSold(order.productId,-1);
+ }
+}
+// Lifetime paid spend: counter when seeded, else seed from current list.
+export async function lifetimeSpentToman(userId,orders=null){
+ const list=orders??await listOrders(userId);
+ const listSum=list.filter(o=>o.status==='paid').reduce((a,o)=>a+(o.priceToman||0),0);
+ try{
+  const cur=await kv.get(spendKey(userId));
+  if(cur==null){await kv.set(spendKey(userId),listSum);return listSum}
+  return Math.max(Number(cur)||0,listSum);
+ }catch{return listSum}
+}
 export async function soldCounts() {
-  const all = await listAllOrders(2000);
+  try{
+   const map=await kv.get(SOLD_KEY);
+   if(map&&typeof map==='object'&&!Array.isArray(map))return map;
+  }catch{}
+  const all = await listAllOrders(100000);
   const counts = {};
   for (const o of all) if (o.status === 'paid' && o.productId) counts[o.productId] = (counts[o.productId] ?? 0) + 1;
+  try{await kv.set(SOLD_KEY,counts)}catch{}
   return counts;
 }
 

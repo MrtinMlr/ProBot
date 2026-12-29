@@ -1,6 +1,6 @@
 import { kv } from 'sdk';
 import { FEATURE_FLAGS, CASHBACK_PERCENT, REFERRAL_MIN_ORDER_TOMAN, REFERRAL_MIN_ACCOUNT_AGE_MS, REFERRAL_DAILY_REWARD_CAP, GIFT_CARD_MIN_TOMAN, GIFT_CARD_MAX_TOMAN, SPIN_PRIZES, VIP_DISCOUNT_PERCENT } from './config.js';
-import { creditWallet, debitWallet, debitWalletClawback, refundWallet, getBalance, getWallet, randomId, tehranDayStart } from './wallet.js';
+import { creditWallet, debitWallet, debitWalletClawback, refundWallet, getBalance, getWallet, randomId, tehranDayStart, appliedOpKey, getWalletOpResult } from './wallet.js';
 import { getOrder, orderLabel } from './orders.js';
 import { getReferrer, joinDate } from './referral.js';
 import { createPersonalDiscountCode, personalDiscountEntry } from './shop.js';
@@ -120,17 +120,26 @@ export async function createTicket(user, text, orderId = null) {
   const ticket = { id: randomId('TK'), userId: user.id, username: user.username ?? null, orderId, text: body, status: 'open', replies: [], createdAt: Date.now() };
   const saved=await lockedList(TICKETS_KEY,async(list)=>{const open=list.filter(t=>t.status==='open');if(kvBytes(open)+kvBytes(ticket)>44000)return{save:false,value:false};list.unshift(ticket);return{list:pruneToBytes(list.slice(0,2000),48000,(t)=>t.status==='open'),value:true};});
   if(saved!==true)return null;
-  await lockedList(`tickets:${user.id}`,async(mine)=>{mine.unshift(ticket.id);return{list:mine.slice(0,200),value:true};});
+  let indexed=await lockedList(`tickets:${user.id}`,async(mine)=>{if(!mine.includes(ticket.id))mine.unshift(ticket.id);return{list:mine.slice(0,200),value:true};});
+  if(indexed!==true)indexed=await lockedList(`tickets:${user.id}`,async(mine)=>{if(!mine.includes(ticket.id))mine.unshift(ticket.id);return{list:mine.slice(0,200),value:true};});
+  ticket.indexError=indexed!==true; // listUserTickets self-heals from main list
   await mirrorTicket(ticket).catch(()=>false);
   return ticket;
 }
 export const listTickets = (limit = 50) => getArr(TICKETS_KEY).then((l) => l.slice(0, limit));
 export async function listTicketsResult(limit=50){try{const l=await strictArr(TICKETS_KEY);return{items:l.slice(0,limit),error:false}}catch{return{items:[],error:true}}}
-export async function listUserTickets(uid) {
-  const ids = await getArr(`tickets:${uid}`);
-  const all = await getArr(TICKETS_KEY);
-  return ids.map((id) => all.find((t) => t.id === id)).filter(Boolean);
+export async function listUserTicketsResult(uid){
+ let ids,all;
+ try{ids=await strictArr(`tickets:${uid}`);all=await strictArr(TICKETS_KEY)}
+ catch{return{tickets:[],error:true}}
+ const byId=new Map(all.map(t=>[t.id,t]));
+ const mine=ids.map(id=>byId.get(id)).filter(Boolean);
+ // Self-heal (#17): a ticket whose per-user index write failed is still
+ // visible to its owner via the main list.
+ for(const t of all)if(t.userId===uid&&!mine.some(x=>x.id===t.id))mine.push(t);
+ return{tickets:mine.sort((a,b)=>(b.createdAt??0)-(a.createdAt??0)),error:false};
 }
+export async function listUserTickets(uid){return (await listUserTicketsResult(uid)).tickets}
 export async function updateTicket(id, patch) {
   const updated=await lockedList(TICKETS_KEY,async(list)=>{
     const i=list.findIndex((t)=>t.id===id);if(i<0)return{save:false,value:null};
@@ -264,7 +273,7 @@ export async function revokeOrderRewards(order){
  const cashback=Math.floor(order.priceToman*CASHBACK_PERCENT/100);
  if(cashback>0){
   const w=await getWallet(order.userId).catch(()=>({error:true,ledger:[]}));
-  const granted=!w.error&&(w.ledger??[]).some(x=>x.type==='cashback'&&x.ref===`cashback:${order.id}`);
+  const granted=!w.error&&((w.appliedOps??{})[appliedOpKey('cashback',`cashback:${order.id}`)]!=null||(w.ledger??[]).some(x=>x.type==='cashback'&&x.ref===`cashback:${order.id}`));
   if(granted&&await debitWalletClawback(order.userId,cashback,`cashback-reversal:${order.id}`,'cashback-reversal')!=null)out.cashbackClawed=cashback;
  }
  const referrerId=await getReferrer(order.userId).catch(()=>null);
@@ -466,9 +475,16 @@ export async function recoverPendingGiftCards(now = Date.now(), minAgeMs = 60000
     const card = await get(`gift:${row.id}`, null);
     if (!card || card.status !== 'pending_funding' || now - (card.createdAt ?? 0) < minAgeMs) continue;
     checked++;
-    const w = card.createdBy ? await getWallet(card.createdBy) : { error: true, ledger: [] };
-    const debited = !w.error && (w.ledger ?? []).some((x) => x.type === 'purchase' && x.ref === `gift-create:${row.id}`);
-    const refunded = !w.error && (w.ledger ?? []).some((x) => x.ref === `gift-create-refund:${row.id}`);
+    const w = card.createdBy ? await getWallet(card.createdBy) : { error: true, ledger: [], appliedOps:{} };
+    // Applied marker / durable op record first (#8): ledger is prunable
+    // and must not be the only proof the buyer paid.
+    const debitOp = card.createdBy ? await getWalletOpResult(card.createdBy,'purchase',`gift-create:${row.id}`) : {state:'error'};
+    const refundOp = card.createdBy ? await getWalletOpResult(card.createdBy,'refund',`gift-create-refund:${row.id}`) : {state:'error'};
+    if (debitOp.state==='error' || refundOp.state==='error' || w.error) continue; // never cancel on unreadable proof
+    const debited = debitOp.op?.status==='done' || w.appliedOps?.[appliedOpKey('purchase',`gift-create:${row.id}`)]!=null
+      || (w.ledger ?? []).some((x) => x.type === 'purchase' && x.ref === `gift-create:${row.id}`);
+    const refunded = refundOp.op?.status==='done' || w.appliedOps?.[appliedOpKey('refund',`gift-create-refund:${row.id}`)]!=null
+      || (w.ledger ?? []).some((x) => x.ref === `gift-create-refund:${row.id}`);
     const next = debited && !refunded ? 'active' : 'cancelled';
     if (await set(`gift:${row.id}`, { ...card, status: next, recoveredAt: now })) {
       row.status = next;
