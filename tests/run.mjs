@@ -27,7 +27,7 @@ import { paginate, rateLimit, setBlacklisted, isBlacklisted, addAdminNote, listA
 import { creditWallet, TOPUP_PRESETS, starsForTopupToman } from '../tgcloud/lib/wallet.js';
 import { parseStartParam, recordStart } from '../tgcloud/lib/referral.js';
 import { effectiveDiscount } from '../tgcloud/lib/checkout.js';
-import { validateDiscountForUser, searchProducts, createAdminDiscountCode, listAdminDiscountCodes, deleteAdminDiscountCode, loadCatalog, adminAddProduct, discountedToman, finalPriceUsd, finalPriceTon, priceTomanFor, SERVICE_MARGIN, roundToman } from '../tgcloud/lib/shop.js';
+import { validateDiscountForUser, searchProducts, createAdminDiscountCode, createPersonalDiscountCode, listAdminDiscountCodes, deleteAdminDiscountCode, loadCatalog, adminAddProduct, discountedToman, finalPriceUsd, finalPriceTon, priceTomanFor, SERVICE_MARGIN, roundToman } from '../tgcloud/lib/shop.js';
 import { getLang, setLang } from '../tgcloud/lib/user.js';
 import { createGiftCardFromWallet, listUserGiftCards, recoverPendingGiftCards, sha256Hex, vipDiscountPercent } from '../tgcloud/lib/features.js';
 import { recordInterest, registerKnownUser } from '../tgcloud/lib/extras.js';
@@ -1526,7 +1526,7 @@ await test('user gift cards from wallet: debit once, friend redeems, self cannot
   const poor = await createGiftCardFromWallet(1602, 400000);
   assert.equal(poor.code, 'INSUFFICIENT'); assert.equal(await getBalance(1602), 300000, 'no debit on failure');
 });
-await test('marketing: abandoned interest 10% after a day, promo broadcast every 3 days', async () => {
+await test('marketing: abandoned interest 5% after a day, promo broadcast every 3 days', async () => {
   const now = Date.now();
   await registerKnownUser({ id: 1605, username: 'buyer' });
   await recordInterest(1605, 'chatgpt-plus', 'cart', now - 25 * 3600000);
@@ -1534,9 +1534,10 @@ await test('marketing: abandoned interest 10% after a day, promo broadcast every
   assert.equal(first.sent, 1, 'one abandoned nudge after a day');
   const queue = await listNotificationQueue();
   const msg = queue.find((x) => x.chatId === 1605);
-  assert.ok(msg && /WINBACK-/.test(msg.text) && msg.replyMarkup, 'personal 10% code + product button');
+  assert.ok(msg && /WINBACK-/.test(msg.text) && msg.replyMarkup && /5٪/.test(msg.text) && /فقط برای همین محصول/.test(msg.text), 'personal 5% code + product button');
   const code = msg.text.match(/WINBACK-[A-Z0-9]+/)[0];
-  assert.equal((await validateDiscountForUser(code, 1605)).percent, 10);
+  assert.equal((await validateDiscountForUser(code, 1605, { productId: 'chatgpt-plus' })).percent, 5);
+  assert.equal((await validateDiscountForUser(code, 1605, { productId: 'claude-pro' })).reason, 'wrong_product', 'winback only on that product');
   assert.equal((await validateDiscountForUser(code, 1606)).ok, false, 'owner-bound');
   assert.equal((await runAbandonedNudges(now + 3600000)).sent, 0, 'no repeat nudge same cycle');
   const boot = await runPromoBroadcast(now);
@@ -1546,6 +1547,28 @@ await test('marketing: abandoned interest 10% after a day, promo broadcast every
   const promo = (await listNotificationQueue()).find((x) => x.chatId === 1605 && /PROMO-/.test(x.text));
   assert.ok(promo, 'personal promo code in broadcast');
   assert.equal((await validateDiscountForUser(promo.text.match(/PROMO-[A-Z0-9]+/)[0], 1605)).percent, 5);
+});
+
+await test('winback: 5% only on that product incl. Gram, legacy 10% capped, fixed Telegram cap', async () => {
+  // Legacy code issued at 10% for 1 Gram: creation/validation cap it to 5%.
+  const entry = await createPersonalDiscountCode({ code: 'WINBACK-LEGACY1', percent: 10, ownerId: 1607, expiresAt: Date.now() + 86400000, source: { type: 'abandoned', productId: 'tg-ton-1' } });
+  assert.equal(entry.percent, 5, 'winback creation capped at 5%');
+  assert.equal((await validateDiscountForUser('WINBACK-LEGACY1', 1607, { productId: 'tg-ton-1' })).percent, 5, 'gram winback 5% ok');
+  assert.equal((await validateDiscountForUser('WINBACK-LEGACY1', 1607, { productId: 'chatgpt-plus' })).reason, 'wrong_product');
+  assert.equal((await validateDiscountForUser('WINBACK-LEGACY1', 1607, { productId: 'tg-ton-5' })).reason, 'wrong_product', 'bound to exact product, not the family');
+  // Price floor: 250,000 -> 237,500 at 5%, never 225,000 at 10%.
+  assert.equal(priceTomanFor(shopProduct('tg-ton-1'), null, 10), 237500);
+  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), null, 10), 237500);
+  assert.equal(priceTomanFor(shopProduct('tg-premium-3m'), null, 10), 3800000);
+  // Checkout: applied winback discounts Gram 5%, other product 0%.
+  await setPromoApplied(1607, 'tg-ton-1', 10, 'WINBACK-LEGACY1');
+  assert.equal(await effectiveDiscount(1607, 'tg-ton-1'), 5);
+  await setPromoApplied(1607, 'chatgpt-plus', 10, 'WINBACK-LEGACY1');
+  assert.equal(await effectiveDiscount(1607, 'chatgpt-plus'), 0, 'winback does not leak to other products');
+  // Order creation defense: wrong product fails, right product caps at 5%.
+  assert.equal(await createOrder({ id: 1607 }, shopProduct('chatgpt-plus'), 100000, { paymentMethod: 'card', discount: 5, discountCode: 'WINBACK-LEGACY1' }), null);
+  const order = await createOrder({ id: 1607 }, shopProduct('tg-ton-1'), 100000, { paymentMethod: 'card', discount: 10, discountCode: 'WINBACK-LEGACY1', targetUsername: 'buyer_one' });
+  assert.ok(order); assert.equal(order.discount, 5); assert.equal(order.priceToman, 237500);
 });
 
 await test('audit: AI right in catalog, marketing opt-out + pending campaign, gift dedupe + recovery', async () => {
@@ -1602,7 +1625,7 @@ await test('10% margin, Telegram priced in live TON, Ads/Boost gone', async () =
   assert.equal(priceTomanFor(shopProduct('tg-premium-6m'), null), 5500000);
   assert.equal(priceTomanFor(prem, null), 10000000);
   assert.equal(priceTomanFor(prem, rates), 10000000, 'rate movement never reprices Premium');
-  assert.equal(priceTomanFor(prem, null, 10), 9000000, 'discount still applies');
+  assert.equal(priceTomanFor(prem, null, 10), 9500000, 'fixed Telegram discount capped at 5% (Martin 2026-12-29)');
   const o1 = await createOrder({ id: 1801 }, prem, null, { paymentMethod: 'card', targetUsername: 'buyer' });
   assert.equal(o1.priceTon, null);
   assert.equal(o1.priceToman, 10000000);
@@ -1669,7 +1692,7 @@ await test('Stars fixed 5,000 Toman each and clean product descriptions', async 
   assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates), 250000);
   assert.equal(priceTomanFor(shopProduct('tg-stars-100'), rates), 500000);
   assert.equal(priceTomanFor(starsCustomProduct(73), rates), 365000);
-  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates, 10), 225000, 'discount still applies');
+  assert.equal(priceTomanFor(shopProduct('tg-stars-50'), rates, 10), 237500, 'fixed Telegram discount capped at 5%');
   assert.equal(finalPriceTon(shopProduct('tg-stars-50'), 0.73), null, 'Stars not TON-priced');
   const o = await createOrder({ id: 1804 }, shopProduct('tg-stars-50'), rates, { paymentMethod: 'card' });
   assert.equal(o.priceToman, 250000); assert.equal(o.priceTon, null);

@@ -1,6 +1,6 @@
 import { kv } from 'sdk';
 import { setInputState } from './inputstate.js';
-import { SHOP_PRODUCTS, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount } from './shop.js';
+import { SHOP_PRODUCTS, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, isProductAvailable, SERVICE_MARGIN, redeemDiscount, reserveDiscount, releaseDiscount, validateDiscountForUser, cappedDiscountForProduct } from './shop.js';
 import { randomId, PENDING_TTL_MS, isExpired } from './wallet.js';
 import { withLock } from './reliability.js';
 import { mirrorOrder } from './sqlmirror.js';
@@ -216,7 +216,14 @@ async function createOrderInner(user, product, usdTomanRate, opts={}) {
   // order. A recently PAID order must never block buying the product again.
   const dup = opts.allowDuplicate ? null : orders.find((o) => o.productId === product.id && o.paymentMethod === (opts.paymentMethod??null) && (o.targetUsername??null)===normalizeTelegramUsername(opts.targetUsername) && (o.targetWallet??null)===normalizeTargetWallet(product, opts.targetWallet) && o.status === 'pending_payment' && !isExpired(o) && now - o.createdAt < 60000);
   if (dup) return dup;
-  const discount = Math.min(90, Math.max(0, Number(opts.discount) || 0));
+  const discount = cappedDiscountForProduct(product, opts.discount);
+  // A discount code must validate for THIS product at order creation too
+  // (winback = that product only, max 5%): fail closed, callers retry
+  // without the promo. Never trust a percent carried from an earlier step.
+  if (opts.discountCode) {
+    const check = await validateDiscountForUser(opts.discountCode, user.id, { productId: product.id }).catch(() => ({ ok: false }));
+    if (!check.ok || check.percent < discount) return null;
+  }
   const rates = normalizeRates(usdTomanRate);
   const finalUsd = finalPriceUsd(product, rates.tonUsd);
   if (finalUsd == null && !isFixedTomanProduct(product)) return null; // rate-priced without live rate: fail closed

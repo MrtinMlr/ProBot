@@ -91,6 +91,16 @@ export const isStarsProduct = (product) => product?.subcategory === 'tg-stars' &
 export const isGramProduct = (product) => product?.subcategory === 'tg-ton' && Number(product?.tonAmount) > 0;
 export const isPremiumProduct = (product) => product?.subcategory === 'tg-premium' && Number(PREMIUM_TOMAN_PRICES[product?.id]) > 0;
 export const isFixedTomanProduct = (product) => Number(product?.priceTomanOverride) > 0 || isStarsProduct(product) || isGramProduct(product) || isPremiumProduct(product);
+// Fixed-price Telegram products (Gram/Stars/Premium) are sold at Martin's
+// fixed Toman price with thin/no margin: any discount on them is capped
+// at 5% so a code can never push the sale below cost (Martin, 2026-12-29:
+// "discount 5% is ok", e.g. 1 Gram 250,000 -> 237,500, never 225,000).
+export const FIXED_TELEGRAM_MAX_DISCOUNT_PERCENT = 5;
+export const WINBACK_MAX_PERCENT = 5;
+export const isFixedTelegramProduct = (product) => isStarsProduct(product) || isGramProduct(product) || isPremiumProduct(product);
+export const cappedDiscountForProduct = (product, percent) => Math.min(
+  isFixedTelegramProduct(product) ? FIXED_TELEGRAM_MAX_DISCOUNT_PERCENT : 90,
+  Math.max(0, Number(percent) || 0));
 // Undiscounted fixed Toman price, or null for rate-priced products.
 export const fixedTomanPrice = (product) => Number(product?.priceTomanOverride) > 0 ? Math.round(Number(product.priceTomanOverride)) : isPremiumProduct(product) ? PREMIUM_TOMAN_PRICES[product.id]
   : isGramProduct(product) ? product.tonAmount * GRAM_TOMAN_EACH
@@ -125,7 +135,7 @@ export const normalizeRates = (rates) => typeof rates === 'number'
       tonToman: rates?.tonToman ?? (rates?.tonUsd && rates?.usdToman ? rates.tonUsd * rates.usdToman : null) };
 export const priceTomanFor = (product, rates, discount = 0) => {
   if (isFixedTomanProduct(product)) {
-    const d = Math.min(90, Math.max(0, Number(discount) || 0));
+    const d = cappedDiscountForProduct(product, discount);
     return Math.round(fixedTomanPrice(product) * (1 - d / 100));
   }
   const r = normalizeRates(rates);
@@ -178,7 +188,7 @@ export async function personalDiscountEntry(code) {
 }
 export async function createPersonalDiscountCode({ code, percent, ownerId, expiresAt = null, source = null }) {
   const c = normalizeDiscountCode(code);
-  const pct = Math.min(20, Math.max(1, Math.round(Number(percent) || 0)));
+  const pct = Math.min(c.startsWith('WINBACK-') ? WINBACK_MAX_PERCENT : 20, Math.max(1, Math.round(Number(percent) || 0)));
   if (!/^(REF|WINBACK|PROMO)-/.test(c) || !ownerId) return null;
   const existing = await personalDiscountEntry(c);
   if (existing) return existing.ownerId === ownerId ? existing : null;
@@ -229,13 +239,18 @@ export async function deleteAdminDiscountCode(code){
 }
 export async function listAdminDiscountCodes(){try{const list=await kv.get('admin-discount-codes');const codes=Array.isArray(list)?list:[];const out=[];for(const c of codes.slice(0,100)){const e=await adminDiscountEntry(c);if(e)out.push({...e,uses:Number(await kv.get(usesKey(c)).catch(()=>0)||0),reserved:(await discountReservations(c)).length})}return out}catch{return[]}}
 export async function validateDiscountForUser(code, userId, opts = {}) {
+  // Discount cap for the product being bought (fixed Telegram = max 5%).
+  const capForOpts = () => {
+    const p = opts.product ?? (opts.productId ? shopProduct(opts.productId) : null);
+    return p ? cappedDiscountForProduct(p, 90) : 90;
+  };
   const statik = validateDiscount(code, opts);
-  if (statik.ok) return statik;
+  if (statik.ok) return { ...statik, percent: Math.min(statik.percent, capForOpts()) };
   const admin=await adminDiscountEntry(code);
   if(admin&&admin.active!==false&&Number(admin.percent)>0){
     if(admin.expiresAt&&(opts.now??Date.now())>admin.expiresAt)return{ok:false,reason:'expired',percent:0};
     const lim=await checkDiscountLimits(code,userId,opts);if(!lim.ok)return{ok:false,reason:lim.reason,percent:0};
-    return{ok:true,percent:Math.min(90,Number(admin.percent)),entry:admin,admin:true};
+    return{ok:true,percent:Math.min(capForOpts(),Number(admin.percent)),entry:admin,admin:true};
   }
   const e = await personalDiscountEntry(code);
   if (!e || !(Number(e.percent) > 0)) return { ok: false, reason: 'invalid', percent: 0 };
@@ -244,7 +259,15 @@ export async function validateDiscountForUser(code, userId, opts = {}) {
   if (e.status !== 'active') return { ok: false, reason: 'invalid', percent: 0 };
   if (e.expiresAt && (opts.now ?? Date.now()) > e.expiresAt) return { ok: false, reason: 'expired', percent: 0 };
   if (e.reservedByOrderId && e.reservedByOrderId !== opts.orderId) return { ok: false, reason: 'reserved', percent: 0 };
-  return { ok: true, percent: Math.min(20, Number(e.percent)), entry: e, personal: true };
+  // Winback codes are bound to the one abandoned product they were issued
+  // for (Martin, 2026-12-29) and capped at 5% — including codes issued at
+  // the old 10% before this rule, so they can no longer sell below cost.
+  const boundProductId = e.source?.productId ?? null;
+  const isWinback = normalizeDiscountCode(code).startsWith('WINBACK-') || e.source?.type === 'abandoned';
+  if (isWinback && boundProductId && opts.productId && opts.productId !== boundProductId)
+    return { ok: false, reason: 'wrong_product', percent: 0, productId: boundProductId };
+  const cap = Math.min(capForOpts(), isWinback ? WINBACK_MAX_PERCENT : 20);
+  return { ok: true, percent: Math.min(cap, Number(e.percent)), entry: e, personal: true, ...(boundProductId ? { productId: boundProductId } : {}) };
 }
 
 const reservationsKey=(code)=>`discount-reservations:${normalizeDiscountCode(code)}`;
@@ -325,7 +348,7 @@ export async function releasePersonalDiscount(code, orderId) {
 export async function checkDiscountLimits(code, userId, opts={}) {
   const personal = await personalDiscountEntry(code);
   if (personal) {
-    const v = await validateDiscountForUser(code, userId);
+    const v = await validateDiscountForUser(code, userId, opts);
     return v.ok ? { ok: true } : { ok: false, reason: v.reason };
   }
   const e = discountEntry(code) || await adminDiscountEntry(code); if (!e || e.active===false) return { ok: false, reason: 'invalid' };

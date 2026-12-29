@@ -270,12 +270,12 @@ async function handleApp(input, ctx) {
       if (!isProductAvailable(p)) throw new EndpointError('این محصول فعلاً ناموجوده.');
       const code = String(input.code ?? '').trim().slice(0, 40);
       if (!code) throw new EndpointError('کد تخفیف رو وارد کن.');
-      const check = await validateDiscountForUser(code, user.id, { priceUsd: finalPriceUsd(p, rates.tonUsd) });
-      const limits = check.ok ? await checkDiscountLimits(code, user.id) : check;
+      const check = await validateDiscountForUser(code, user.id, { priceUsd: finalPriceUsd(p, rates.tonUsd), productId: p.id });
+      const limits = check.ok ? await checkDiscountLimits(code, user.id, { productId: p.id }) : check;
       if (!check.ok || !limits.ok) {
         const reason = !check.ok ? check.reason : limits.reason;
         throw new EndpointError({ expired: 'این کد تخفیف منقضی شده.', exhausted: 'ظرفیت استفاده از این کد تموم شده.',
-          perUser: 'قبلاً از این کد استفاده کردی.', min: `این کد برای خریدهای بالای $${check.minUsd} است.`, not_yours: 'این کد تخفیف شخصی و مال کاربر دیگه‌ایه.', reserved: 'این کد برای یه سفارش در انتظار رزرو شده.' }[reason]
+          perUser: 'قبلاً از این کد استفاده کردی.', min: `این کد برای خریدهای بالای $${check.minUsd} است.`, not_yours: 'این کد تخفیف شخصی و مال کاربر دیگه‌ایه.', reserved: 'این کد برای یه سفارش در انتظار رزرو شده.', wrong_product: 'این کد فقط برای همون محصولیه که برات فرستادیم، روی این محصول اعمال نمی‌شه.' }[reason]
           ?? 'این کد تخفیف معتبر نیست.', { code: 'PROMO_INVALID' });
       }
       // Quota consumed only on actual payment, not on apply.

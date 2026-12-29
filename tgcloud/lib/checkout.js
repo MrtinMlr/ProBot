@@ -1,7 +1,7 @@
 import { createOrder, listOrders, lifetimeSpentToman, updateOrder, getOrder, getPromoAppliedRecord, normalizeTonWallet, orderLabel } from './orders.js';
 import { ADMIN_CHAT_ID, SUPPORT_USERNAME } from './config.js';
 import { getWallet, debitWallet, refundWallet, dailyWalletUsage, DAILY_DEBIT_LIMIT_TOMAN, randomId } from './wallet.js';
-import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, validateDiscountForUser } from './shop.js';
+import { shopProduct, isProductAvailable, finalPriceUsd, finalPriceTon, priceTomanFor, normalizeRates, isTelegramProduct, isStarsProduct, isGramProduct, isFixedTomanProduct, validateDiscountForUser, cappedDiscountForProduct } from './shop.js';
 import { loyaltyFor } from './extras.js';
 import { grantOrderRewards, revokeOrderRewards, auditLog, spinDiscountPercent, vipDiscountPercent, featureOn } from './features.js';
 import { journal, enqueueNotification, withLock } from './reliability.js';
@@ -29,11 +29,13 @@ export async function effectiveDiscountInfo(userId, productId, { excludePromo = 
   // that was used/reserved/expired since applying must not discount again.
   let promo = excludePromo ? { percent: 0, code: null } : promoRaw;
   if (promo.code) {
-    const check = await validateDiscountForUser(promo.code, userId).catch(() => ({ ok: false }));
+    const check = await validateDiscountForUser(promo.code, userId, { productId }).catch(() => ({ ok: false }));
     if (!check.ok) promo = { percent: 0, code: null };
     else promo = { percent: check.percent, code: promo.code };
   }
-  const percent = Math.max(promo.percent, loyaltyFor(spent).bonusPercent, spin, vip);
+  // Loyalty/spin/VIP/promo all capped on fixed-price Gram/Stars/Premium.
+  const percent = cappedDiscountForProduct(shopProduct(productId),
+    Math.max(promo.percent, loyaltyFor(spent).bonusPercent, spin, vip));
   return { percent, code: promo.code && promo.percent >= percent && percent > 0 ? promo.code : null };
 }
 export async function effectiveDiscount(userId, productId) {

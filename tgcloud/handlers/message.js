@@ -604,8 +604,8 @@ export default async function (payload) {
       if(!await plainLimit('promo-code',10,600000))return;
       await clearAllWaiting(user.id);
       const product = shopProduct(promoProductId);
-      const check = await validateDiscountForUser(text, user.id, { priceUsd: finalPriceUsd(product, (await getPricingRates()).tonUsd) });
-      const limits = check.ok ? await checkDiscountLimits(text, user.id) : check;
+      const check = await validateDiscountForUser(text, user.id, { priceUsd: finalPriceUsd(product, (await getPricingRates()).tonUsd), productId: product.id });
+      const limits = check.ok ? await checkDiscountLimits(text, user.id, { productId: product.id }) : check;
       if (!check.ok || !limits.ok) {
         const reason = !check.ok ? check.reason : limits.reason;
         const msg = { expired: lang==='fa'?'❌ این کد تخفیف منقضی شده.':'❌ This code has expired.',
@@ -614,6 +614,7 @@ export default async function (payload) {
           min: lang==='fa'?`❌ این کد برای خریدهای بالای $${check.minUsd} است.`:`❌ This code needs a purchase over $${check.minUsd}.`,
           not_yours: lang==='fa'?'❌ این کد تخفیف شخصی و مال کاربر دیگه‌ایه.':'❌ This is a personal code belonging to another user.',
           reserved: lang==='fa'?'❌ این کد برای یه سفارش در انتظار رزرو شده.':'❌ This code is reserved by a pending order.',
+          wrong_product: lang==='fa'?'❌ این کد فقط برای همون محصولیه که برات فرستادیم، روی این محصول اعمال نمی‌شه.':'❌ This code only applies to the product it was sent for.',
         }[reason] ?? (lang==='fa' ? '❌ این کد تخفیف معتبر نیست.' : '❌ This discount code is not valid.');
         await send({ text: msg });
         return send(await invoiceView(product, lang, 0, await getBalance(user.id)));

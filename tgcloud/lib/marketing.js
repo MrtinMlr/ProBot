@@ -10,8 +10,9 @@ import { randomId } from './wallet.js';
 // Marketing nudges (Martin, 2026-12-24):
 // 1) Abandoned interest: viewed / carted / favorited a product, did not
 //    buy it, and a full day passed -> one message with a personal,
-//    owner-bound 10% code (chosen over 5%: first-customer phase, the 10%
-//    service margin still leaves profit). Once per interest cycle.
+//    owner-bound 5% code bound to THAT product only (Martin, 2026-12-29:
+//    10% sold fixed-price Gram below cost, 250,000 -> 225,000; 5% is ok,
+//    including Gram). Once per interest cycle.
 // 2) Promo broadcast every 3 days to all known users with a personal 5%
 //    code, so "discount on our products" is always literally true.
 // Anti-spam: at most one marketing message per user per 2 days across
@@ -19,7 +20,7 @@ import { randomId } from './wallet.js';
 // during maintenance. Runs from the daily scheduled task
 // (tgcloud/tasks/marketing.js, 10:00 Tehran).
 export const ABANDONED_DELAY_MS = 24 * 60 * 60 * 1000;
-export const ABANDONED_DISCOUNT_PERCENT = 10;
+export const ABANDONED_DISCOUNT_PERCENT = 5;
 export const BROADCAST_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
 export const BROADCAST_DISCOUNT_PERCENT = 5;
 export const MARKETING_MIN_GAP_MS = 2 * 24 * 60 * 60 * 1000;
@@ -88,7 +89,7 @@ export async function runAbandonedNudges(now = Date.now()) {
       `🎁 برای اینکه راحت‌تر تصمیم بگیری، یه کد تخفیف شخصی ${ABANDONED_DISCOUNT_PERCENT}٪ برات گذاشتیم:`,
       `🏷️ ${code}`,
       '',
-      'موقع خرید توی پیش‌فاکتور «ثبت کد تخفیف» رو بزن و کد رو وارد کن. کد فقط برای خودته، یک‌بارمصرفه و 3 روز اعتبار داره.',
+      'موقع خرید همین محصول توی پیش‌فاکتور «ثبت کد تخفیف» رو بزن و کد رو وارد کن. کد فقط برای خودت و فقط برای همین محصوله، یک‌بارمصرفه و 3 روز اعتبار داره.',
       '', 'برای لغو پیام‌های تبلیغاتی /stop رو بفرست.',
     ].join('\n');
     const markup = { inline_keyboard: [
