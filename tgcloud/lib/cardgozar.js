@@ -2,7 +2,7 @@ import { fetch } from 'sdk';
 import {
   CARDGOZAR_API_KEY, CARDGOZAR_API_BASE_URL,
   CARDGOZAR_CREATE_INVOICE_PATH, CARDGOZAR_VERIFY_INVOICE_PATH,
-  CARDGOZAR_RETURN_URL,
+  CARDGOZAR_RETURN_URL, MANUAL_CARD_NUMBER, MANUAL_CARD_HOLDER, MANUAL_CARD_BANK,
 } from './config.js';
 import { updateOrder } from './orders.js';
 import { isExpired } from './wallet.js';
@@ -20,6 +20,17 @@ import { creditTopup } from './wallet.js';
 export const cardGozarConfigured = (apiKey = CARDGOZAR_API_KEY) =>
   typeof apiKey === 'string' && apiKey.trim().length > 0;
 export const tomanToRials = (amountToman) => Math.round(Number(amountToman) * 10);
+// Manual fallback: exact rials amount carries a per-record 4-digit code
+// (like CardGozar's unique suffix) so admin can match the bank SMS.
+export function manualCardFallback(record, amountToman) {
+  const base = tomanToRials(amountToman);
+  if (!record?.id || !Number.isFinite(base) || base <= 0) return null;
+  let h = 2166136261;
+  for (const ch of String(record.id)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  const code = String(1000 + ((h >>> 0) % 9000));
+  return { cardNumber: MANUAL_CARD_NUMBER, holder: MANUAL_CARD_HOLDER, bank: MANUAL_CARD_BANK,
+    code, amountRials: base + Number(code), baseToman: amountToman };
+}
 
 function payloadOf(body) {
   if (!body || typeof body !== 'object') return {};

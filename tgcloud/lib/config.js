@@ -55,6 +55,10 @@ export const CARDGOZAR_CREATE_INVOICE_PATH = '/payments/create/';
 export const CARDGOZAR_VERIFY_INVOICE_PATH = '/payments/verify/{id}/';
 // Where CardGozar sends the payer back after the card-to-card payment.
 export const CARDGOZAR_RETURN_URL = MINI_APP_URL;
+// Manual card-to-card fallback shown only when invoice creation fails.
+export const MANUAL_CARD_NUMBER = '6219861456045706';
+export const MANUAL_CARD_HOLDER = 'محمد طاها عبدالملکی';
+export const MANUAL_CARD_BANK = 'بانک سامان (بلو بانک)';
 
 // Direct TON payment to Martin's wallet (public address, not a secret).
 // Buyer sends native TON with the order/top-up id as comment; the bot

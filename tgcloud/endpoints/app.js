@@ -5,7 +5,7 @@ import { getUsdToman, getPricingRates, currentPrices } from '../lib/rates.js';
 import { listOrders, listOrdersResult, createOrder, getOrder, updateOrder, updateOrdersBatch, listAllOrders, listAllOrdersResult, listIndexErrorsResult, orderFulfillmentStatus, soldCounts, lifetimeSpentToman, setPromoApplied, getPromoApplied, normalizeTelegramUsername, normalizeTonWallet, cancelSupersededPending, orderLabel, ensureOrderDisplayNumbers, cancelOrder, deactivateOrder, expirePendingOrders, expireAllPendingOrders, findOrderSummaryByRef } from '../lib/orders.js';
 import { checkoutWallet, activateOrder, refundOrder, effectiveDiscount, effectiveDiscountInfo, notifyPendingOrder, notifyPendingTopup, notifyPaidOrder } from '../lib/checkout.js';
 import { getWallet, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setWalletLocked, TOPUP_PRESETS, TOPUP_MIN, TOPUP_MAX, isExpired, starsForTopupToman } from '../lib/wallet.js';
-import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
+import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl, manualCardFallback } from '../lib/cardgozar.js';
 import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, tonPaymentUrl, verifyTonPayment, confirmTonOrder, confirmTonTopup, usdtMicroForOrder, usdtMicroForTopup, usdtInvoicePatch, usdtPaymentUrl, verifyUsdtPayment, confirmUsdtOrder, confirmUsdtTopup } from '../lib/ton.js';
 import { getCart, getCartResult, addToCart, removeFromCart, clearCart, listKnownUsers, listKnownUsersResult, registerKnownUser, firstSeen, maintenanceOn, setMaintenance, loyaltyFor, getFavorites, getFavoritesResult, toggleFavorite, getWatchlist, addWatch, removeWatch, evaluateWatchlist } from '../lib/extras.js';
 import { getLang, setLang, getBotUsername } from '../lib/user.js';
@@ -35,7 +35,7 @@ const orderPub = (o) => o && ({
   id: o.id, displayNo: o.displayNo ?? null, userId: o.userId, username: o.username ?? null, targetUsername: o.targetUsername ?? null, targetWallet: o.targetWallet ?? null, productId: o.productId ?? null,
   nameFa: o.nameFa, nameEn: o.nameEn, cryptoSymbol: o.cryptoSymbol ?? null, cryptoAmount: o.cryptoAmount ?? null, priceUsd: o.priceUsd, priceToman: o.priceToman, priceTon: o.priceTon ?? null,
   status: o.status, activationStatus: o.activationStatus ?? 'not_started', refundStatus: o.refundStatus ?? null, fulfillmentStatus: orderFulfillmentStatus(o), discount: o.discount ?? 0,
-  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), cardgozarVerify: o.cardgozarVerify ?? null, manualPaidAt: o.manualPaidAt ?? null, tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cancelledAt: o.cancelledAt ?? null, expiredAt: o.expiredAt ?? null, deactivatedAt: o.deactivatedAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
+  paymentMethod: o.paymentMethod ?? null, hasCardgozarInvoice: Boolean(o.cardgozarInvoiceId), cardgozarVerify: o.cardgozarVerify ?? null, manualPaidAt: o.manualPaidAt ?? null, tonAmount: o.tonAmount ?? null, tonAmountNano: o.tonAmountNano ?? null, tonComment: o.tonComment ?? null, tonPaymentAddress: o.tonPaymentAddress ?? null, tonPaymentUrl: tonPaymentUrl(o), usdtAmount: o.usdtAmount ?? null, usdtAmountMicro: o.usdtAmountMicro ?? null, usdtComment: o.usdtComment ?? null, usdtPaymentAddress: o.usdtPaymentAddress ?? null, usdtPaymentUrl: usdtPaymentUrl(o), createdAt: o.createdAt, paidAt: o.paidAt ?? null, cancelledAt: o.cancelledAt ?? null, expiredAt: o.expiredAt ?? null, deactivatedAt: o.deactivatedAt ?? null, cardgozarPaymentUrl: normalizeCardGozarPaymentUrl(o.cardgozarPaymentUrl, o.cardgozarInvoiceId), manualCard: (!o.cardgozarInvoiceId && o.cardgozarError && o.status==='pending_payment') ? manualCardFallback(o,o.priceToman) : null, manualPaymentClaimedAt: o.manualPaymentClaimedAt ?? null, timeline: o.timeline ?? [], deliveryEvidence: o.deliveryEvidence ?? null,
 });
 
 // Auto-confirm CardGozar payments: gateway has no webhook to us and the
@@ -408,7 +408,7 @@ async function handleApp(input, ctx) {
         const inv=lockRes.ok?lockRes.value.inv:{ok:false,code:'LOCKED'};
         try { await api.sendMessage({ chat_id: ADMIN_CHAT_ID, text: `⚠️ ساخت لینک پرداخت کارت‌گذر ناموفق بود\n🧾 شارژ: ${topup.id}\n❌ خطا: ${inv.code}${inv.status ? ` (HTTP ${inv.status})` : ''}${inv.providerCode ? `\n🔎 کد درگاه: ${inv.providerCode}` : ''}${inv.providerError ? `\n📝 پیام درگاه: ${inv.providerError}` : ''}` }); } catch {}
         await updateTopup(user.id, topup.id, { cardgozarError: { code: inv.code, status: inv.status ?? null, providerCode: inv.providerCode ?? null, providerError: inv.providerError ?? null, at: Date.now() }, cardgozarCreatingAt: null });
-        return { ok: true, topup, cardgozar: true, cardgozarError: inv.code };
+        return { ok: true, topup:{...topup,cardgozarError:{code:inv.code}}, manualCard: manualCardFallback(topup,topup.amountToman), cardgozar: true, cardgozarError: inv.code };
       }
       if (input.method === 'ton' && topup.status === 'pending_payment') {
         let record = topup;
@@ -428,6 +428,18 @@ async function handleApp(input, ctx) {
       }
       await notifyPendingTopup(api, topup, user);
       return { ok: true, topup, support: SUPPORT_USERNAME };
+    }
+    case 'card:manual-paid': {
+      const kind=input.kind==='topup'?'topup':'order'; const id=String(input.id??'');
+      let rec=kind==='order'?await getOrder(user.id,id):await getTopup(user.id,id);
+      if(!rec) throw new EndpointError(kind==='order'?'سفارش پیدا نشد.':'شارژ پیدا نشد.');
+      if(rec.status==='pending_payment'&&!rec.manualPaymentClaimedAt){
+        const amount=kind==='order'?rec.priceToman:rec.amountToman; const m=manualCardFallback(rec,amount);
+        const patch={manualPaymentClaimedAt:Date.now(),manualCardCode:m?.code??null,manualCardAmountRials:m?.amountRials??null,paymentMethod:'card'};
+        rec=(kind==='order'?await updateOrder(user.id,id,patch):await updateTopup(user.id,id,patch))??{...rec,...patch};
+        try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:['💳 پرداخت دستی کارت‌به‌کارت اعلام شد','',`🧾 ${kind==='order'?'سفارش':'شارژ'}: ${kind==='order'?orderLabel(rec):rec.id}`,...(kind==='order'?[`🛍 محصول: ${rec.nameFa}`]:[]),`💵 مبلغ دقیق: ${(m?.amountRials??0).toLocaleString('en-US')} ریال (کد یکتا: ${m?.code??'—'})`,`👤 مشتری: ${user.username?'@'+user.username:user.id}`,`🆔 شناسه مشتری: ${user.id}`,'','واریز رو توی پیامک بانک با کد یکتا چک کن و بعد ثبت پرداخت دستی بزن.'].join('\n')});}catch{}
+      }
+      return {ok:true,order:kind==='order'?orderPub(rec):null,topup:kind==='topup'?{...rec,manualCard:manualCardFallback(rec,rec.amountToman)}:null,profile:await profile(user)};
     }
     case 'cardgozar:check': {
       const kind = input.kind === 'topup' ? 'topup' : 'order';
@@ -492,7 +504,7 @@ async function handleApp(input, ctx) {
             const attached = await updateTopup(user.id, topup.id, { paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl, cardgozarAmountRials: inv.amountRials, cardgozarFinalAmountRials: inv.finalAmountRials, cardgozarError: null, cardgozarCreatingAt: null });
             return { ok: true, paid: false, code: 'INVOICE_CREATED', topup: attached ?? { ...topup, paymentMethod: 'card', cardgozarInvoiceId: inv.invoiceId, cardgozarPaymentUrl: inv.paymentUrl }, paymentUrl: inv.paymentUrl, profile: await profile(user) };
           }
-          return { ok: true, paid: false, code: inv.code, topup, profile: await profile(user) };
+          return { ok: true, paid: false, code: inv.code, topup:{...topup,cardgozarError:{code:inv.code}}, manualCard: manualCardFallback(topup,topup.amountToman), profile: await profile(user) };
         }
         return { ok: true, paid: false, code: 'NO_INVOICE', topup, profile: await profile(user) };
       }

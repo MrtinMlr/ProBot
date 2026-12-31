@@ -191,6 +191,7 @@ async function orderView(orderId) {
     `⭐ وضعیت پرداخت: ${o.status} · فعال‌سازی: ${o.activationStatus ?? 'not_started'}`,
     `💳 روش پرداخت: ${o.paymentMethod ?? '—'}`,
     o.cardgozarVerify ? `🔎 آخرین استعلام کارت‌گذر: ${o.cardgozarVerify.code}` : '',
+    o.manualPaymentClaimedAt ? `💳 پرداخت دستی اعلام شده · مبلغ دقیق: ${(o.manualCardAmountRials??0).toLocaleString('en-US')} ریال · کد یکتا: ${o.manualCardCode??'—'}` : '',
     `📅 ثبت: ${new Date(o.createdAt).toISOString().slice(0, 16).replace('T', ' ')}`,
   ].filter(Boolean), rows);
 }

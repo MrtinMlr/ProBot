@@ -3206,4 +3206,20 @@ await test('audit 2026-12-29: 20 confirmed problems batch', async () => {
   assert.ok(deploy.includes('tgcloud migrate --safe'),'deploy runs migrate');
 });
 
+test('manual card fallback on gateway failure', async () => {
+  const { manualCardFallback } = await import('../tgcloud/lib/cardgozar.js');
+  const m = manualCardFallback({id:'PB-TEST47'}, 250000);
+  assert.match(m.code, /^\d{4}$/);
+  assert.equal(m.amountRials, 2500000 + Number(m.code));
+  assert.equal(m.cardNumber.length, 16);
+  const v = cardGozarOrderView({id:'PB-TEST47',nameFa:'گرام',nameEn:'Gram',priceToman:250000,status:'pending_payment',paymentMethod:'card',cardgozarError:{code:'NETWORK_ERROR'}},'fa');
+  assert.ok(v.text.includes(m.cardNumber) && v.text.includes(m.code), 'fallback card+code shown');
+  const btns = v.reply_markup.inline_keyboard.flat();
+  assert.ok(btns.some(b=>b.copy_text?.text===m.cardNumber), 'copy card button');
+  assert.ok(btns.some(b=>b.copy_text?.text===String(m.amountRials)), 'copy amount button');
+  assert.ok(btns.some(b=>b.callback_data==='card:manual:order:PB-TEST47'), 'paid button');
+  const html = readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
+  assert.ok(html.includes('openManualCardSheet') && html.includes('card:manual-paid'), 'miniapp manual fallback');
+});
+
 console.log(`TESTS PASS (${passed})`);

@@ -19,7 +19,7 @@ import { checkoutWallet, checkoutSupport, effectiveDiscount, effectiveDiscountIn
 import { getUsdToman, getPricingRates } from '../lib/rates.js';
 import { getWallet, getBalance, createTopup, getTopup, updateTopup, debitWallet, refundWallet, setTopupWaiting, TOPUP_PRESETS, isExpired, starsForTopupToman } from '../lib/wallet.js';
 import { withLock } from '../lib/reliability.js';
-import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl } from '../lib/cardgozar.js';
+import { createCardGozarInvoice, verifyCardGozarInvoice, confirmCardGozarOrder, confirmCardGozarTopup, normalizeCardGozarPaymentUrl, manualCardFallback } from '../lib/cardgozar.js';
 import { handleAdminCallback, isAdminUser } from '../lib/adminpanel.js';
 import { tonNanoForOrder, tonNanoForTopup, tonInvoicePatch, verifyTonPayment, confirmTonOrder, confirmTonTopup, usdtMicroForOrder, usdtMicroForTopup, usdtInvoicePatch, verifyUsdtPayment, confirmUsdtOrder, confirmUsdtTopup } from '../lib/ton.js';
 
@@ -470,6 +470,25 @@ export default async function (payload) {
   else if (watchRemove) { await removeWatch(user.id,watchRemove[1]); view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang); }
   else if (data==='watch:check') view=watchlistView(evaluateWatchlist(await getWatchlist(user.id),await currentPrices()),lang);
   if (view) { try{await editMessageText({chat_id:chatId,message_id:messageId,...view});}catch{} return; }
+  const cardManual=/^card:manual:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
+  if(cardManual){
+    const kind=cardManual[1];
+    let rec=kind==='order'?await getOrder(user.id,cardManual[2]):await getTopup(user.id,cardManual[2]);
+    if(rec&&rec.status==='pending_payment'&&!rec.manualPaymentClaimedAt){
+      const amount=kind==='order'?rec.priceToman:rec.amountToman;
+      const m=manualCardFallback(rec,amount);
+      const patch={manualPaymentClaimedAt:Date.now(),manualCardCode:m?.code??null,manualCardAmountRials:m?.amountRials??null,paymentMethod:'card'};
+      rec=(kind==='order'?await updateOrder(user.id,rec.id,patch):await updateTopup(user.id,rec.id,patch))??{...rec,...patch};
+      try{await api.sendMessage({chat_id:ADMIN_CHAT_ID,text:['💳 پرداخت دستی کارت‌به‌کارت اعلام شد','',
+        `🧾 ${kind==='order'?'سفارش':'شارژ'}: ${kind==='order'?orderLabel(rec):rec.id}`,
+        ...(kind==='order'?[`🛍 محصول: ${rec.nameFa}`]:[]),
+        `💵 مبلغ دقیق: ${(m?.amountRials??0).toLocaleString('en-US')} ریال (کد یکتا: ${m?.code??'—'})`,
+        `👤 مشتری: ${user.username?'@'+user.username:user.id}`,`🆔 شناسه مشتری: ${user.id}`,'',
+        'واریز رو توی پیامک بانک با کد یکتا چک کن و بعد ثبت پرداخت دستی بزن.'].join('\n')});}catch{}
+    }
+    view=kind==='order'?(rec?cardGozarOrderView(rec,lang):trackOrderView(null,lang)):(rec?cardGozarTopupView(rec,lang,await getBalance(user.id)):topupStatusView(null,lang,await getBalance(user.id)));
+    await show(view); return;
+  }
   const cardCreate=/^card:create:(order|topup):([A-Za-z0-9-]+)$/.exec(data??'');
   if(cardCreate){
     if(cardCreate[1]==='order'){

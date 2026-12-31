@@ -5,7 +5,7 @@ import { getUsdToman, getPricingRates } from './rates.js';
 import { loyaltyFor, getFavorites } from './extras.js';
 import { paginate, productReviews, renewalReminders } from './features.js';
 import { shopProduct } from './shop.js';
-import { normalizeCardGozarPaymentUrl, isAllowedCardGozarUrl } from './cardgozar.js';
+import { normalizeCardGozarPaymentUrl, isAllowedCardGozarUrl, manualCardFallback } from './cardgozar.js';
 import { TON_PAYMENT_ADDRESS } from './config.js';
 import { tonPaymentUrl, formatTonNano, usdtPaymentUrl, formatUsdtMicro } from './ton.js';
 
@@ -660,6 +660,19 @@ const cancelOrderRow = (order, lang = 'fa') => order?.status === 'pending_paymen
 // ---- CardGozar card-to-card invoice / polling status ----
 // No URL global in the serverless sandbox; reuse the regex parser.
 const allowedPayUrl=(u)=>isAllowedCardGozarUrl(u);
+const manualLines=(rec,amountToman,fa)=>{
+  const m=manualCardFallback(rec,amountToman); if(!m) return {lines:[],rows:[]};
+  const claimed=rec.manualPaymentClaimedAt;
+  return {lines:['',fa?'⚠️ درگاه موقتاً در دسترس نیست؛ مستقیم کارت‌به‌کارت کن:':'⚠️ Gateway unavailable; pay directly by card:',
+    `🏦 ${m.bank}`,`👤 ${fa?'به نام':'Holder'}: ${m.holder}`,
+    `💳 ${fa?'شماره کارت':'Card number'}:`,m.cardNumber,
+    `💵 ${fa?'مبلغ دقیق انتقال':'Exact amount'}: ${money(m.amountRials,0)} ${fa?'ریال':'rials'} (${fa?'کد یکتا':'unique code'}: ${m.code})`,
+    fa?'مبلغ رو عیناً تا آخرین رقم واریز کن تا سفارشت از روی کد یکتا شناخته بشه. بعد دکمه «پرداخت کردم» رو بزن.':'Transfer the exact amount, then tap I paid.',
+    ...(claimed?[fa?'✅ پرداختت ثبت شد؛ توسط ادمین بررسی می‌شه و سفارش به‌زودی انجام می‌شه.':'✅ Payment reported; admin will review it soon.']:[])],
+  rows:[[{text:fa?'📋 کپی شماره کارت':'📋 Copy card number',copy_text:{text:m.cardNumber}}],
+    [{text:fa?'📋 کپی مبلغ دقیق (ریال)':'📋 Copy exact amount',copy_text:{text:String(m.amountRials)}}],
+    ...(claimed?[]:[[cb(fa?'✅ پرداخت کردم':'✅ I paid',`card:manual:${rec._kind||'order'}:${rec.id}`,'success')]])]};
+};
 export function cardGozarOrderView(order, lang='fa', note=null){
   order={...order,cardgozarPaymentUrl:normalizeCardGozarPaymentUrl(order?.cardgozarPaymentUrl,order?.cardgozarInvoiceId)};
   const fa=lang==='fa', s=t(lang);
@@ -676,8 +689,10 @@ export function cardGozarOrderView(order, lang='fa', note=null){
       ? (fa?'✅ پرداخت با موفقیت انجام شد! سفارشت ثبت شد و فعال‌سازی شروع می‌شود. برای پیگیری از پشتیبانی زیر پیام بده:':'✅ Payment successful! Your order is confirmed and activation will start. Contact support below:')
       : allowedPayUrl(order.cardgozarPaymentUrl)
       ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
-      : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
+      : (fa?'⚠️ لینک پرداخت ساخته نشد.':'⚠️ The payment link could not be created.'),
+    ...(!paid&&!dead&&!allowedPayUrl(order.cardgozarPaymentUrl)&&order.cardgozarError?manualLines({...order,_kind:'order'},order.priceToman,fa).lines:[])].join('\n');
   return {text,reply_markup:{inline_keyboard:[
+    ...(!paid&&!dead&&!allowedPayUrl(order.cardgozarPaymentUrl)&&order.cardgozarError?manualLines({...order,_kind:'order'},order.priceToman,fa).rows:[]),
     ...(dead&&order.productId&&!/^crypto-/.test(order.productId)?[[cb(fa?'🛍 خرید دوباره':'🛍 Buy again',`shop:order:${order.productId}`,'success')]]:[]),
     ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:order.cardgozarPaymentUrl,style:'success'}]]:[]),
     ...(!dead && !paid && allowedPayUrl(order.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:order:${order.id}`,'primary')]]:[]),
@@ -703,8 +718,10 @@ export function cardGozarTopupView(topup, lang='fa', balance=null, note=null){
       ? (fa?'✅ پرداخت تأیید و کیف پول شارژ شد.':'✅ Payment verified and wallet credited.')
       : allowedPayUrl(topup.cardgozarPaymentUrl)
       ? (fa?'👇 روی دکمه پرداخت بزن، کارت‌به‌کارت رو کامل کن و بعد برگرد همین‌جا «بررسی پرداخت» رو بزن.':'👇 Tap pay, complete the card transfer, then return here and tap Check payment.')
-      : (fa?'⚠️ لینک پرداخت ساخته نشد. «ساخت لینک پرداخت» رو بزن تا دوباره تلاش کنم.':'⚠️ The payment link could not be created. Tap Create payment link to retry.')].join('\n');
+      : (fa?'⚠️ لینک پرداخت ساخته نشد.':'⚠️ The payment link could not be created.'),
+    ...(!paid&&!allowedPayUrl(topup.cardgozarPaymentUrl)&&topup.cardgozarError?manualLines({...topup,_kind:'topup'},topup.amountToman,fa).lines:[])].join('\n');
   return {text,reply_markup:{inline_keyboard:[
+    ...(!paid&&!allowedPayUrl(topup.cardgozarPaymentUrl)&&topup.cardgozarError?manualLines({...topup,_kind:'topup'},topup.amountToman,fa).rows:[]),
     ...(!paid && allowedPayUrl(topup.cardgozarPaymentUrl)?[[{text:fa?'💳 پرداخت کارت‌به‌کارت':'💳 Pay by card',url:topup.cardgozarPaymentUrl,style:'success'}]]:[]),
     ...(!paid && allowedPayUrl(topup.cardgozarPaymentUrl)?[[cb(fa?'🔄 بررسی پرداخت':'🔄 Check payment',`card:check:topup:${topup.id}`,'primary')]]:[]),
     ...(!paid && topup.paymentMethod==='ton'?[[cb(fa?'🔵 پرداخت و بررسی TON':'🔵 Pay & check TON',`ton:check:topup:${topup.id}`,'primary')]]:[]),

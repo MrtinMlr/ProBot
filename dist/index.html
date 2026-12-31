@@ -2,7 +2,7 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org 'sha256-FtNofc0yB2SIiCa8gWVaZBtgnvXioo8SgVqnO1R6Q6s='; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https://telegram.org; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org 'sha256-y6/VT8R7sCA2Ww1x6RoK1/oGTA6BeL5fEkC0UWgHjzQ='; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https://telegram.org; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ProBot</title>
 <meta name="theme-color" content="#6366f1">
@@ -351,7 +351,7 @@ async function buy(id,method){ await guard(async()=>{
   else if(r.usdt){ await refresh(); go('services'); openUsdtSheet('order',r.order); }
   else if(r.paymentUrl){tg.openLink(r.paymentUrl);toast('لینک پرداخت باز شد؛ بعد از پرداخت برگرد و بررسی پرداخت رو بزن.');await refresh();go('services');}
   else if(r.order.status==='paid'){ toast('سفارش پرداخت شد ✅'); await refresh(); go('services'); }
-  else if(r.cardgozarError){ toast('لینک پرداخت ساخته نشد؛ از «سرویس من» دوباره بررسی پرداخت رو بزن.'); await refresh(); go('services'); }
+  else if(r.cardgozarError){ await refresh(); go('services'); openManualCardSheet('order',r.order); }
   else { toast(`سفارش ${r.order.id} ثبت شد؛ برای پرداخت به پشتیبانی @${r.support} پیام بده.`); await refresh(); go('services'); }
 }); }
 
@@ -469,7 +469,7 @@ async function topup(amount,method){ await guard(async()=>{
   else if(r.ton){ await refresh(); openTonSheet('topup',{...r.topup,tonPaymentUrl:r.tonPaymentUrl}); }
   else if(r.usdt){ await refresh(); openUsdtSheet('topup',{...r.topup,usdtPaymentUrl:r.usdtPaymentUrl}); }
   else if(r.paymentUrl){ tg.openLink(r.paymentUrl); toast('لینک پرداخت باز شد؛ بعد از پرداخت برگرد و بررسی پرداخت رو بزن.'); await refresh(); }
-  else if(r.cardgozarError) toast('لینک پرداخت ساخته نشد؛ دوباره تلاش کن.');
+  else if(r.cardgozarError){ await refresh(); openManualCardSheet('topup',{...r.topup,manualCard:r.manualCard}); }
   else toast(`درخواست شارژ ${r.topup.id} ثبت شد؛ به پشتیبانی @${r.support} پیام بده.`);
 }); }
 
@@ -518,9 +518,28 @@ async function checkUsdtPayment(kind,id){ await guard(async()=>{
   else toast(r.verified===false?'استعلام آن‌چین انجام نشد؛ دوباره بررسی رو بزن.':'هنوز انتقال تتری با این مبلغ و کامنت پیدا نشد؛ اگه تازه پرداخت کردی کمی بعد دوباره بررسی کن.');
   await refresh();
 }); }
+function openManualCardSheet(kind,rec){
+  if(!rec) return; const m=rec.manualCard; if(!m) return toast('اطلاعات پرداخت دستی در دسترس نیست؛ دوباره بررسی پرداخت رو بزن.');
+  openSheet(`<h3>💳 پرداخت دستی کارت‌به‌کارت</h3>
+  <p class="muted">درگاه موقتاً در دسترس نیست؛ مستقیم کارت‌به‌کارت کن. مبلغ رو عیناً تا آخرین رقم واریز کن تا سفارشت از روی کد یکتا شناخته بشه.</p>
+  <div class="kv"><span>بانک</span><b>${esc(m.bank)}</b></div>
+  <div class="kv"><span>به نام</span><b>${esc(m.holder)}</b></div>
+  <div class="kv"><span>شماره کارت</span><b dir="ltr">${esc(m.cardNumber)}</b></div>
+  <div class="kv"><span>مبلغ دقیق انتقال</span><b dir="ltr">${fmt(m.amountRials)} ریال</b></div>
+  <div class="kv"><span>کد یکتا</span><b dir="ltr">${esc(m.code)}</b></div>
+  <div class="row"><button class="ghost" data-ev="click" data-expr="copyText('${esc(m.cardNumber)}')">📋 کپی شماره کارت</button>
+  <button class="ghost" data-ev="click" data-expr="copyText('${esc(String(m.amountRials))}')">📋 کپی مبلغ دقیق</button></div>
+  ${rec.manualPaymentClaimedAt?'<p class="muted">✅ پرداختت ثبت شد؛ توسط ادمین بررسی می‌شه و سفارش به‌زودی انجام می‌شه.</p>':`<div class="row"><button class="act" data-ev="click" data-expr="manualPaid('${kind}','${rec.id}')">✅ پرداخت کردم</button></div>`}
+  <div class="row"><button class="ghost" data-ev="click" data-expr="closeSheet()">بستن</button></div>`);
+}
+async function manualPaid(kind,id){ await guard(async()=>{
+  const r=await call('card:manual-paid',{kind,id});
+  toast('پرداختت ثبت شد؛ توسط ادمین بررسی می‌شه و سفارش به‌زودی انجام می‌شه ✅');
+  await refresh(); openManualCardSheet(kind,kind==='order'?r.order:r.topup);
+}); }
 async function checkCardPayment(id,kind='order'){ await guard(async()=>{
   const r=await call('cardgozar:check',{kind,id});
-  if(r.paymentUrl) tg.openLink(r.paymentUrl);
+  if(r.paymentUrl) tg.openLink(r.paymentUrl); else if(r.order?.manualCard){ await refresh(); openManualCardSheet(kind,r.order); return; } else if(r.manualCard){ await refresh(); openManualCardSheet(kind,{...r.topup,manualCard:r.manualCard}); return; }
   toast(r.paid?'پرداخت تأیید شد ✅':r.code==='INVOICE_CREATED'?'لینک پرداخت ساخته شد؛ پرداخت کن و دوباره بررسی رو بزن.':r.verified===false?'استعلام از کارت‌گذر انجام نشد؛ دوباره بررسی رو بزن.':'کارت‌گذر هنوز پرداختی ثبت نکرده؛ اگه تازه پرداخت کردی کمی بعد دوباره بررسی کن.');
   await refresh();
 }); }
@@ -534,7 +553,7 @@ function orderCard(o,admin=false){
   ${o.discount?`<div class="kv"><span>تخفیف اعمال‌شده</span><b>${fmt(o.discount)}٪</b></div>`:''}
   <div class="kv"><span>وضعیت</span><span class="badge ${st[1]}">${st[0]}</span></div>
   ${o.refundStatus&&o.refundStatus!=='succeeded'?`<div class="kv"><span>بازپرداخت</span><span class="badge wait">${o.refundStatus==='failed'?'ناموفق — قابل تلاش دوباره':'در حال انجام'}</span></div>`:''}
-  ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" data-ev="click" data-expr="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" data-ev="click" data-expr="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='ton'?`<button class="act" data-ev="click" data-expr="openTonSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🔵 پرداخت TON</button><button class="ghost" data-ev="click" data-expr="checkTonPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='usdt'?`<button class="act" data-ev="click" data-expr="openUsdtSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🟢 پرداخت تتر</button><button class="ghost" data-ev="click" data-expr="checkUsdtPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" data-ev="click" data-expr="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button>${o.status==='pending_payment'?`<button class="danger" data-ev="click" data-expr="cancelOrderConfirm('${o.id}')">❌ لغو سفارش</button>`:''}</div>`}
+  ${admin?'':`<div class="row">${o.status==='pending_payment'&&o.cardgozarPaymentUrl?`<button class="act" data-ev="click" data-expr="tg.openLink('${esc(o.cardgozarPaymentUrl)}')">💳 پرداخت کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&o.manualCard?`<button class="act" data-ev="click" data-expr="openManualCardSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">💳 پرداخت دستی کارت‌به‌کارت</button>`:''}${o.status==='pending_payment'&&(o.paymentMethod==='card'||o.hasCardgozarInvoice)?`<button class="ghost" data-ev="click" data-expr="checkCardPayment('${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='ton'?`<button class="act" data-ev="click" data-expr="openTonSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🔵 پرداخت TON</button><button class="ghost" data-ev="click" data-expr="checkTonPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}${o.status==='pending_payment'&&o.paymentMethod==='usdt'?`<button class="act" data-ev="click" data-expr="openUsdtSheet('order',S.profile.orders.find(x=>x.id==='${o.id}'))">🟢 پرداخت تتر</button><button class="ghost" data-ev="click" data-expr="checkUsdtPayment('order','${o.id}')">🔄 بررسی پرداخت</button>`:''}<button class="ghost" data-ev="click" data-expr="downloadInvoice('${o.id}')">🧾 دانلود فاکتور</button>${o.status==='pending_payment'?`<button class="danger" data-ev="click" data-expr="cancelOrderConfirm('${o.id}')">❌ لغو سفارش</button>`:''}</div>`}
   ${admin?`<div class="kv"><span>مشتری</span><span>${o.username?'@'+esc(o.username):o.userId}</span></div>
   <div class="kv"><span>مقصد فعال‌سازی</span><b dir="ltr" class="u6">${o.targetWallet?esc(o.targetWallet):o.targetUsername?'@'+esc(o.targetUsername):'— ثبت نشده'}</b></div>
   ${o.status==='pending_payment'&&o.cardgozarVerify?`<div class="kv"><span>آخرین استعلام کارت‌گذر</span><b dir="ltr">${esc(o.cardgozarVerify.code||'')}${o.cardgozarVerify.httpStatus?' · HTTP '+o.cardgozarVerify.httpStatus:''}</b></div>`:''}
@@ -1001,7 +1020,7 @@ function syncMainButton(){try{const mb=tg?.MainButton;if(!mb)return;
   const show=tab==='cart'&&(S?.cart?.items?.length||0)>0;
   if(show){mb.setText('پرداخت همه با کیف پول');mb.show()}else mb.hide();}catch{}}
 try{tg?.MainButton?.onClick?.(()=>{if(tab==='cart')checkout()})}catch{}
-const ACTIONS={addCart,adminAct,adminBlacklist,adminBroadcast,adminConfirm,adminDiscount,adminDiscountDelete,adminExport,adminFlag,adminGift,adminMaintenance,adminNote,adminQueue,adminTicketClose,adminTicketReply,adminVip,applyPromo,buy,cancelOrderConfirm,checkCardPayment,checkTonPayment,checkUsdtPayment,checkout,clearCart,clearFilters,clearSearch,closeSheet,copyText,createGift,doBroadcast,doCancelOrder,doTicketReply,doTrack,downloadInvoice,go,goShopCat,loadAdmin,openBuy,openGramCustom,openTonSheet,openTopup,openUsdtSheet,pickApi,pickApiCompany,pickBrand,pickCat,rateProduct,redeemGift,refresh,removeCart,search,sendTicket,setFilter,setLang,setServiceFilter,spinGo,toast,toggleDrawer,toggleFav,topup,useOwnCartUsername,useOwnUsername,watchAdd,watchRemove,render};
+const ACTIONS={manualPaid,openManualCardSheet,addCart,adminAct,adminBlacklist,adminBroadcast,adminConfirm,adminDiscount,adminDiscountDelete,adminExport,adminFlag,adminGift,adminMaintenance,adminNote,adminQueue,adminTicketClose,adminTicketReply,adminVip,applyPromo,buy,cancelOrderConfirm,checkCardPayment,checkTonPayment,checkUsdtPayment,checkout,clearCart,clearFilters,clearSearch,closeSheet,copyText,createGift,doBroadcast,doCancelOrder,doTicketReply,doTrack,downloadInvoice,go,goShopCat,loadAdmin,openBuy,openGramCustom,openTonSheet,openTopup,openUsdtSheet,pickApi,pickApiCompany,pickBrand,pickCat,rateProduct,redeemGift,refresh,removeCart,search,sendTicket,setFilter,setLang,setServiceFilter,spinGo,toast,toggleDrawer,toggleFav,topup,useOwnCartUsername,useOwnUsername,watchAdd,watchRemove,render};
 function splitArgs(src){const out=[];let cur='',q=null,depth=0;
   for(let i=0;i<src.length;i++){const c=src[i];
     if(q){cur+=c;if(c==='\\'){cur+=src[++i]||''}else if(c===q)q=null;continue}
